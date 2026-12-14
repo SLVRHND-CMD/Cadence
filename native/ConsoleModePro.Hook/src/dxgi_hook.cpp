@@ -49,11 +49,15 @@ ExecuteCommandListsFn g_orig_execute_command_lists = nullptr;
 
 std::mutex g_track_mutex;
 std::unordered_map<IDXGISwapChain*, SwapChainTrackInfo> g_tracked_swapchains;
+std::atomic<size_t> g_tracked_swapchain_count{0};
 
 std::atomic<bool> g_initialized{false};
 std::atomic<bool> g_in_internal_create{false};
 std::atomic<uint32_t> g_detected_api{static_cast<uint32_t>(ipc::GraphicsApi::Unknown)};
+std::atomic<uint64_t> g_dx12_registry_gen{1};
 thread_local bool t_in_internal_dx12_execute = false;
+thread_local ID3D12CommandQueue* t_last_observed_dx12_queue = nullptr;
+thread_local uint64_t t_last_observed_dx12_gen = 0;
 
 bool IsFlipCompatibleFormat(DXGI_FORMAT fmt, bool& out_is_srgb) {
     out_is_srgb = false;
@@ -173,6 +177,7 @@ void TrackSwapChain(IDXGISwapChain* swap_chain, const policy::SwapChainUpgradeDe
         CloseHandle(it->second.waitable_handle);
     }
     g_tracked_swapchains[swap_chain] = info;
+    g_tracked_swapchain_count.store(g_tracked_swapchains.size(), std::memory_order_release);
 }
 
 ipc::GraphicsApi DetectSwapChainApi(IDXGISwapChain* swap_chain) {
@@ -262,7 +267,7 @@ HRESULT ExecuteDxgiPresentPipeline(
 
     HANDLE owned_waitable = nullptr;
     bool has_allow_tearing = false;
-    {
+    if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
         if (it != g_tracked_swapchains.end()) {
@@ -317,14 +322,19 @@ void STDMETHODCALLTYPE HookedExecuteCommandLists(
     if (!g_in_internal_create.load(std::memory_order_relaxed) &&
         !t_in_internal_dx12_execute &&
         self != nullptr) {
-        if (self->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-            ID3D12Device* dev = nullptr;
-            if (SUCCEEDED(self->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) && dev != nullptr) {
-                GlobalDx12QueueRegistry().ObserveExecuteCommandLists(
-                    reinterpret_cast<uintptr_t>(dev),
-                    reinterpret_cast<uintptr_t>(self),
-                    GetCurrentThreadId());
-                dev->Release();
+        const uint64_t gen = g_dx12_registry_gen.load(std::memory_order_acquire);
+        if (t_last_observed_dx12_queue != self || t_last_observed_dx12_gen != gen) {
+            if (self->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                ID3D12Device* dev = nullptr;
+                if (SUCCEEDED(self->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) && dev != nullptr) {
+                    GlobalDx12QueueRegistry().ObserveExecuteCommandLists(
+                        reinterpret_cast<uintptr_t>(dev),
+                        reinterpret_cast<uintptr_t>(self),
+                        GetCurrentThreadId());
+                    dev->Release();
+                    t_last_observed_dx12_queue = self;
+                    t_last_observed_dx12_gen = gen;
+                }
             }
         }
     }
@@ -372,7 +382,7 @@ HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
     overlay::OnBeforeResizeBuffers(self);
 
     uint32_t injected_flags = 0;
-    {
+    if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
         if (it != g_tracked_swapchains.end()) {
@@ -810,9 +820,11 @@ void Shutdown() {
             }
         }
         g_tracked_swapchains.clear();
+        g_tracked_swapchain_count.store(0, std::memory_order_release);
     }
 
     GlobalDx12QueueRegistry().Clear();
+    g_dx12_registry_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
 } // namespace consolemode::dxgi_hook

@@ -11,6 +11,9 @@
 
 namespace {
 
+constexpr DWORD kLateLoadPollIntervalMs = 250;
+constexpr int kLateLoadMaxAttempts = 120; // 30 seconds max late-load watch window
+
 HANDLE g_init_thread = nullptr;
 HANDLE g_shutdown_event = nullptr;
 std::atomic<bool> g_timer_boosted{false};
@@ -28,11 +31,18 @@ DWORD WINAPI HookInitThread(LPVOID) {
     consolemode::opengl_hook::TryInstall();
     consolemode::vulkan_hook::TryInstall();
 
-    while (!consolemode::opengl_hook::IsHooked() || !consolemode::vulkan_hook::IsHooked()) {
-        if (g_shutdown_event != nullptr &&
-            WaitForSingleObject(g_shutdown_event, 250) == WAIT_OBJECT_0) {
-            break;
+    for (int attempt = 0;
+         attempt < kLateLoadMaxAttempts &&
+         (!consolemode::opengl_hook::IsHooked() || !consolemode::vulkan_hook::IsHooked());
+         ++attempt) {
+        if (g_shutdown_event != nullptr) {
+            if (WaitForSingleObject(g_shutdown_event, kLateLoadPollIntervalMs) == WAIT_OBJECT_0) {
+                break;
+            }
+        } else {
+            Sleep(kLateLoadPollIntervalMs);
         }
+
         if (!consolemode::opengl_hook::IsHooked()) {
             consolemode::opengl_hook::TryInstall();
         }
@@ -46,7 +56,7 @@ DWORD WINAPI HookInitThread(LPVOID) {
 
 } // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
     switch (reason) {
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(module);
@@ -58,6 +68,18 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
             if (g_shutdown_event != nullptr) {
                 SetEvent(g_shutdown_event);
             }
+
+            if (lpvReserved != nullptr) {
+                // Process is terminating (ExitProcess): OS holds the Loader Lock and other
+                // threads may already be terminated. Avoid waiting on g_init_thread or running
+                // MinHook/ImGui/DXGI/OpenGL/Vulkan teardown that can deadlock or crash.
+                if (g_timer_boosted.exchange(false, std::memory_order_acq_rel)) {
+                    timeEndPeriod(1);
+                }
+                return TRUE;
+            }
+
+            // Explicit dynamic unload (FreeLibrary): perform orderly teardown.
             if (g_init_thread != nullptr) {
                 WaitForSingleObject(g_init_thread, 1500);
                 CloseHandle(g_init_thread);

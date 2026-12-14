@@ -142,6 +142,7 @@ public sealed class DisplayService : IDisplayService
             if (verifiedHz != refreshRateHz)
             {
                 _logger.Warn("Display", $"Requested {refreshRateHz}Hz, Win32 returned SUCCESS, but live display reports {verifiedHz}Hz.");
+                return false;
             }
             else
             {

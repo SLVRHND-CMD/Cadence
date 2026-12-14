@@ -18,6 +18,7 @@ public sealed class SessionOrchestrator : IDisposable
     private readonly IVrrProvider _vrrProvider;
     private readonly IConfigStore _configStore;
     private readonly IAppLogger _logger;
+    private readonly Func<DateTime> _bootTimestampProvider;
     private readonly object _sync = new();
 
     private SessionState _state = SessionState.Idle;
@@ -33,7 +34,8 @@ public sealed class SessionOrchestrator : IDisposable
         IProcessWatcher processWatcher,
         IVrrProvider vrrProvider,
         IConfigStore configStore,
-        IAppLogger? logger = null)
+        IAppLogger? logger = null,
+        Func<DateTime>? bootTimestampProvider = null)
     {
         _displayService = displayService;
         _nativeEngine = nativeEngine;
@@ -41,10 +43,14 @@ public sealed class SessionOrchestrator : IDisposable
         _vrrProvider = vrrProvider;
         _configStore = configStore;
         _logger = logger ?? NullAppLogger.Instance;
+        _bootTimestampProvider = bootTimestampProvider ?? GetDefaultBootTimestampUtc;
 
         _processWatcher.ProfileProcessStarted += OnWatchedProcessStarted;
         _processWatcher.ProfileProcessExited += OnWatchedProcessExited;
     }
+
+    private static DateTime GetDefaultBootTimestampUtc() =>
+        DateTime.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     public event Action<SessionState, string>? StateChanged;
 
@@ -90,11 +96,32 @@ public sealed class SessionOrchestrator : IDisposable
             _nativeEngine.ClearActiveConfig();
         }
 
+        if (recovery.BootTimestampUtc.HasValue)
+        {
+            DateTime currentBootUtc = _bootTimestampProvider();
+            if (Math.Abs((currentBootUtc - recovery.BootTimestampUtc.Value).TotalSeconds) > 60.0)
+            {
+                _logger.Warn(
+                    "Orchestrator",
+                    $"Skipping hardware recovery for '{recovery.ActiveExeName}': recovery state is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}). Clearing stale recovery file.");
+                _configStore.ClearRecoveryState();
+                return;
+            }
+        }
+
         bool displayRestored = true;
         if (recovery.RefreshRateWasChanged && recovery.OriginalRefreshRateHz > 0)
         {
             DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
-            if (!recovery.AppliedRefreshRateHz.HasValue || caps.CurrentRefreshRateHz == recovery.AppliedRefreshRateHz.Value)
+            if (!string.IsNullOrWhiteSpace(recovery.DisplayDeviceName) &&
+                !string.IsNullOrWhiteSpace(caps.DeviceName) &&
+                !string.Equals(recovery.DisplayDeviceName, caps.DeviceName, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.Warn(
+                    "Orchestrator",
+                    $"Skipping refresh-rate recovery for '{recovery.ActiveExeName}': primary display changed from '{recovery.DisplayDeviceName}' to '{caps.DeviceName}'.");
+            }
+            else if (!recovery.AppliedRefreshRateHz.HasValue || caps.CurrentRefreshRateHz == recovery.AppliedRefreshRateHz.Value)
             {
                 displayRestored = _displayService.SetRefreshRate(recovery.OriginalRefreshRateHz);
             }
@@ -160,7 +187,9 @@ public sealed class SessionOrchestrator : IDisposable
                 NativeEngineWasActive = true,
                 VrrWasChanged = needsVrrChange,
                 OriginalVrrEnabled = originalVrr,
-                SavedAtUtc = DateTime.UtcNow
+                SavedAtUtc = DateTime.UtcNow,
+                BootTimestampUtc = _bootTimestampProvider(),
+                DisplayDeviceName = caps.DeviceName
             };
             _configStore.SaveRecoveryStateAtomic(recovery);
 
@@ -172,6 +201,7 @@ public sealed class SessionOrchestrator : IDisposable
 
             if (!attachResult.Succeeded)
             {
+                _nativeEngine.ClearActiveConfig();
                 _configStore.ClearRecoveryState();
                 SetState(SessionState.Idle, null, $"Native Engine Warning: {attachResult.Message}");
                 return false;

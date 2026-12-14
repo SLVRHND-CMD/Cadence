@@ -31,4 +31,6 @@ public sealed class RecoveryState
     public bool VrrWasChanged { get; set; }
     public bool OriginalVrrEnabled { get; set; }
     public DateTime SavedAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? BootTimestampUtc { get; set; }
+    public string? DisplayDeviceName { get; set; }
 }

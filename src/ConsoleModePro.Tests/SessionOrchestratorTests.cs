@@ -11,6 +11,7 @@ public sealed class SessionOrchestratorTests
     {
         public DisplayCapabilities Caps { get; set; } = new()
         {
+            DeviceName = @"\\.\DISPLAY1",
             Width = 2560,
             Height = 1440,
             CurrentRefreshRateHz = 144,
@@ -26,6 +27,7 @@ public sealed class SessionOrchestratorTests
             SetRefreshCalls.Add(refreshRateHz);
             Caps = new DisplayCapabilities
             {
+                DeviceName = Caps.DeviceName,
                 Width = Caps.Width,
                 Height = Caps.Height,
                 CurrentRefreshRateHz = refreshRateHz,
@@ -475,5 +477,174 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(SessionState.Idle, orchestrator.State);
         Assert.Equal(1, engine.ClearCalls);
         Assert.Equal([120, 144], display.SetRefreshCalls);
+    }
+
+    [Fact]
+    public void ActivateProfile_WhenAttachFails_CallsClearActiveConfig_AndClearsRecoveryState()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine { ShouldFailAttach = true };
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        DateTime bootUtc = new(2026, 12, 14, 1, 0, 0, DateTimeKind.Utc);
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            new NoOpVrrProvider(),
+            store,
+            bootTimestampProvider: () => bootUtc);
+
+        bool ok = orchestrator.ActivateProfile(new GameProfile
+        {
+            ExeName = "failing_game.exe",
+            DisplayName = "Failing Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        }, isManual: true);
+
+        Assert.False(ok);
+        Assert.Equal(SessionState.Idle, orchestrator.State);
+        Assert.Single(engine.AttachCalls);
+        Assert.Equal(1, engine.ClearCalls);
+        Assert.Empty(display.SetRefreshCalls);
+        Assert.Null(store.Recovery);
+    }
+
+    [Fact]
+    public void RecoverIfNeeded_WhenBootTimestampDriftExceeds60Seconds_SkipsHardwareMutations_AndClearsRecovery()
+    {
+        var display = new FakeDisplayService();
+        display.SetRefreshRate(120);
+        display.SetRefreshCalls.Clear();
+
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        var vrr = new FakeVrrProvider { Enabled = false };
+        DateTime savedBootUtc = new(2026, 12, 14, 1, 0, 0, DateTimeKind.Utc);
+        DateTime currentBootUtc = savedBootUtc.AddSeconds(120);
+
+        var store = new InMemoryConfigStore
+        {
+            Recovery = new RecoveryState
+            {
+                OriginalRefreshRateHz = 144,
+                AppliedRefreshRateHz = 120,
+                ActiveExeName = "previous_boot_game.exe",
+                RefreshRateWasChanged = true,
+                NativeEngineWasActive = true,
+                VrrWasChanged = true,
+                OriginalVrrEnabled = true,
+                BootTimestampUtc = savedBootUtc,
+                DisplayDeviceName = @"\\.\DISPLAY1"
+            }
+        };
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            vrr,
+            store,
+            bootTimestampProvider: () => currentBootUtc);
+
+        orchestrator.RecoverIfNeeded();
+
+        Assert.Equal(1, engine.ClearCalls);
+        Assert.Empty(display.SetRefreshCalls);
+        Assert.Empty(vrr.SetCalls);
+        Assert.False(vrr.Enabled);
+        Assert.Null(store.Recovery);
+    }
+
+    [Fact]
+    public void RecoverIfNeeded_WhenPrimaryDisplayChanged_SkipsRefreshRateSwitch_AndClearsRecovery()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                DeviceName = @"\\.\DISPLAY2",
+                Width = 2560,
+                Height = 1440,
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120, 144]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        DateTime bootUtc = new(2026, 12, 14, 1, 0, 0, DateTimeKind.Utc);
+
+        var store = new InMemoryConfigStore
+        {
+            Recovery = new RecoveryState
+            {
+                OriginalRefreshRateHz = 144,
+                AppliedRefreshRateHz = 120,
+                ActiveExeName = "changed_monitor_game.exe",
+                RefreshRateWasChanged = true,
+                NativeEngineWasActive = true,
+                BootTimestampUtc = bootUtc,
+                DisplayDeviceName = @"\\.\DISPLAY1"
+            }
+        };
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            new NoOpVrrProvider(),
+            store,
+            bootTimestampProvider: () => bootUtc.AddSeconds(5));
+
+        orchestrator.RecoverIfNeeded();
+
+        Assert.Equal(1, engine.ClearCalls);
+        Assert.Empty(display.SetRefreshCalls);
+        Assert.Null(store.Recovery);
+    }
+
+    [Fact]
+    public void RecoverIfNeeded_WithLegacyRecoveryNullBootAndDisplay_StillRestoresNormally()
+    {
+        var display = new FakeDisplayService();
+        display.SetRefreshRate(120);
+        display.SetRefreshCalls.Clear();
+
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        var vrr = new FakeVrrProvider { Enabled = false };
+        var store = new InMemoryConfigStore
+        {
+            Recovery = new RecoveryState
+            {
+                OriginalRefreshRateHz = 144,
+                AppliedRefreshRateHz = 120,
+                ActiveExeName = "legacy_game.exe",
+                RefreshRateWasChanged = true,
+                NativeEngineWasActive = true,
+                VrrWasChanged = true,
+                OriginalVrrEnabled = true,
+                BootTimestampUtc = null,
+                DisplayDeviceName = null
+            }
+        };
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            vrr,
+            store,
+            bootTimestampProvider: () => new DateTime(2026, 12, 14, 6, 0, 0, DateTimeKind.Utc));
+
+        orchestrator.RecoverIfNeeded();
+
+        Assert.Equal(1, engine.ClearCalls);
+        Assert.Equal([144], display.SetRefreshCalls);
+        Assert.Equal([true], vrr.SetCalls);
+        Assert.True(vrr.Enabled);
+        Assert.Null(store.Recovery);
     }
 }

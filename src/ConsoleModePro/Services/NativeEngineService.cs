@@ -8,6 +8,16 @@ using ConsoleModePro.Services.Interfaces;
 
 namespace ConsoleModePro.Services;
 
+internal interface INativeIpcStore : IDisposable
+{
+    bool IsInitialized { get; }
+    bool TryInitialize(IAppLogger logger);
+    NativeIpcBlock Read();
+    void Write(in NativeIpcBlock block);
+}
+
+internal delegate bool InjectDllDelegate(uint pid, string fullDllPath, out string error);
+
 public sealed class NativeEngineService : INativeEngineService
 {
     public const string HookDllFileName = "ConsoleModePro.Hook.x64.dll";
@@ -23,23 +33,51 @@ public sealed class NativeEngineService : INativeEngineService
         "csrss.exe",
         "lsass.exe",
         "winlogon.exe",
-        "services.exe"
+        "services.exe",
+        "LosslessScaling.exe"
     };
 
     private readonly IAppLogger _logger;
     private readonly string _hookDllPath;
+    private readonly INativeIpcStore _ipcStore;
+    private readonly Func<string, bool> _fileExists;
+    private readonly Func<string, (uint Pid, long StartTimeUtcTicks)?> _findProcessIdentity;
+    private readonly InjectDllDelegate _injectDll;
+    private readonly Func<uint, long, bool> _isProcessAlive;
     private readonly HashSet<(uint Pid, long StartTimeUtcTicks)> _injectedProcesses = [];
     private readonly object _sync = new();
 
-    private MemoryMappedFile? _mmf;
-    private MemoryMappedViewAccessor? _accessor;
     private uint _configSequence;
     private bool _disposed;
 
     public NativeEngineService(IAppLogger? logger = null, string? hookDllPath = null)
+        : this(
+            logger,
+            hookDllPath,
+            ipcStore: null,
+            fileExists: null,
+            findProcessIdentity: null,
+            injectDll: null,
+            isProcessAlive: null)
+    {
+    }
+
+    internal NativeEngineService(
+        IAppLogger? logger,
+        string? hookDllPath,
+        INativeIpcStore? ipcStore,
+        Func<string, bool>? fileExists = null,
+        Func<string, (uint Pid, long StartTimeUtcTicks)?>? findProcessIdentity = null,
+        InjectDllDelegate? injectDll = null,
+        Func<uint, long, bool>? isProcessAlive = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
         _hookDllPath = hookDllPath ?? Path.Combine(AppContext.BaseDirectory, HookDllFileName);
+        _ipcStore = ipcStore ?? new MemoryMappedIpcStore();
+        _fileExists = fileExists ?? File.Exists;
+        _findProcessIdentity = findProcessIdentity ?? FindRunningProcessIdentity;
+        _injectDll = injectDll ?? TryInjectDll;
+        _isProcessAlive = isProcessAlive ?? IsProcessAlive;
         TryInitializeIpc();
     }
 
@@ -67,8 +105,8 @@ public sealed class NativeEngineService : INativeEngineService
     {
         lock (_sync)
         {
-            bool dllPresent = File.Exists(_hookDllPath);
-            if (_accessor is null)
+            bool dllPresent = _fileExists(_hookDllPath);
+            if (!_ipcStore.IsInitialized)
             {
                 return new NativeEngineStatus(
                     dllPresent,
@@ -82,7 +120,7 @@ public sealed class NativeEngineService : INativeEngineService
                     NativeFeatureFlags.None);
             }
 
-            _accessor.Read(0, out NativeIpcBlock block);
+            NativeIpcBlock block = _ipcStore.Read();
             ulong nowMs = unchecked((ulong)Environment.TickCount64);
             bool receiving = block.HookedPid != 0 &&
                              block.HeartbeatMs != 0 &&
@@ -128,21 +166,20 @@ public sealed class NativeEngineService : INativeEngineService
         {
             PruneExitedProcesses();
 
-            if (_accessor is null && !TryInitializeIpc())
+            if (!_ipcStore.IsInitialized && !TryInitializeIpc())
             {
                 return new NativeAttachResult(false, 0, "Failed to initialize shared-memory IPC.");
             }
 
-            (uint Pid, long StartTimeUtcTicks)? procIdentity = FindRunningProcessIdentity(normalized);
+            (uint Pid, long StartTimeUtcTicks)? procIdentity = _findProcessIdentity(normalized);
             if (!procIdentity.HasValue)
             {
                 return new NativeAttachResult(false, 0, $"Process '{normalized}' is not currently running.");
             }
 
             (uint pid, long startTicks) = procIdentity.Value;
-            WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true);
 
-            if (!File.Exists(_hookDllPath))
+            if (!_fileExists(_hookDllPath))
             {
                 return new NativeAttachResult(
                     false,
@@ -150,14 +187,33 @@ public sealed class NativeEngineService : INativeEngineService
                     $"Native hook DLL not found at '{_hookDllPath}'. Build ConsoleModePro.Hook first.");
             }
 
+            WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true);
+
             if (!_injectedProcesses.Contains((pid, startTicks)))
             {
-                if (!TryInjectDll(pid, _hookDllPath, out string error))
+                bool injected = false;
+                try
                 {
-                    return new NativeAttachResult(false, pid, error);
-                }
+                    if (!_injectDll(pid, _hookDllPath, out string error))
+                    {
+                        return new NativeAttachResult(false, pid, error);
+                    }
 
-                _injectedProcesses.Add((pid, startTicks));
+                    injected = true;
+                    _injectedProcesses.Add((pid, startTicks));
+                }
+                finally
+                {
+                    if (!injected)
+                    {
+                        WriteIpcConfig(
+                            0,
+                            new RationalFps(0, 1),
+                            NativePacingMode.HybridWait,
+                            NativeFeatureFlags.None,
+                            resetOverlayOverrides: true);
+                    }
+                }
             }
 
             _logger.Info("NativeEngine",
@@ -173,12 +229,12 @@ public sealed class NativeEngineService : INativeEngineService
     {
         lock (_sync)
         {
-            if (_accessor is null)
+            if (!_ipcStore.IsInitialized)
             {
                 return false;
             }
 
-            _accessor.Read(0, out NativeIpcBlock block);
+            NativeIpcBlock block = _ipcStore.Read();
             if (block.TargetPid == 0)
             {
                 return false;
@@ -195,7 +251,7 @@ public sealed class NativeEngineService : INativeEngineService
     {
         lock (_sync)
         {
-            if (_accessor is null)
+            if (!_ipcStore.IsInitialized)
             {
                 return;
             }
@@ -207,34 +263,25 @@ public sealed class NativeEngineService : INativeEngineService
 
     private bool TryInitializeIpc()
     {
-        if (!OperatingSystem.IsWindows())
+        if (_ipcStore.IsInitialized)
         {
-            return false;
-        }
-
-        try
-        {
-            _mmf = MemoryMappedFile.CreateOrOpen(
-                NativeIpcBlock.SharedMemoryName,
-                Marshal.SizeOf<NativeIpcBlock>(),
-                MemoryMappedFileAccess.ReadWrite);
-            _accessor = _mmf.CreateViewAccessor(0, Marshal.SizeOf<NativeIpcBlock>(), MemoryMappedFileAccess.ReadWrite);
-
-            NativeIpcBlock initBlock = new()
-            {
-                Magic = NativeIpcBlock.IpcMagic,
-                Version = NativeIpcBlock.IpcVersion,
-                ConfigSequence = ++_configSequence,
-                TargetFpsDen = 1
-            };
-            _accessor.Write(0, ref initBlock);
             return true;
         }
-        catch (Exception ex)
+
+        if (!_ipcStore.TryInitialize(_logger))
         {
-            _logger.Error("NativeEngine", "Failed to create shared-memory IPC mapping.", ex);
             return false;
         }
+
+        NativeIpcBlock initBlock = new()
+        {
+            Magic = NativeIpcBlock.IpcMagic,
+            Version = NativeIpcBlock.IpcVersion,
+            ConfigSequence = ++_configSequence,
+            TargetFpsDen = 1
+        };
+        _ipcStore.Write(in initBlock);
+        return true;
     }
 
     private void WriteIpcConfig(
@@ -244,12 +291,12 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags flags,
         bool resetOverlayOverrides)
     {
-        if (_accessor is null)
+        if (!_ipcStore.IsInitialized)
         {
             return;
         }
 
-        _accessor.Read(0, out NativeIpcBlock block);
+        NativeIpcBlock block = _ipcStore.Read();
         block.Magic = NativeIpcBlock.IpcMagic;
         block.Version = NativeIpcBlock.IpcVersion;
         block.TargetPid = targetPid;
@@ -263,7 +310,7 @@ public sealed class NativeEngineService : INativeEngineService
             block.OverlayVisible = 0;
         }
         block.ConfigSequence = ++_configSequence;
-        _accessor.Write(0, ref block);
+        _ipcStore.Write(in block);
     }
 
     private static long TryGetStartTimeUtcTicks(Process proc)
@@ -320,20 +367,25 @@ public sealed class NativeEngineService : INativeEngineService
         return fallback;
     }
 
+    private static bool IsProcessAlive(uint pid, long startTimeUtcTicks)
+    {
+        try
+        {
+            using Process proc = Process.GetProcessById((int)pid);
+            return !proc.HasExited && TryGetStartTimeUtcTicks(proc) == startTimeUtcTicks;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void PruneExitedProcesses()
     {
         List<(uint Pid, long StartTimeUtcTicks)> stale = [];
         foreach ((uint Pid, long StartTimeUtcTicks) entry in _injectedProcesses)
         {
-            try
-            {
-                using Process proc = Process.GetProcessById((int)entry.Pid);
-                if (proc.HasExited || TryGetStartTimeUtcTicks(proc) != entry.StartTimeUtcTicks)
-                {
-                    stale.Add(entry);
-                }
-            }
-            catch
+            if (!_isProcessAlive(entry.Pid, entry.StartTimeUtcTicks))
             {
                 stale.Add(entry);
             }
@@ -432,8 +484,77 @@ public sealed class NativeEngineService : INativeEngineService
 
         _disposed = true;
         ClearActiveConfig();
-        _accessor?.Dispose();
-        _mmf?.Dispose();
+        _ipcStore.Dispose();
+    }
+
+    private sealed class MemoryMappedIpcStore : INativeIpcStore
+    {
+        private MemoryMappedFile? _mmf;
+        private MemoryMappedViewAccessor? _accessor;
+
+        public bool IsInitialized => _accessor is not null;
+
+        public bool TryInitialize(IAppLogger logger)
+        {
+            if (_accessor is not null)
+            {
+                return true;
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                return false;
+            }
+
+            try
+            {
+                _mmf = MemoryMappedFile.CreateOrOpen(
+                    NativeIpcBlock.SharedMemoryName,
+                    Marshal.SizeOf<NativeIpcBlock>(),
+                    MemoryMappedFileAccess.ReadWrite);
+                _accessor = _mmf.CreateViewAccessor(0, Marshal.SizeOf<NativeIpcBlock>(), MemoryMappedFileAccess.ReadWrite);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                logger.Error("NativeEngine", "Failed to create shared-memory IPC mapping.", ex);
+                _accessor?.Dispose();
+                _accessor = null;
+                _mmf?.Dispose();
+                _mmf = null;
+                return false;
+            }
+        }
+
+        public NativeIpcBlock Read()
+        {
+            if (_accessor is null)
+            {
+                return default;
+            }
+
+            _accessor.Read(0, out NativeIpcBlock block);
+            return block;
+        }
+
+        public void Write(in NativeIpcBlock block)
+        {
+            if (_accessor is null)
+            {
+                return;
+            }
+
+            NativeIpcBlock copy = block;
+            _accessor.Write(0, ref copy);
+        }
+
+        public void Dispose()
+        {
+            _accessor?.Dispose();
+            _accessor = null;
+            _mmf?.Dispose();
+            _mmf = null;
+        }
     }
 
     private const uint ProcessCreateThread = 0x0002;

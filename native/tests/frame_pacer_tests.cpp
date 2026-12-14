@@ -442,12 +442,42 @@ void TestDx12QueueRegistry() {
     Expect(reg.ResolveQueue(kSwapChainB, kDev2, 500u) == 0u, "Clear removes fallback entries");
 }
 
+void TestBusyWaitAndReset() {
+    int64_t fake_now = 1'000'000'000LL;
+    int sleep_calls = 0;
+
+    consolemode::FramePacer pacer(
+        [&]() {
+            fake_now += 250'000LL;
+            return fake_now;
+        },
+        [&](int64_t ns) {
+            ++sleep_calls;
+            fake_now += ns;
+        });
+
+    pacer.Configure(60, 1, consolemode::ipc::PacingMode::BusyWait);
+    pacer.Pace(); // Anchor
+    fake_now += 2'000'000LL;
+    pacer.Pace();
+
+    Expect(sleep_calls == 0, "BusyWait never invokes sleep_fn");
+    Expect(pacer.Telemetry().frame_count == 2, "BusyWait tracks frame count");
+
+    pacer.Reset();
+    const auto reset_telemetry = pacer.Telemetry();
+    Expect(reset_telemetry.frame_count == 0, "Reset clears frame count");
+    Expect(reset_telemetry.last_frametime_us == 0, "Reset clears last frametime");
+    Expect(reset_telemetry.avg_fps_x100 == 0, "Reset clears avg fps");
+}
+
 } // namespace
 
 int main() {
     TestRationalIntervals();
     TestHybridPacingAndTelemetry();
     TestHitchRecovery();
+    TestBusyWaitAndReset();
     TestSwapChainPolicy();
     TestOverlayState();
     TestVrrController();
