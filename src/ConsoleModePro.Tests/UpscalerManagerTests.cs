@@ -259,4 +259,246 @@ public sealed class UpscalerManagerTests : IDisposable
         Assert.True(res.Succeeded);
         Assert.Equal("OPTI-NESTED", File.ReadAllText(Path.Combine(gameDir, "dxgi.dll")));
     }
+
+    [Fact]
+    public void ApplyToGame_RejectsEmptyOrMissingSourceDll_BeforeTouchingGameDirectory()
+    {
+        string gameDir = CreateSubDir("empty_src_game");
+        string exePath = Path.Combine(gameDir, "spgame.exe");
+        File.WriteAllText(exePath, "exe");
+        string origFfx = Path.Combine(gameDir, UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllText(origFfx, "ORIG-FFX-BYTES");
+
+        string optiDir = CreateSubDir("opti_empty");
+        File.WriteAllBytes(Path.Combine(optiDir, "OptiScaler.dll"), []);
+
+        string overridesRoot = CreateSubDir("ovr_empty");
+        string emptyOverride = Path.Combine(CreateSubDir("ovr_empty", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllBytes(emptyOverride, []);
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+
+        // Case 1: 0-byte OptiScaler.dll must be rejected before modifying game directory.
+        UpscalerActionResult emptyOptiResult = manager.ApplyToGame(
+            new GameProfile
+            {
+                ExeName = "spgame.exe",
+                ExePath = exePath,
+                DisplayName = "SP Game",
+                EnableOptiScaler = true
+            },
+            new GlobalSettings { OptiScalerLibraryDirectory = optiDir });
+
+        Assert.False(emptyOptiResult.Succeeded);
+        Assert.Contains("empty", emptyOptiResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(Path.Combine(gameDir, "dxgi.dll")));
+        Assert.False(File.Exists(Path.Combine(gameDir, UpscalerManager.ManifestFileName)));
+        Assert.Equal("ORIG-FFX-BYTES", File.ReadAllText(origFfx));
+
+        // Case 2: 0-byte FSR 4 override DLL must be rejected before modifying game directory.
+        UpscalerActionResult emptyOverrideResult = manager.ApplyToGame(
+            new GameProfile
+            {
+                ExeName = "spgame.exe",
+                ExePath = exePath,
+                DisplayName = "SP Game",
+                Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact
+            },
+            new GlobalSettings { Fsr4OverrideLibraryDirectory = overridesRoot });
+
+        Assert.False(emptyOverrideResult.Succeeded);
+        Assert.Contains("empty", emptyOverrideResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("ORIG-FFX-BYTES", File.ReadAllText(origFfx));
+        Assert.False(File.Exists(origFfx + UpscalerManager.BackupSuffix));
+        Assert.False(File.Exists(Path.Combine(gameDir, UpscalerManager.ManifestFileName)));
+
+        // Case 3: Missing custom FSR 4 DLL must be rejected before touching game directory.
+        UpscalerActionResult missingCustomResult = manager.ApplyToGame(
+            new GameProfile
+            {
+                ExeName = "spgame.exe",
+                ExePath = exePath,
+                DisplayName = "SP Game",
+                Fsr4OverrideVariant = Fsr4OverrideVariant.CustomFile,
+                CustomFsr4DllPath = Path.Combine(_tempRoot, "does_not_exist.dll")
+            },
+            new GlobalSettings());
+
+        Assert.False(missingCustomResult.Succeeded);
+        Assert.Equal("ORIG-FFX-BYTES", File.ReadAllText(origFfx));
+        Assert.False(File.Exists(origFfx + UpscalerManager.BackupSuffix));
+    }
+
+    [Fact]
+    public void ApplyToGame_ReDeployWithoutManifest_NeverOverwritesExistingOrigBackup()
+    {
+        string gameDir = CreateSubDir("redeploy_no_manifest");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        string targetFfx = Path.Combine(gameDir, UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllText(targetFfx, "ORIGINAL-GAME-DLL");
+
+        string overridesRoot = CreateSubDir("ovr_redeploy");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_redeploy", "r2", "lossy"), UpscalerManager.FidelityFxUpscalerDllName),
+            "DEPLOY-V1-LOSSY");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_redeploy", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName),
+            "DEPLOY-V2-EXACT");
+
+        var global = new GlobalSettings { Fsr4OverrideLibraryDirectory = overridesRoot };
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Test Game",
+            Fsr4OverrideVariant = Fsr4OverrideVariant.R2Lossy
+        };
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+
+        UpscalerActionResult first = manager.ApplyToGame(profile, global);
+        Assert.True(first.Succeeded);
+        Assert.Equal("DEPLOY-V1-LOSSY", File.ReadAllText(targetFfx));
+        Assert.Equal("ORIGINAL-GAME-DLL", File.ReadAllText(targetFfx + UpscalerManager.BackupSuffix));
+
+        // Simulate missing manifest before a second deploy over the already-deployed DLL.
+        File.Delete(Path.Combine(gameDir, UpscalerManager.ManifestFileName));
+
+        profile.Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact;
+        UpscalerActionResult second = manager.ApplyToGame(profile, global);
+        Assert.True(second.Succeeded);
+        Assert.Equal("DEPLOY-V2-EXACT", File.ReadAllText(targetFfx));
+        Assert.Equal("ORIGINAL-GAME-DLL", File.ReadAllText(targetFfx + UpscalerManager.BackupSuffix));
+
+        // Restoring must recover the original game DLL, not DEPLOY-V1-LOSSY.
+        UpscalerActionResult restore = manager.RestoreGame(profile);
+        Assert.True(restore.Succeeded);
+        Assert.Equal("ORIGINAL-GAME-DLL", File.ReadAllText(targetFfx));
+        Assert.False(File.Exists(targetFfx + UpscalerManager.BackupSuffix));
+    }
+
+    [Fact]
+    public void ApplyToGame_MidDeployFailure_RollsBackAllPartialChanges()
+    {
+        string gameDir = CreateSubDir("rollback_game");
+        string exePath = Path.Combine(gameDir, "rollback.exe");
+        File.WriteAllText(exePath, "exe");
+        string targetFfx = Path.Combine(gameDir, UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllText(targetFfx, "ORIG-FFX-BYTES");
+
+        string optiDir = CreateSubDir("opti_rollback");
+        File.WriteAllText(Path.Combine(optiDir, "OptiScaler.dll"), "OPTISCALER-DLL");
+
+        string overridesRoot = CreateSubDir("ovr_rollback");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_rollback", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName),
+            "FSR4-OVERRIDE");
+
+        // Inject a failure when writing the override DLL (after dxgi.dll, OptiScaler.ini, and .cmpro.orig backup were written).
+        var manager = new UpscalerManager(
+            logger: null,
+            amdDriverFsr4Probe: () => true,
+            fileCopyAction: (src, dst, overwrite) =>
+            {
+                if (string.Equals(Path.GetFileName(dst), UpscalerManager.FidelityFxUpscalerDllName, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException("Simulated disk write failure.");
+                }
+                File.Copy(src, dst, overwrite);
+            });
+
+        var profile = new GameProfile
+        {
+            ExeName = "rollback.exe",
+            ExePath = exePath,
+            DisplayName = "Rollback Game",
+            EnableOptiScaler = true,
+            Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact
+        };
+        var global = new GlobalSettings
+        {
+            OptiScalerLibraryDirectory = optiDir,
+            Fsr4OverrideLibraryDirectory = overridesRoot
+        };
+
+        UpscalerActionResult result = manager.ApplyToGame(profile, global);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("rolled back", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(Path.Combine(gameDir, "dxgi.dll")));
+        Assert.False(File.Exists(Path.Combine(gameDir, "OptiScaler.ini")));
+        Assert.False(File.Exists(Path.Combine(gameDir, UpscalerManager.ManifestFileName)));
+        Assert.False(File.Exists(targetFfx + UpscalerManager.BackupSuffix));
+        Assert.Equal("ORIG-FFX-BYTES", File.ReadAllText(targetFfx));
+    }
+
+    [Fact]
+    public void RestoreGame_CorruptManifest_ReturnsClearErrorWithoutThrowing()
+    {
+        string gameDir = CreateSubDir("corrupt_manifest_game");
+        string exePath = Path.Combine(gameDir, "corrupt.exe");
+        File.WriteAllText(exePath, "exe");
+        string ffxPath = Path.Combine(gameDir, UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllText(ffxPath, "DEPLOYED-FFX");
+        File.WriteAllText(ffxPath + UpscalerManager.BackupSuffix, "ORIG-FFX");
+        File.WriteAllText(Path.Combine(gameDir, UpscalerManager.ManifestFileName), "{ \"Version\": 1, \"Files\": [ truncated...");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile { ExeName = "corrupt.exe", ExePath = exePath, DisplayName = "Corrupt Manifest Game" };
+
+        UpscalerActionResult res = manager.RestoreGame(profile);
+
+        Assert.False(res.Succeeded);
+        Assert.Contains("corrupted", res.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(UpscalerManager.BackupSuffix, res.Message, StringComparison.OrdinalIgnoreCase);
+        // Existing backup must remain intact for manual recovery.
+        Assert.Equal("ORIG-FFX", File.ReadAllText(ffxPath + UpscalerManager.BackupSuffix));
+    }
+
+    [Fact]
+    public void RestoreGame_MissingBackupFile_ReportsPartialRestoreClearlyWithoutThrowing()
+    {
+        string gameDir = CreateSubDir("missing_backup_game");
+        string exePath = Path.Combine(gameDir, "partial.exe");
+        File.WriteAllText(exePath, "exe");
+        string targetFfx = Path.Combine(gameDir, UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllText(targetFfx, "ORIG-FFX");
+
+        string optiDir = CreateSubDir("opti_partial");
+        File.WriteAllText(Path.Combine(optiDir, "OptiScaler.dll"), "OPTISCALER-DLL");
+
+        string overridesRoot = CreateSubDir("ovr_partial");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_partial", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName),
+            "FSR4-OVERRIDE");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "partial.exe",
+            ExePath = exePath,
+            DisplayName = "Partial Restore Game",
+            EnableOptiScaler = true,
+            Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact
+        };
+        var global = new GlobalSettings
+        {
+            OptiScalerLibraryDirectory = optiDir,
+            Fsr4OverrideLibraryDirectory = overridesRoot
+        };
+
+        Assert.True(manager.ApplyToGame(profile, global).Succeeded);
+
+        // Simulate user or external tool deleting the .cmpro.orig backup.
+        File.Delete(targetFfx + UpscalerManager.BackupSuffix);
+
+        UpscalerActionResult restore = manager.RestoreGame(profile);
+
+        Assert.False(restore.Succeeded);
+        Assert.Contains("Partially restored", restore.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("missing backup", restore.Message, StringComparison.OrdinalIgnoreCase);
+        // Non-backed-up deployed files (dxgi.dll, OptiScaler.ini) were still cleanly removed.
+        Assert.False(File.Exists(Path.Combine(gameDir, "dxgi.dll")));
+        Assert.False(File.Exists(Path.Combine(gameDir, "OptiScaler.ini")));
+    }
 }

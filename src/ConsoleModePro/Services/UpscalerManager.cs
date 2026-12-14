@@ -40,11 +40,24 @@ public sealed class UpscalerManager : IUpscalerManager
 
     private readonly IAppLogger _logger;
     private readonly Func<bool> _amdDriverFsr4Probe;
+    private readonly Action<string, string, bool> _fileCopyAction;
+    private readonly Action<string, string> _manifestWriteAction;
 
     public UpscalerManager(IAppLogger? logger = null, Func<bool>? amdDriverFsr4Probe = null)
+        : this(logger, amdDriverFsr4Probe, fileCopyAction: null, manifestWriteAction: null)
+    {
+    }
+
+    internal UpscalerManager(
+        IAppLogger? logger,
+        Func<bool>? amdDriverFsr4Probe,
+        Action<string, string, bool>? fileCopyAction,
+        Action<string, string>? manifestWriteAction = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
         _amdDriverFsr4Probe = amdDriverFsr4Probe ?? ProbeSystemAmdFsr4Driver;
+        _fileCopyAction = fileCopyAction ?? ((src, dst, overwrite) => File.Copy(src, dst, overwrite));
+        _manifestWriteAction = manifestWriteAction ?? WriteManifestAtomically;
     }
 
     public GameUpscalerInspection InspectGame(GameProfile profile)
@@ -124,7 +137,7 @@ public sealed class UpscalerManager : IUpscalerManager
 
         string manifestPath = Path.Combine(gameDir, ManifestFileName);
         bool hasManagedDeployment = File.Exists(manifestPath);
-        if (hasManagedDeployment && TryLoadManifest(manifestPath) is { OptiScalerDeployed: true })
+        if (hasManagedDeployment && TryLoadManifest(manifestPath, out _) is { OptiScalerDeployed: true })
         {
             optiInstalled = true;
         }
@@ -224,8 +237,11 @@ public sealed class UpscalerManager : IUpscalerManager
                 $"Blocked: anti-cheat files were found in this game folder ({sample}). Only use FSR 4 / OptiScaler in offline or single-player games.");
         }
 
+        // Pre-flight validation: verify all required and present optional source files exist and are non-empty
+        // BEFORE modifying any file or restoring backups in the game directory.
         string? optiSourceDir = null;
         string? optiMainSourceFile = null;
+        List<(string FileName, string SourcePath)> optiOptionalSources = [];
         if (profile.EnableOptiScaler)
         {
             if (string.IsNullOrWhiteSpace(global.OptiScalerLibraryDirectory) ||
@@ -243,6 +259,26 @@ public sealed class UpscalerManager : IUpscalerManager
                     false,
                     $"Could not find OptiScaler.dll (or dxgi.dll) in '{global.OptiScalerLibraryDirectory}'.");
             }
+
+            string? mainValidationError = ValidateSourceFile(optiMainSourceFile, "OptiScaler DLL");
+            if (mainValidationError is not null)
+            {
+                return new UpscalerActionResult(false, mainValidationError);
+            }
+
+            foreach (string optionalFile in OptionalOptiScalerFiles)
+            {
+                string src = Path.Combine(optiSourceDir, optionalFile);
+                if (File.Exists(src))
+                {
+                    string? optionalValidationError = ValidateSourceFile(src, $"OptiScaler companion '{optionalFile}'");
+                    if (optionalValidationError is not null)
+                    {
+                        return new UpscalerActionResult(false, optionalValidationError);
+                    }
+                    optiOptionalSources.Add((optionalFile, src));
+                }
+            }
         }
 
         string? overrideDllSource = null;
@@ -256,6 +292,12 @@ public sealed class UpscalerManager : IUpscalerManager
                     profile.Fsr4OverrideVariant == Fsr4OverrideVariant.CustomFile
                         ? "Custom FSR 4 DLL file was not found."
                         : "Could not find matching RX 6000 shader override DLL in your FSR 4 Overrides folder.");
+            }
+
+            string? overrideValidationError = ValidateSourceFile(overrideDllSource, "FSR 4 override DLL");
+            if (overrideValidationError is not null)
+            {
+                return new UpscalerActionResult(false, overrideValidationError);
             }
         }
 
@@ -276,23 +318,22 @@ public sealed class UpscalerManager : IUpscalerManager
             OverrideVariant = profile.Fsr4OverrideVariant
         };
 
+        List<DeployedFileJournalEntry> journal = [];
+        string manifestPath = Path.Combine(gameDir, ManifestFileName);
+
         try
         {
             if (profile.EnableOptiScaler && optiSourceDir is not null && optiMainSourceFile is not null)
             {
-                DeployFileWithBackup(optiMainSourceFile, Path.Combine(gameDir, "dxgi.dll"), gameDir, manifest);
+                DeployFileWithBackup(optiMainSourceFile, Path.Combine(gameDir, "dxgi.dll"), gameDir, manifest, journal);
 
                 bool copiedIni = false;
-                foreach (string optionalFile in OptionalOptiScalerFiles)
+                foreach ((string optionalFile, string src) in optiOptionalSources)
                 {
-                    string src = Path.Combine(optiSourceDir, optionalFile);
-                    if (File.Exists(src))
+                    DeployFileWithBackup(src, Path.Combine(gameDir, optionalFile), gameDir, manifest, journal);
+                    if (string.Equals(optionalFile, "OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
                     {
-                        DeployFileWithBackup(src, Path.Combine(gameDir, optionalFile), gameDir, manifest);
-                        if (string.Equals(optionalFile, "OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
-                        {
-                            copiedIni = true;
-                        }
+                        copiedIni = true;
                     }
                 }
 
@@ -300,6 +341,16 @@ public sealed class UpscalerManager : IUpscalerManager
                 if (!copiedIni && !File.Exists(targetIni))
                 {
                     const string defaultIni = "[Upscalers]\r\nDx12Upscaler=fsr31\r\n[FSR]\r\nFsr4Update=true\r\n";
+                    var iniJournalEntry = new DeployedFileJournalEntry
+                    {
+                        TargetPath = targetIni,
+                        BackupPath = targetIni + BackupSuffix,
+                        TargetExistedBeforeAttempt = false,
+                        BackupExistedBeforeAttempt = File.Exists(targetIni + BackupSuffix),
+                        TargetModified = true
+                    };
+                    journal.Add(iniJournalEntry);
+
                     File.WriteAllText(targetIni, defaultIni);
                     manifest.Files.Add(new UpscalerManagedFileEntry
                     {
@@ -321,85 +372,199 @@ public sealed class UpscalerManager : IUpscalerManager
                         ? inspection.NativeFidelityFxDllPath
                         : Path.Combine(gameDir, FidelityFxUpscalerDllName);
 
-                DeployFileWithBackup(overrideDllSource, targetOverridePath, gameDir, manifest);
+                DeployFileWithBackup(overrideDllSource, targetOverridePath, gameDir, manifest, journal);
             }
 
-            string manifestPath = Path.Combine(gameDir, ManifestFileName);
-            string tmpPath = manifestPath + ".tmp";
-            File.WriteAllText(tmpPath, JsonSerializer.Serialize(manifest, JsonOptions));
-            File.Move(tmpPath, manifestPath, overwrite: true);
+            string manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
+            _manifestWriteAction(manifestPath, manifestJson);
 
+            CleanupPreAttemptSnapshots(journal);
             _logger.Info("Upscaler", $"Applied FSR 4 settings ({manifest.Files.Count} file(s)) to {profile.DisplayName}.");
             return new UpscalerActionResult(true, $"Applied FSR 4 settings ({manifest.Files.Count} file(s)) cleanly with backup.");
         }
         catch (Exception ex)
         {
+            List<string> rollbackWarnings = RollbackDeployment(journal);
+            TryDeleteFile(manifestPath + ".tmp");
+
             _logger.Error("Upscaler", $"Failed while applying FSR 4 files for {profile.DisplayName}.", ex);
-            return new UpscalerActionResult(false, $"Could not apply FSR 4 files: {ex.Message}");
+            string rollbackNote = rollbackWarnings.Count == 0
+                ? "All partial changes from this attempt were rolled back."
+                : $"Rollback attempted with warnings: {string.Join("; ", rollbackWarnings)}.";
+            return new UpscalerActionResult(false, $"Could not apply FSR 4 files: {ex.Message} {rollbackNote}");
         }
     }
 
     public UpscalerActionResult RestoreGame(GameProfile profile)
     {
-        string? gameDir = GetValidGameDirectory(profile);
-        if (string.IsNullOrEmpty(gameDir))
-        {
-            return new UpscalerActionResult(false, "Locate the game's .exe first before restoring files.");
-        }
-
-        string manifestPath = Path.Combine(gameDir, ManifestFileName);
-        if (!File.Exists(manifestPath))
-        {
-            return new UpscalerActionResult(true, "No ConsoleMode Pro FSR 4 changes found in this game folder.");
-        }
-
-        UpscalerDeploymentManifest? manifest = TryLoadManifest(manifestPath);
-        if (manifest is null)
-        {
-            return new UpscalerActionResult(false, "Saved backup manifest could not be read.");
-        }
-
         try
         {
+            string? gameDir = GetValidGameDirectory(profile);
+            if (string.IsNullOrEmpty(gameDir))
+            {
+                return new UpscalerActionResult(false, "Locate the game's .exe first before restoring files.");
+            }
+
+            string manifestPath = Path.Combine(gameDir, ManifestFileName);
+            if (!File.Exists(manifestPath))
+            {
+                List<string> orphanedBackups = FindBackupFiles(gameDir);
+                if (orphanedBackups.Count > 0)
+                {
+                    return new UpscalerActionResult(
+                        false,
+                        $"No backup manifest was found, but {orphanedBackups.Count} backup file(s) ({BackupSuffix}) exist in the game folder. Rename them back manually or verify game files in your launcher.");
+                }
+
+                return new UpscalerActionResult(true, "No ConsoleMode Pro FSR 4 changes found in this game folder.");
+            }
+
+            UpscalerDeploymentManifest? manifest = TryLoadManifest(manifestPath, out string? manifestError);
+            if (manifest is null || manifest.Files is null)
+            {
+                List<string> intactBackups = FindBackupFiles(gameDir);
+                string reason = string.IsNullOrWhiteSpace(manifestError) ? "invalid or truncated JSON" : manifestError;
+                string backupGuidance = intactBackups.Count > 0
+                    ? $"Found {intactBackups.Count} backup file(s) ({BackupSuffix}) still intact in the game folder; restore them manually by removing the '{BackupSuffix}' suffix or verify game files in your launcher."
+                    : "Verify game files in your launcher to ensure original DLLs are intact.";
+
+                _logger.Warn("Upscaler", $"Manifest '{manifestPath}' could not be read: {reason}");
+                return new UpscalerActionResult(
+                    false,
+                    $"Saved backup manifest '{ManifestFileName}' is corrupted or unreadable ({reason}). {backupGuidance}");
+            }
+
             string normalizedRoot = Path.GetFullPath(gameDir)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
+            List<string> restoredFiles = [];
+            List<string> preservedModifiedFiles = [];
+            List<string> failedItems = [];
+            List<UpscalerManagedFileEntry> remainingEntries = [];
+
             for (int i = manifest.Files.Count - 1; i >= 0; i--)
             {
-                UpscalerManagedFileEntry entry = manifest.Files[i];
-                string targetPath = Path.GetFullPath(Path.Combine(gameDir, entry.RelativePath));
-                if (!targetPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                UpscalerManagedFileEntry? entry = manifest.Files[i];
+                if (entry is null || string.IsNullOrWhiteSpace(entry.RelativePath))
                 {
+                    failedItems.Add("(corrupt manifest entry with missing file path)");
                     continue;
                 }
 
-                if (entry.HadOriginal && !string.IsNullOrWhiteSpace(entry.BackupRelativePath))
+                try
                 {
-                    string backupPath = Path.GetFullPath(Path.Combine(gameDir, entry.BackupRelativePath));
-                    if (backupPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) &&
-                        File.Exists(backupPath))
+                    string targetPath = Path.GetFullPath(Path.Combine(gameDir, entry.RelativePath));
+                    if (!targetPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
                     {
+                        failedItems.Add($"{entry.RelativePath} (unsafe path outside game folder)");
+                        continue;
+                    }
+
+                    if (entry.HadOriginal)
+                    {
+                        if (string.IsNullOrWhiteSpace(entry.BackupRelativePath))
+                        {
+                            failedItems.Add($"{entry.RelativePath} (backup path missing in manifest)");
+                            remainingEntries.Add(entry);
+                            continue;
+                        }
+
+                        string backupPath = Path.GetFullPath(Path.Combine(gameDir, entry.BackupRelativePath));
+                        if (!backupPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                        {
+                            failedItems.Add($"{entry.RelativePath} (unsafe backup path outside game folder)");
+                            continue;
+                        }
+
+                        if (!File.Exists(backupPath))
+                        {
+                            failedItems.Add($"{entry.RelativePath} (missing backup '{entry.BackupRelativePath}')");
+                            remainingEntries.Add(entry);
+                            continue;
+                        }
+
                         File.Copy(backupPath, targetPath, overwrite: true);
                         File.Delete(backupPath);
+                        restoredFiles.Add(entry.RelativePath);
+                    }
+                    else if (File.Exists(targetPath))
+                    {
+                        if (!string.IsNullOrWhiteSpace(entry.DeployedSha256))
+                        {
+                            string currentSha = ComputeSha256Hex(targetPath);
+                            if (string.Equals(currentSha, entry.DeployedSha256, StringComparison.OrdinalIgnoreCase))
+                            {
+                                File.Delete(targetPath);
+                                restoredFiles.Add(entry.RelativePath);
+                            }
+                            else
+                            {
+                                preservedModifiedFiles.Add(entry.RelativePath);
+                            }
+                        }
+                        else
+                        {
+                            preservedModifiedFiles.Add(entry.RelativePath);
+                        }
                     }
                 }
-                else if (File.Exists(targetPath) && !string.IsNullOrWhiteSpace(entry.DeployedSha256))
+                catch (Exception ex)
                 {
-                    string currentSha = ComputeSha256Hex(targetPath);
-                    if (string.Equals(currentSha, entry.DeployedSha256, StringComparison.OrdinalIgnoreCase))
-                    {
-                        File.Delete(targetPath);
-                    }
+                    failedItems.Add($"{entry.RelativePath} ({ex.Message})");
+                    remainingEntries.Add(entry);
                 }
             }
 
-            File.Delete(manifestPath);
-            _logger.Info("Upscaler", $"Restored original upscaler files for {profile.DisplayName}.");
-            return new UpscalerActionResult(true, $"Restored original files for {profile.DisplayName}.");
+            if (failedItems.Count == 0)
+            {
+                try
+                {
+                    File.Delete(manifestPath);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error("Upscaler", $"Restored files but could not remove manifest for {profile.DisplayName}.", ex);
+                    return new UpscalerActionResult(
+                        false,
+                        $"Restored {restoredFiles.Count} file(s) for {profile.DisplayName}, but could not remove '{ManifestFileName}': {ex.Message}");
+                }
+
+                string preservedNote = preservedModifiedFiles.Count > 0
+                    ? $" Kept {preservedModifiedFiles.Count} user-modified file(s): {string.Join(", ", preservedModifiedFiles)}."
+                    : string.Empty;
+
+                _logger.Info("Upscaler", $"Restored original upscaler files for {profile.DisplayName}.");
+                return new UpscalerActionResult(
+                    true,
+                    $"Restored original files for {profile.DisplayName} ({restoredFiles.Count} file(s)).{preservedNote}");
+            }
+
+            // Persist only remaining unresolved entries so a subsequent restore attempt does not
+            // falsely report already-restored entries as missing backups.
+            if (remainingEntries.Count > 0 && remainingEntries.Count < manifest.Files.Count)
+            {
+                try
+                {
+                    remainingEntries.Reverse();
+                    manifest.Files = remainingEntries;
+                    WriteManifestAtomically(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions));
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Upscaler", $"Could not update manifest after partial restore: {ex.Message}");
+                }
+            }
+
+            string partialMessage = restoredFiles.Count > 0
+                ? $"Partially restored {profile.DisplayName}: restored {restoredFiles.Count} file(s) ({string.Join(", ", restoredFiles)}), but could not restore {failedItems.Count} file(s): {string.Join("; ", failedItems)}."
+                : $"Could not restore {failedItems.Count} file(s) for {profile.DisplayName}: {string.Join("; ", failedItems)}.";
+
+            _logger.Warn("Upscaler", partialMessage);
+            return new UpscalerActionResult(false, partialMessage);
         }
         catch (Exception ex)
         {
-            _logger.Error("Upscaler", $"Failed restoring files for {profile.DisplayName}.", ex);
+            _logger.Error("Upscaler", $"Failed restoring files for {profile?.DisplayName ?? "(unknown)"}.", ex);
             return new UpscalerActionResult(false, $"Could not restore all files: {ex.Message}");
         }
     }
@@ -424,8 +589,45 @@ public sealed class UpscalerManager : IUpscalerManager
             return null;
         }
 
-        string? dir = Path.GetDirectoryName(profile.ExePath);
-        return !string.IsNullOrEmpty(dir) && Directory.Exists(dir) ? dir : null;
+        try
+        {
+            string? dir = Path.GetDirectoryName(profile.ExePath);
+            return !string.IsNullOrEmpty(dir) && Directory.Exists(dir) ? dir : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ValidateSourceFile(string? path, string label)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return $"Required {label} file was not found.";
+        }
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length <= 0)
+            {
+                return $"Source {label} file '{Path.GetFileName(path)}' is empty (0 bytes). Re-download or select a valid file before applying.";
+            }
+        }
+        catch (Exception ex)
+        {
+            return $"Could not read source {label} file '{Path.GetFileName(path)}': {ex.Message}";
+        }
+
+        return null;
+    }
+
+    private static List<string> FindBackupFiles(string gameDir)
+    {
+        return EnumerateFilesBounded(gameDir, MaxScanDepth)
+            .Where(p => Path.GetFileName(p).EndsWith(BackupSuffix, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     private static bool ContainsAntiCheatToken(string relativePath)
@@ -531,11 +733,12 @@ public sealed class UpscalerManager : IUpscalerManager
         }
     }
 
-    private static void DeployFileWithBackup(
+    private void DeployFileWithBackup(
         string sourcePath,
         string targetPath,
         string gameDir,
-        UpscalerDeploymentManifest manifest)
+        UpscalerDeploymentManifest manifest,
+        List<DeployedFileJournalEntry> journal)
     {
         string? parent = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrEmpty(parent))
@@ -544,22 +747,45 @@ public sealed class UpscalerManager : IUpscalerManager
         }
 
         string relTarget = Path.GetRelativePath(gameDir, targetPath);
-        bool hadOriginal = File.Exists(targetPath);
+        string backupPath = targetPath + BackupSuffix;
+        bool targetExisted = File.Exists(targetPath);
+        bool backupAlreadyExisted = File.Exists(backupPath);
+        bool hadOriginal = targetExisted || backupAlreadyExisted;
+
+        var journalEntry = new DeployedFileJournalEntry
+        {
+            TargetPath = targetPath,
+            BackupPath = backupPath,
+            TargetExistedBeforeAttempt = targetExisted,
+            BackupExistedBeforeAttempt = backupAlreadyExisted
+        };
+        journal.Add(journalEntry);
+
         string backupRel = string.Empty;
         string originalSha = string.Empty;
 
         if (hadOriginal)
         {
-            string backupPath = targetPath + BackupSuffix;
-            if (!File.Exists(backupPath))
+            if (!backupAlreadyExisted)
             {
-                File.Copy(targetPath, backupPath, overwrite: false);
+                // Create the original backup once; never overwrite an existing .cmpro.orig.
+                _fileCopyAction(targetPath, backupPath, false);
+                journalEntry.CreatedNewBackup = true;
             }
+            else if (targetExisted)
+            {
+                // Keep a temporary snapshot of the pre-attempt target for rollback without modifying .cmpro.orig.
+                string snapshotPath = Path.Combine(Path.GetTempPath(), $"cmpro-rollback-{Guid.NewGuid():N}.tmp");
+                File.Copy(targetPath, snapshotPath, overwrite: true);
+                journalEntry.PreAttemptSnapshotPath = snapshotPath;
+            }
+
             backupRel = Path.GetRelativePath(gameDir, backupPath);
             originalSha = ComputeSha256Hex(backupPath);
         }
 
-        File.Copy(sourcePath, targetPath, overwrite: true);
+        journalEntry.TargetModified = true;
+        _fileCopyAction(sourcePath, targetPath, true);
 
         manifest.Files.Add(new UpscalerManagedFileEntry
         {
@@ -571,6 +797,94 @@ public sealed class UpscalerManager : IUpscalerManager
         });
     }
 
+    private static List<string> RollbackDeployment(List<DeployedFileJournalEntry> journal)
+    {
+        List<string> warnings = [];
+
+        for (int i = journal.Count - 1; i >= 0; i--)
+        {
+            DeployedFileJournalEntry entry = journal[i];
+            try
+            {
+                if (entry.CreatedNewBackup)
+                {
+                    if (entry.TargetModified && File.Exists(entry.BackupPath))
+                    {
+                        File.Copy(entry.BackupPath, entry.TargetPath, overwrite: true);
+                    }
+                    TryDeleteFile(entry.BackupPath);
+                }
+                else if (entry.TargetExistedBeforeAttempt)
+                {
+                    if (entry.TargetModified &&
+                        !string.IsNullOrEmpty(entry.PreAttemptSnapshotPath) &&
+                        File.Exists(entry.PreAttemptSnapshotPath))
+                    {
+                        File.Copy(entry.PreAttemptSnapshotPath, entry.TargetPath, overwrite: true);
+                    }
+                }
+                else if (entry.TargetModified)
+                {
+                    TryDeleteFile(entry.TargetPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                warnings.Add($"{Path.GetFileName(entry.TargetPath)} ({ex.Message})");
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(entry.PreAttemptSnapshotPath))
+                {
+                    TryDeleteFile(entry.PreAttemptSnapshotPath);
+                }
+            }
+        }
+
+        return warnings;
+    }
+
+    private static void CleanupPreAttemptSnapshots(List<DeployedFileJournalEntry> journal)
+    {
+        foreach (DeployedFileJournalEntry entry in journal)
+        {
+            if (!string.IsNullOrEmpty(entry.PreAttemptSnapshotPath))
+            {
+                TryDeleteFile(entry.PreAttemptSnapshotPath);
+            }
+        }
+    }
+
+    private static void WriteManifestAtomically(string manifestPath, string json)
+    {
+        string tmpPath = manifestPath + ".tmp";
+        try
+        {
+            File.WriteAllText(tmpPath, json);
+            File.Move(tmpPath, manifestPath, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteFile(tmpPath);
+            throw;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Ignore cleanup failure.
+        }
+    }
+
     private static string ComputeSha256Hex(string filePath)
     {
         using FileStream stream = File.OpenRead(filePath);
@@ -578,15 +892,30 @@ public sealed class UpscalerManager : IUpscalerManager
         return Convert.ToHexString(hash);
     }
 
-    private static UpscalerDeploymentManifest? TryLoadManifest(string manifestPath)
+    private static UpscalerDeploymentManifest? TryLoadManifest(string manifestPath, out string? error)
     {
+        error = null;
         try
         {
             string json = File.ReadAllText(manifestPath);
-            return JsonSerializer.Deserialize<UpscalerDeploymentManifest>(json, JsonOptions);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                error = "file is empty";
+                return null;
+            }
+
+            UpscalerDeploymentManifest? manifest = JsonSerializer.Deserialize<UpscalerDeploymentManifest>(json, JsonOptions);
+            if (manifest is null || manifest.Files is null)
+            {
+                error = "manifest payload is missing file entries";
+                return null;
+            }
+
+            return manifest;
         }
-        catch
+        catch (Exception ex)
         {
+            error = ex.Message;
             return null;
         }
     }
@@ -617,5 +946,16 @@ public sealed class UpscalerManager : IUpscalerManager
         }
 
         return (Path.GetDirectoryName(nested[0]), nested[0]);
+    }
+
+    private sealed class DeployedFileJournalEntry
+    {
+        public required string TargetPath { get; init; }
+        public required string BackupPath { get; init; }
+        public bool TargetExistedBeforeAttempt { get; init; }
+        public bool BackupExistedBeforeAttempt { get; init; }
+        public bool CreatedNewBackup { get; set; }
+        public bool TargetModified { get; set; }
+        public string? PreAttemptSnapshotPath { get; set; }
     }
 }

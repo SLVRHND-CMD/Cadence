@@ -157,12 +157,8 @@ public partial class MainWindow : Window
 
     private void Window_Closed(object? sender, EventArgs e)
     {
-        _launchCts?.Cancel();
-        _launchCts?.Dispose();
-        _launchCts = null;
-        _downloadCts?.Cancel();
-        _downloadCts?.Dispose();
-        _downloadCts = null;
+        try { _launchCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _downloadCts?.Cancel(); } catch (ObjectDisposedException) { }
         _telemetryTimer.Stop();
         _orchestrator.StateChanged -= OnOrchestratorStateChanged;
         _logger.EntryLogged -= OnLogEntryLogged;
@@ -333,7 +329,7 @@ public partial class MainWindow : Window
     {
         if (_launchInProgress)
         {
-            _launchCts?.Cancel();
+            try { _launchCts?.Cancel(); } catch (ObjectDisposedException) { }
             return;
         }
 
@@ -343,9 +339,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        _launchCts?.Dispose();
-        _launchCts = new CancellationTokenSource();
-        CancellationToken token = _launchCts.Token;
+        using var cts = new CancellationTokenSource();
+        _launchCts = cts;
+        CancellationToken token = cts.Token;
 
         _launchInProgress = true;
         LaunchGameButton.Content = "Cancel Launch";
@@ -368,14 +364,16 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _launchCts?.Dispose();
-            _launchCts = null;
+            if (ReferenceEquals(_launchCts, cts))
+            {
+                _launchCts = null;
+            }
             _launchInProgress = false;
-            LaunchGameButton.Content = GameLauncher.IsValidSteamAppId(SelectedProfile?.SteamAppId)
-                ? "▶ Launch via Steam"
-                : "▶ Launch Game";
             if (!Dispatcher.HasShutdownStarted && IsLoaded)
             {
+                LaunchGameButton.Content = GameLauncher.IsValidSteamAppId(SelectedProfile?.SteamAppId)
+                    ? "▶ Launch via Steam"
+                    : "▶ Launch Game";
                 RefreshEngineStatus();
                 RefreshPreflight();
             }
@@ -384,8 +382,18 @@ public partial class MainWindow : Window
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
+        if (Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
         Dispatcher.BeginInvoke(() =>
         {
+            if (Dispatcher.HasShutdownStarted || !IsLoaded)
+            {
+                return;
+            }
+
             RefreshDisplayCapabilities();
             RefreshPreflight();
         });
@@ -393,44 +401,72 @@ public partial class MainWindow : Window
 
     private void OnOrchestratorStateChanged(SessionState state, string message)
     {
+        if (Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
         Dispatcher.BeginInvoke(() =>
         {
+            if (Dispatcher.HasShutdownStarted || !IsLoaded)
+            {
+                return;
+            }
+
             UpdateSessionBanner(state, message);
             RefreshDisplayCapabilities();
             RefreshEngineStatus();
         });
     }
 
-    private void RefreshDisplayCapabilities()
+    internal static string FormatMonitorSummary(DisplayCapabilities caps)
     {
-        DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
-        MonitorSummaryText.Text = $"Monitor: {caps.Width}×{caps.Height} at {caps.CurrentRefreshRateHz}Hz";
-        string fpsSummary = caps.Supports40Fps
-            ? $"Up to {caps.MaxRefreshRateHz}Hz • 60 / 40 / 30 / Custom ready"
-            : $"Up to {caps.MaxRefreshRateHz}Hz • 60 / 30 / Custom ready (120Hz+ for 40 FPS)";
-        string vrrSummary = _vrrProvider.IsSupported
-            ? $"{_vrrProvider.ProviderSummary}: {(_vrrProvider.IsVrrEnabled() ? "On" : "Off")}"
-            : _vrrProvider.ProviderSummary;
-        MonitorCapabilityText.Text = $"{fpsSummary}\n{vrrSummary}";
-    }
-
-    private void RefreshEngineStatus()
-    {
-        NativeEngineStatus status = _nativeEngine.GetStatus();
-        _orchestrator.SyncFromOverlayIfChanged(status);
-
-        if (!status.HookDllPresent)
+        if (caps.Width <= 0 || caps.Height <= 0 || caps.CurrentRefreshRateHz <= 0)
         {
-            _lastTelemetryOnline = false;
-            EngineStatusDot.Fill = (Brush)FindResource("WarningBrush");
-            EngineStatusDetail.Text = "Frame pacer DLL missing next to ConsoleModePro.exe.";
-            EngineTelemetryText.Text = "Live FPS: Unavailable";
-            return;
+            return "Primary monitor: Unavailable";
         }
 
-        EngineStatusDot.Fill = status.IsReceivingTelemetry
-            ? (Brush)FindResource("SuccessBrush")
-            : (Brush)FindResource("AccentBrush");
+        return $"Primary monitor: {caps.Width}×{caps.Height} at {caps.CurrentRefreshRateHz}Hz";
+    }
+
+    internal static string FormatMonitorCapabilities(DisplayCapabilities caps, IVrrProvider vrrProvider)
+    {
+        string fpsSummary = caps.MaxRefreshRateHz <= 0
+            ? "Refresh rate capabilities unavailable"
+            : caps.Supports40Fps
+                ? $"Up to {caps.MaxRefreshRateHz}Hz • 60 / 40 / 30 / Custom ready"
+                : $"Up to {caps.MaxRefreshRateHz}Hz • 60 / 30 / Custom ready (120Hz+ needed for 40 FPS)";
+
+        string providerSummary = string.IsNullOrWhiteSpace(vrrProvider.ProviderSummary)
+            ? "Hardware VRR unavailable"
+            : vrrProvider.ProviderSummary;
+
+        string vrrSummary = vrrProvider.IsSupported
+            ? $"{providerSummary}: {(vrrProvider.IsVrrEnabled() ? "On" : "Off")}"
+            : $"{providerSummary} — use Fixed Hz or toggle VRR in GPU driver";
+
+        return $"{fpsSummary}\n{vrrSummary}";
+    }
+
+    internal static (string Detail, string Telemetry, string FeatureLabel) FormatEngineStatus(
+        NativeEngineStatus status,
+        GameProfile? activeProfile)
+    {
+        if (!status.HookDllPresent)
+        {
+            return (
+                $"Frame pacer DLL missing — keep {NativeEngineService.HookDllFileName} next to ConsoleModePro.exe.",
+                "Live FPS: Unavailable",
+                string.Empty);
+        }
+
+        if (!status.IpcInitialized)
+        {
+            return (
+                "IPC link unavailable — restart ConsoleMode Pro if this persists.",
+                "Live FPS: Unavailable",
+                string.Empty);
+        }
 
         string featureLabel = string.Empty;
         if (status.IsReceivingTelemetry)
@@ -440,7 +476,7 @@ public partial class MainWindow : Window
             {
                 active.Add("Flip Model");
             }
-            else if (_orchestrator.ActiveProfile is { ForceFlipModel: true } &&
+            else if (activeProfile is { ForceFlipModel: true } &&
                      status.DetectedApi == NativeGraphicsApi.DirectX11)
             {
                 active.Add("Late attach (game swapchain kept)");
@@ -453,7 +489,45 @@ public partial class MainWindow : Window
             {
                 featureLabel = $" • {string.Join(" + ", active)}";
             }
+
+            return (
+                $"Connected ({status.DetectedApi}){featureLabel}",
+                $"Live FPS: {status.LiveFps:0.0} ({status.LastFrameTimeMs:0.00} ms)",
+                featureLabel);
         }
+
+        return (
+            "Ready — waiting for a game to start",
+            "Live FPS: Idle",
+            string.Empty);
+    }
+
+    private void RefreshDisplayCapabilities()
+    {
+        DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+        MonitorSummaryText.Text = FormatMonitorSummary(caps);
+        MonitorCapabilityText.Text = FormatMonitorCapabilities(caps, _vrrProvider);
+    }
+
+    private void RefreshEngineStatus()
+    {
+        NativeEngineStatus status = _nativeEngine.GetStatus();
+        _orchestrator.SyncFromOverlayIfChanged(status);
+
+        (string detail, string telemetry, string featureLabel) = FormatEngineStatus(status, _orchestrator.ActiveProfile);
+
+        if (!status.HookDllPresent || !status.IpcInitialized)
+        {
+            _lastTelemetryOnline = false;
+            EngineStatusDot.Fill = (Brush)FindResource("WarningBrush");
+            EngineStatusDetail.Text = detail;
+            EngineTelemetryText.Text = telemetry;
+            return;
+        }
+
+        EngineStatusDot.Fill = status.IsReceivingTelemetry
+            ? (Brush)FindResource("SuccessBrush")
+            : (Brush)FindResource("AccentBrush");
 
         if (status.IsReceivingTelemetry != _lastTelemetryOnline)
         {
@@ -468,13 +542,8 @@ public partial class MainWindow : Window
             }
         }
 
-        EngineStatusDetail.Text = status.IsReceivingTelemetry
-            ? $"Connected ({status.DetectedApi}){featureLabel}"
-            : "Ready — waiting for a game to start";
-
-        EngineTelemetryText.Text = status.IsReceivingTelemetry
-            ? $"Live FPS: {status.LiveFps:0.0} ({status.LastFrameTimeMs:0.00} ms)"
-            : "Live FPS: Idle";
+        EngineStatusDetail.Text = detail;
+        EngineTelemetryText.Text = telemetry;
     }
 
     private void LoadGlobalSettingsUi()
@@ -931,13 +1000,14 @@ public partial class MainWindow : Window
     {
         if (_downloadInProgress)
         {
-            _downloadCts?.Cancel();
+            try { _downloadCts?.Cancel(); } catch (ObjectDisposedException) { }
             return;
         }
 
         _downloadInProgress = true;
-        _downloadCts = new CancellationTokenSource();
-        CancellationToken ct = _downloadCts.Token;
+        using var cts = new CancellationTokenSource();
+        _downloadCts = cts;
+        CancellationToken ct = cts.Token;
 
         DownloadUpscalersButton.Content = "Cancel Download";
         DownloadProgressBar.Value = 0;
@@ -966,7 +1036,10 @@ public partial class MainWindow : Window
             {
                 _config.Global.OptiScalerLibraryDirectory = optiResult.InstalledDirectory;
                 _configStore.SaveConfig(_config);
-                LoadLibraryStatusUi();
+                if (!Dispatcher.HasShutdownStarted && IsLoaded)
+                {
+                    LoadLibraryStatusUi();
+                }
                 _logger.Info("Upscaler", $"Downloaded OptiScaler ({optiResult.VersionTag}) from {optiResult.SourceName}.");
             }
             else if (!ct.IsCancellationRequested)
@@ -993,7 +1066,10 @@ public partial class MainWindow : Window
                 {
                     _config.Global.Fsr4OverrideLibraryDirectory = fsrResult.InstalledDirectory;
                     _configStore.SaveConfig(_config);
-                    LoadLibraryStatusUi();
+                    if (!Dispatcher.HasShutdownStarted && IsLoaded)
+                    {
+                        LoadLibraryStatusUi();
+                    }
                     _logger.Info("Upscaler", $"Downloaded FSR 4 overrides ({fsrResult.VersionTag}) from {fsrResult.SourceName}.");
                 }
                 else if (!ct.IsCancellationRequested)
@@ -1038,8 +1114,10 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _downloadCts?.Dispose();
-            _downloadCts = null;
+            if (ReferenceEquals(_downloadCts, cts))
+            {
+                _downloadCts = null;
+            }
             _downloadInProgress = false;
 
             if (!Dispatcher.HasShutdownStarted && IsLoaded)

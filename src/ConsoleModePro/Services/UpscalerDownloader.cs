@@ -146,12 +146,17 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "App data folder path is empty.");
         }
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "OptiScaler download was canceled.");
+        }
+
         string upscalersRoot = Path.Combine(baseDirectory, "Upscalers");
         Directory.CreateDirectory(upscalersRoot);
 
         string targetDir = Path.Combine(upscalersRoot, "OptiScaler");
         string stagingDir = Path.Combine(upscalersRoot, $"OptiScaler.staging-{Guid.NewGuid():N}");
-        string tempArchive = Path.Combine(Path.GetTempPath(), $"cmpro-optiscaler-{Guid.NewGuid():N}.tmp");
+        string tempArchive = Path.Combine(upscalersRoot, $"OptiScaler.download-{Guid.NewGuid():N}.tmp");
 
         try
         {
@@ -184,14 +189,24 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                             progress?.Report(new UpscalerDownloadProgress("OptiScaler", 78, "Verifying OptiScaler checksum..."));
                             string shaText = await FetchTextAsync(shaUrl, acceptJson: false, cancellationToken).ConfigureAwait(false);
                             string? expected = ParseChecksumForFile(shaText, assetName);
-                            if (!string.IsNullOrEmpty(expected) && !VerifyFileSha256(tempArchive, expected))
+                            if (string.IsNullOrEmpty(expected))
                             {
                                 return new UpscalerDownloadResult(
                                     false,
                                     string.Empty,
                                     tag,
                                     "optiscaler/OptiScaler",
-                                    $"Downloaded '{assetName}' failed SHA-256 checksum verification.");
+                                    $"SHA-256 checksum entry for '{assetName}' could not be parsed. Temporary files were cleaned up.");
+                            }
+
+                            if (!VerifyFileSha256(tempArchive, expected))
+                            {
+                                return new UpscalerDownloadResult(
+                                    false,
+                                    string.Empty,
+                                    tag,
+                                    "optiscaler/OptiScaler",
+                                    $"Downloaded '{assetName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                             }
                         }
 
@@ -225,7 +240,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                                     $"Downloaded OptiScaler {tag}.");
                             }
 
-                            officialFailureReason = "Official archive did not contain OptiScaler.dll or dxgi.dll.";
+                            officialFailureReason = "Official archive did not contain a valid non-empty OptiScaler.dll or dxgi.dll.";
                         }
                         else
                         {
@@ -238,7 +253,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
@@ -246,6 +261,12 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             {
                 officialFailureReason = ex.Message;
                 _logger.Warn("Upscaler", $"Official OptiScaler check fell back to ZIP release: {ex.Message}");
+            }
+            finally
+            {
+                // Clean any partial artifacts from the official attempt before attempting fallback.
+                TryDeleteFile(tempArchive);
+                TryDeleteDirectory(stagingDir);
             }
 
             // 2. Fallback: ZIP release from OptiScaler-BC250 (no extra tools required)
@@ -304,7 +325,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         string.Empty,
                         fallbackTag ?? string.Empty,
                         "tuncer-scout24/OptiScaler-BC250",
-                        $"SHA-256 entry for '{fallbackName}' could not be parsed.");
+                        $"SHA-256 entry for '{fallbackName}' could not be parsed. Temporary files were cleaned up.");
                 }
 
                 if (!VerifyFileSha256(tempArchive, expected))
@@ -314,7 +335,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         string.Empty,
                         fallbackTag ?? string.Empty,
                         "tuncer-scout24/OptiScaler-BC250",
-                        $"Downloaded '{fallbackName}' failed SHA-256 checksum verification.");
+                        $"Downloaded '{fallbackName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                 }
             }
 
@@ -330,7 +351,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                     string.Empty,
                     fallbackTag ?? string.Empty,
                     "tuncer-scout24/OptiScaler-BC250",
-                    "Downloaded ZIP did not contain OptiScaler.dll or dxgi.dll.");
+                    "Downloaded ZIP did not contain a valid non-empty OptiScaler.dll or dxgi.dll.");
             }
 
             SwapDirectoryAtomically(fallbackPayload, targetDir);
@@ -344,9 +365,28 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                 "tuncer-scout24/OptiScaler-BC250",
                 $"Downloaded OptiScaler {fallbackTag}.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "OptiScaler download was canceled.");
+        }
         catch (OperationCanceledException)
         {
-            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "OptiScaler download canceled.");
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "OptiScaler download timed out. Check your internet connection and try again.");
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.Error("Upscaler", "OptiScaler download failed with HTTP error.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, FormatHttpError("OptiScaler", ex));
+        }
+        catch (InvalidDataException ex)
+        {
+            _logger.Error("Upscaler", "OptiScaler archive validation failed.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, $"OptiScaler archive is invalid or corrupted: {ex.Message}");
+        }
+        catch (JsonException ex)
+        {
+            _logger.Error("Upscaler", "OptiScaler GitHub metadata parsing failed.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, $"Could not read OptiScaler release metadata from GitHub: {ex.Message}");
         }
         catch (Exception ex)
         {
@@ -371,12 +411,17 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "App data folder path is empty.");
         }
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "FSR 4 overrides download was canceled.");
+        }
+
         string upscalersRoot = Path.Combine(baseDirectory, "Upscalers");
         Directory.CreateDirectory(upscalersRoot);
 
         string targetDir = Path.Combine(upscalersRoot, $"FSR4Overrides-{gpuTier}");
         string stagingDir = Path.Combine(upscalersRoot, $"FSR4Overrides-{gpuTier}.staging-{Guid.NewGuid():N}");
-        string tempArchive = Path.Combine(Path.GetTempPath(), $"cmpro-fsr4-{Guid.NewGuid():N}.zip");
+        string tempArchive = Path.Combine(upscalersRoot, $"FSR4Overrides-{gpuTier}.download-{Guid.NewGuid():N}.tmp");
 
         try
         {
@@ -443,7 +488,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         string.Empty,
                         tag,
                         "zgauthier2000/fsr4-shader-performance-overrides",
-                        $"SHA256SUMS did not list a checksum for '{zipName}'.");
+                        $"SHA256SUMS did not list a checksum for '{zipName}'. Temporary files were cleaned up.");
                 }
 
                 if (!VerifyFileSha256(tempArchive, expected))
@@ -453,7 +498,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         string.Empty,
                         tag,
                         "zgauthier2000/fsr4-shader-performance-overrides",
-                        $"Downloaded '{zipName}' failed SHA-256 checksum verification.");
+                        $"Downloaded '{zipName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                 }
             }
 
@@ -462,7 +507,8 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             ExtractZipSafely(tempArchive, stagingDir);
 
             bool hasOverrideDll = EnumerateFilesBounded(stagingDir, 3)
-                .Any(p => string.Equals(Path.GetFileName(p), UpscalerManager.FidelityFxUpscalerDllName, StringComparison.OrdinalIgnoreCase));
+                .Any(p => string.Equals(Path.GetFileName(p), UpscalerManager.FidelityFxUpscalerDllName, StringComparison.OrdinalIgnoreCase) &&
+                          IsNonEmptyFile(p));
             if (!hasOverrideDll)
             {
                 return new UpscalerDownloadResult(
@@ -470,7 +516,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                     string.Empty,
                     tag,
                     "zgauthier2000/fsr4-shader-performance-overrides",
-                    $"Extracted archive '{zipName}' did not contain {UpscalerManager.FidelityFxUpscalerDllName}.");
+                    $"Extracted archive '{zipName}' did not contain a valid non-empty {UpscalerManager.FidelityFxUpscalerDllName}.");
             }
 
             SwapDirectoryAtomically(stagingDir, targetDir);
@@ -484,9 +530,43 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                 "zgauthier2000/fsr4-shader-performance-overrides",
                 $"Downloaded FSR 4 overrides ({tag}).");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "FSR 4 overrides download was canceled.");
+        }
         catch (OperationCanceledException)
         {
-            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "FSR 4 overrides download canceled.");
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, string.Empty, "FSR 4 overrides download timed out. Check your internet connection and try again.");
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.Error("Upscaler", "FSR 4 overrides download failed with HTTP error.", ex);
+            return new UpscalerDownloadResult(
+                false,
+                string.Empty,
+                string.Empty,
+                "zgauthier2000/fsr4-shader-performance-overrides",
+                FormatHttpError("FSR 4 overrides", ex));
+        }
+        catch (InvalidDataException ex)
+        {
+            _logger.Error("Upscaler", "FSR 4 overrides archive validation failed.", ex);
+            return new UpscalerDownloadResult(
+                false,
+                string.Empty,
+                string.Empty,
+                "zgauthier2000/fsr4-shader-performance-overrides",
+                $"FSR 4 overrides archive is invalid or corrupted: {ex.Message}");
+        }
+        catch (JsonException ex)
+        {
+            _logger.Error("Upscaler", "FSR 4 overrides GitHub metadata parsing failed.", ex);
+            return new UpscalerDownloadResult(
+                false,
+                string.Empty,
+                string.Empty,
+                "zgauthier2000/fsr4-shader-performance-overrides",
+                $"Could not read FSR 4 overrides release metadata from GitHub: {ex.Message}");
         }
         catch (Exception ex)
         {
@@ -558,33 +638,78 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         resp.EnsureSuccessStatusCode();
 
         long? totalBytes = resp.Content.Headers.ContentLength;
-        await using Stream src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using FileStream dst = new(destinationFilePath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-
-        byte[] buffer = new byte[81920];
         long downloaded = 0;
-        int lastPct = startPct;
 
-        progress?.Report(new UpscalerDownloadProgress(stage, startPct, "Downloading release archive..."));
-
-        int read;
-        while ((read = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        try
         {
-            await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-            downloaded += read;
+            await using Stream src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using FileStream dst = new(destinationFilePath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
-            if (totalBytes is > 0)
+            byte[] buffer = new byte[81920];
+            int lastPct = startPct;
+
+            progress?.Report(new UpscalerDownloadProgress(stage, startPct, "Downloading release archive..."));
+
+            int read;
+            while ((read = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
-                double frac = Math.Clamp((double)downloaded / totalBytes.Value, 0.0, 1.0);
-                int pct = startPct + (int)Math.Round(frac * (endPct - startPct));
-                if (pct > lastPct)
+                await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                downloaded += read;
+
+                if (totalBytes is > 0)
                 {
-                    lastPct = pct;
-                    double mbDone = downloaded / (1024.0 * 1024.0);
-                    double mbTotal = totalBytes.Value / (1024.0 * 1024.0);
-                    progress?.Report(new UpscalerDownloadProgress(stage, pct, $"Downloading ({mbDone:0.0} / {mbTotal:0.0} MB)..."));
+                    double frac = Math.Clamp((double)downloaded / totalBytes.Value, 0.0, 1.0);
+                    int pct = startPct + (int)Math.Round(frac * (endPct - startPct));
+                    if (pct > lastPct)
+                    {
+                        lastPct = pct;
+                        double mbDone = downloaded / (1024.0 * 1024.0);
+                        double mbTotal = totalBytes.Value / (1024.0 * 1024.0);
+                        progress?.Report(new UpscalerDownloadProgress(stage, pct, $"Downloading ({mbDone:0.0} / {mbTotal:0.0} MB)..."));
+                    }
                 }
             }
+
+            await dst.FlushAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            TryDeleteFile(destinationFilePath);
+            throw;
+        }
+
+        if (downloaded == 0)
+        {
+            TryDeleteFile(destinationFilePath);
+            throw new InvalidDataException("Downloaded archive was empty (0 bytes).");
+        }
+
+        if (totalBytes is > 0 && downloaded < totalBytes.Value)
+        {
+            TryDeleteFile(destinationFilePath);
+            throw new IOException($"Download was interrupted ({downloaded} of {totalBytes.Value} bytes received).");
+        }
+    }
+
+    private static string FormatHttpError(string component, HttpRequestException ex)
+    {
+        if (ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests)
+        {
+            return $"{component} download was rate-limited by GitHub ({(int)ex.StatusCode}). Wait a few minutes and try again.";
+        }
+
+        return $"{component} download failed due to a network error: {ex.Message} Check your internet connection and try again.";
+    }
+
+    private static bool IsNonEmptyFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) && new FileInfo(path).Length > 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -683,8 +808,9 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
     private static string? ResolveOptiScalerPayloadDirectory(string stagingDir)
     {
         List<string> matches = EnumerateFilesBounded(stagingDir, 3)
-            .Where(p => string.Equals(Path.GetFileName(p), "OptiScaler.dll", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(Path.GetFileName(p), "dxgi.dll", StringComparison.OrdinalIgnoreCase))
+            .Where(p => (string.Equals(Path.GetFileName(p), "OptiScaler.dll", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(Path.GetFileName(p), "dxgi.dll", StringComparison.OrdinalIgnoreCase)) &&
+                        IsNonEmptyFile(p))
             .OrderBy(p => p.Length)
             .ToList();
 

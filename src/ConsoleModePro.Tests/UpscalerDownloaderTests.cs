@@ -227,6 +227,7 @@ public sealed class UpscalerDownloaderTests : IDisposable
         Assert.False(res.Succeeded);
         Assert.Contains("SHA-256", res.Message);
         Assert.False(Directory.Exists(Path.Combine(_tempRoot, "Upscalers", "FSR4Overrides-Rx6000")));
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
     }
 
     [Fact]
@@ -294,5 +295,197 @@ public sealed class UpscalerDownloaderTests : IDisposable
         Assert.Equal("optiscaler/OptiScaler", resOfficial.SourceName);
         Assert.Equal("v0.9.5", resOfficial.VersionTag);
         Assert.Equal("OFFICIAL-0.9.5", File.ReadAllText(Path.Combine(resOfficial.InstalledDirectory, "OptiScaler.dll")));
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+    }
+
+    [Fact]
+    public async Task DownloadFsr4OverridesAsync_FailedOrCancelledDownload_CleansUpTempAndStagingFiles()
+    {
+        const string releaseJson = """
+        {
+          "tag_name": "dll-2026-11-22",
+          "assets": [
+            { "name": "fsr4.1.2-cyboman-rx6000-2026-11-22.zip", "browser_download_url": "https://github.com/zgauthier2000/fsr4-shader-performance-overrides/releases/download/dll-2026-11-22/fsr4.1.2-cyboman-rx6000-2026-11-22.zip" }
+          ]
+        }
+        """;
+
+        string upscalersRoot = Path.Combine(_tempRoot, "Upscalers");
+
+        // Case 1: Mid-stream cancellation cleans up partial .tmp archive and staging directory.
+        using var cts = new CancellationTokenSource();
+        var cancelHandler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.EndsWith("/releases/latest")) return JsonResponse(releaseJson);
+            if (url.EndsWith(".zip"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new CancelingStream(cts))
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var cancelHttp = new HttpClient(cancelHandler);
+        var cancelDownloader = new UpscalerDownloader(httpClient: cancelHttp);
+
+        UpscalerDownloadResult cancelRes = await cancelDownloader.DownloadFsr4OverridesAsync(
+            _tempRoot,
+            Fsr4GpuTier.Rx6000,
+            cancellationToken: cts.Token);
+
+        Assert.False(cancelRes.Succeeded);
+        Assert.Contains("canceled", cancelRes.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(upscalersRoot, "FSR4Overrides-Rx6000")));
+        AssertNoTempOrStagingLeftovers(upscalersRoot);
+
+        // Case 2: HTTP server failure returns user-friendly error and leaves no .tmp or .staging files.
+        var errorHandler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.EndsWith("/releases/latest")) return JsonResponse(releaseJson);
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        });
+
+        using var errorHttp = new HttpClient(errorHandler);
+        var errorDownloader = new UpscalerDownloader(httpClient: errorHttp);
+
+        UpscalerDownloadResult errorRes = await errorDownloader.DownloadFsr4OverridesAsync(_tempRoot, Fsr4GpuTier.Rx6000);
+
+        Assert.False(errorRes.Succeeded);
+        Assert.Contains("network error", errorRes.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(upscalersRoot, "FSR4Overrides-Rx6000")));
+        AssertNoTempOrStagingLeftovers(upscalersRoot);
+    }
+
+    [Fact]
+    public async Task DownloadOptiScalerAsync_CorruptArchiveOrCancellation_CleansUpStagingAndPreservesExistingInstall()
+    {
+        string upscalersRoot = Path.Combine(_tempRoot, "Upscalers");
+        string existingOptiDir = Path.Combine(upscalersRoot, "OptiScaler");
+        Directory.CreateDirectory(existingOptiDir);
+        File.WriteAllText(Path.Combine(existingOptiDir, "OptiScaler.dll"), "EXISTING-GOOD-OPTISCALER");
+
+        const string bc250Json = """
+        [
+          {
+            "tag_name": "v1.0.0-beta.1",
+            "assets": [
+              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip" }
+            ]
+          }
+        ]
+        """;
+
+        var corruptHandler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+            if (url.Contains("api.github.com/repos/tuncer-scout24/OptiScaler-BC250/releases"))
+            {
+                return JsonResponse(bc250Json);
+            }
+            if (url.EndsWith(".zip"))
+            {
+                return BytesResponse(Encoding.UTF8.GetBytes("NOT-A-VALID-ZIP-ARCHIVE"));
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(corruptHandler);
+        var downloader = new UpscalerDownloader(httpClient: http, canExtractSevenZip: () => false);
+
+        UpscalerDownloadResult corruptRes = await downloader.DownloadOptiScalerAsync(_tempRoot);
+
+        Assert.False(corruptRes.Succeeded);
+        Assert.Contains("corrupted", corruptRes.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("EXISTING-GOOD-OPTISCALER", File.ReadAllText(Path.Combine(existingOptiDir, "OptiScaler.dll")));
+        AssertNoTempOrStagingLeftovers(upscalersRoot);
+
+        // Pre-canceled token returns cleanly without touching existing files or leaving temp artifacts.
+        using var preCanceled = new CancellationTokenSource();
+        preCanceled.Cancel();
+        UpscalerDownloadResult canceledRes = await downloader.DownloadOptiScalerAsync(_tempRoot, cancellationToken: preCanceled.Token);
+        Assert.False(canceledRes.Succeeded);
+        Assert.Contains("canceled", canceledRes.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("EXISTING-GOOD-OPTISCALER", File.ReadAllText(Path.Combine(existingOptiDir, "OptiScaler.dll")));
+        AssertNoTempOrStagingLeftovers(upscalersRoot);
+    }
+
+    private static void AssertNoTempOrStagingLeftovers(string upscalersRoot)
+    {
+        if (!Directory.Exists(upscalersRoot))
+        {
+            return;
+        }
+
+        string[] entries = Directory.GetFileSystemEntries(upscalersRoot);
+        Assert.DoesNotContain(entries, p =>
+        {
+            string name = Path.GetFileName(p);
+            return name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains(".staging-", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains(".old-", StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    private sealed class CancelingStream : Stream
+    {
+        private readonly CancellationTokenSource _cts;
+        private int _reads;
+
+        public CancelingStream(CancellationTokenSource cts)
+        {
+            _cts = cts;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_reads++ == 0)
+            {
+                byte[] chunk = Encoding.UTF8.GetBytes("PARTIAL-ARCHIVE-BYTES");
+                int toCopy = Math.Min(chunk.Length, count);
+                Buffer.BlockCopy(chunk, 0, buffer, offset, toCopy);
+                return toCopy;
+            }
+
+            _cts.Cancel();
+            throw new OperationCanceledException(_cts.Token);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_reads++ == 0)
+            {
+                byte[] chunk = Encoding.UTF8.GetBytes("PARTIAL-ARCHIVE-BYTES");
+                int toCopy = Math.Min(chunk.Length, buffer.Length);
+                chunk.AsSpan(0, toCopy).CopyTo(buffer.Span);
+                return ValueTask.FromResult(toCopy);
+            }
+
+            _cts.Cancel();
+            return ValueTask.FromCanceled<int>(_cts.Token);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

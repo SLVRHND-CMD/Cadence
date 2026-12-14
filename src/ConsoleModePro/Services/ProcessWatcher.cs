@@ -6,11 +6,16 @@ using ConsoleModePro.Services.Interfaces;
 
 namespace ConsoleModePro.Services;
 
+public readonly record struct ProcessInstanceInfo(uint Pid, long StartTimeUtcTicks, string ExeName);
+
 public sealed class ProcessWatcher : IProcessWatcher
 {
+    private readonly record struct ProcessIdentity(uint Pid, long StartTimeUtcTicks);
+
     private static readonly HashSet<string> ExcludedWindowExes = new(StringComparer.OrdinalIgnoreCase)
     {
         "ConsoleModePro.exe",
+        "ConsoleMode.exe",
         "LosslessScaling.exe",
         "explorer.exe",
         "ApplicationFrameHost.exe",
@@ -23,12 +28,12 @@ public sealed class ProcessWatcher : IProcessWatcher
 
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _exitDebounce;
-    private readonly Func<IReadOnlyCollection<string>> _runningProcessNamesProvider;
+    private readonly Func<IReadOnlySet<string>, IReadOnlyCollection<ProcessInstanceInfo>> _runningProcessInstancesProvider;
     private readonly Func<DateTimeOffset> _clock;
     private readonly IAppLogger _logger;
     private readonly object _sync = new();
 
-    private readonly HashSet<string> _runningWatchedExes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<ProcessIdentity>> _activeInstancesByExe = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _missingSinceByExe = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _watchedExes = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _cts;
@@ -39,7 +44,7 @@ public sealed class ProcessWatcher : IProcessWatcher
         : this(
             TimeSpan.FromMilliseconds(350),
             TimeSpan.FromSeconds(3),
-            GetRunningProcessExeNames,
+            GetRunningProcessInstances,
             () => DateTimeOffset.UtcNow,
             logger)
     {
@@ -51,10 +56,40 @@ public sealed class ProcessWatcher : IProcessWatcher
         Func<IReadOnlyCollection<string>> runningProcessNamesProvider,
         Func<DateTimeOffset> clock,
         IAppLogger? logger = null)
+        : this(
+            pollInterval,
+            exitDebounce,
+            _ => AdaptNamesToInstances(runningProcessNamesProvider()),
+            clock,
+            logger)
+    {
+    }
+
+    public ProcessWatcher(
+        TimeSpan pollInterval,
+        TimeSpan exitDebounce,
+        Func<IReadOnlyCollection<ProcessInstanceInfo>> runningProcessInstancesProvider,
+        Func<DateTimeOffset> clock,
+        IAppLogger? logger = null)
+        : this(
+            pollInterval,
+            exitDebounce,
+            _ => runningProcessInstancesProvider(),
+            clock,
+            logger)
+    {
+    }
+
+    private ProcessWatcher(
+        TimeSpan pollInterval,
+        TimeSpan exitDebounce,
+        Func<IReadOnlySet<string>, IReadOnlyCollection<ProcessInstanceInfo>> runningProcessInstancesProvider,
+        Func<DateTimeOffset> clock,
+        IAppLogger? logger)
     {
         _pollInterval = pollInterval;
         _exitDebounce = exitDebounce;
-        _runningProcessNamesProvider = runningProcessNamesProvider;
+        _runningProcessInstancesProvider = runningProcessInstancesProvider;
         _clock = clock;
         _logger = logger ?? NullAppLogger.Instance;
     }
@@ -68,12 +103,15 @@ public sealed class ProcessWatcher : IProcessWatcher
         lock (_sync)
         {
             _watchedExes = exeNames
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Select(name => Path.GetFileName(name.Trim()))
-                .Where(name => !NativeEngineService.CheckProtectedExecutable(name))
+                .Select(NativeEngineService.NormalizeExeName)
+                .Where(name => !string.IsNullOrWhiteSpace(name) && !NativeEngineService.CheckProtectedExecutable(name))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            _runningWatchedExes.RemoveWhere(exe => !_watchedExes.Contains(exe));
+            foreach (string staleExe in _activeInstancesByExe.Keys.Where(exe => !_watchedExes.Contains(exe)).ToList())
+            {
+                _activeInstancesByExe.Remove(staleExe);
+            }
+
             foreach (string staleExe in _missingSinceByExe.Keys.Where(exe => !_watchedExes.Contains(exe)).ToList())
             {
                 _missingSinceByExe.Remove(staleExe);
@@ -138,20 +176,23 @@ public sealed class ProcessWatcher : IProcessWatcher
 
     public void PollOnce()
     {
+        HashSet<string> watchedSnapshot;
         lock (_sync)
         {
             if (_watchedExes.Count == 0)
             {
-                _runningWatchedExes.Clear();
+                _activeInstancesByExe.Clear();
                 _missingSinceByExe.Clear();
                 return;
             }
+
+            watchedSnapshot = new HashSet<string>(_watchedExes, StringComparer.OrdinalIgnoreCase);
         }
 
-        IReadOnlyCollection<string> runningProcesses;
+        IReadOnlyCollection<ProcessInstanceInfo> runningInstances;
         try
         {
-            runningProcesses = _runningProcessNamesProvider();
+            runningInstances = _runningProcessInstancesProvider(watchedSnapshot);
         }
         catch (Exception ex)
         {
@@ -159,35 +200,64 @@ public sealed class ProcessWatcher : IProcessWatcher
             return;
         }
 
-        var runningSet = runningProcesses as HashSet<string>
-            ?? new HashSet<string>(runningProcesses, StringComparer.OrdinalIgnoreCase);
+        var runningByExe = new Dictionary<string, HashSet<ProcessIdentity>>(StringComparer.OrdinalIgnoreCase);
+        foreach (ProcessInstanceInfo instance in runningInstances)
+        {
+            string normalizedExe = NativeEngineService.NormalizeExeName(instance.ExeName);
+            if (string.IsNullOrWhiteSpace(normalizedExe) || NativeEngineService.CheckProtectedExecutable(normalizedExe))
+            {
+                continue;
+            }
+
+            if (!runningByExe.TryGetValue(normalizedExe, out HashSet<ProcessIdentity>? identities))
+            {
+                identities = [];
+                runningByExe[normalizedExe] = identities;
+            }
+
+            identities.Add(new ProcessIdentity(instance.Pid, instance.StartTimeUtcTicks));
+        }
 
         var startedExes = new List<string>();
         var exitedExes = new List<string>();
         var missingStartedExes = new List<string>();
-        var recoveredBeforeDebounceExes = new List<string>();
+        var recoveredBeforeDebounceExes = new List<(string Exe, int LiveCount)>();
+        var handoffEvents = new List<(string Exe, int LiveCount)>();
         DateTimeOffset now = _clock();
 
         lock (_sync)
         {
-            foreach (string trackedExe in _runningWatchedExes.ToList())
+            foreach (string trackedExe in _activeInstancesByExe.Keys.ToList())
             {
                 if (!_watchedExes.Contains(trackedExe))
                 {
-                    _runningWatchedExes.Remove(trackedExe);
+                    _activeInstancesByExe.Remove(trackedExe);
                     _missingSinceByExe.Remove(trackedExe);
                     continue;
                 }
 
-                if (runningSet.Contains(trackedExe))
+                if (runningByExe.TryGetValue(trackedExe, out HashSet<ProcessIdentity>? liveIdentities) &&
+                    liveIdentities.Count > 0)
                 {
+                    HashSet<ProcessIdentity> previousIdentities = _activeInstancesByExe[trackedExe];
+                    bool hadOverlap = previousIdentities.Overlaps(liveIdentities);
+                    bool changed = !previousIdentities.SetEquals(liveIdentities);
+
+                    _activeInstancesByExe[trackedExe] = new HashSet<ProcessIdentity>(liveIdentities);
+
                     if (_missingSinceByExe.Remove(trackedExe))
                     {
-                        recoveredBeforeDebounceExes.Add(trackedExe);
+                        recoveredBeforeDebounceExes.Add((trackedExe, liveIdentities.Count));
+                    }
+                    else if (changed && !hadOverlap && previousIdentities.Count > 0)
+                    {
+                        handoffEvents.Add((trackedExe, liveIdentities.Count));
                     }
                 }
                 else
                 {
+                    _activeInstancesByExe[trackedExe].Clear();
+
                     if (!_missingSinceByExe.TryGetValue(trackedExe, out DateTimeOffset missingSince))
                     {
                         missingSince = now;
@@ -197,7 +267,7 @@ public sealed class ProcessWatcher : IProcessWatcher
 
                     if (now - missingSince >= _exitDebounce)
                     {
-                        _runningWatchedExes.Remove(trackedExe);
+                        _activeInstancesByExe.Remove(trackedExe);
                         _missingSinceByExe.Remove(trackedExe);
                         missingStartedExes.Remove(trackedExe);
                         exitedExes.Add(trackedExe);
@@ -207,23 +277,30 @@ public sealed class ProcessWatcher : IProcessWatcher
 
             foreach (string watchedExe in _watchedExes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
             {
-                if (!_runningWatchedExes.Contains(watchedExe) && runningSet.Contains(watchedExe))
+                if (!_activeInstancesByExe.ContainsKey(watchedExe) &&
+                    runningByExe.TryGetValue(watchedExe, out HashSet<ProcessIdentity>? liveIdentities) &&
+                    liveIdentities.Count > 0)
                 {
-                    _runningWatchedExes.Add(watchedExe);
+                    _activeInstancesByExe[watchedExe] = new HashSet<ProcessIdentity>(liveIdentities);
                     _missingSinceByExe.Remove(watchedExe);
                     startedExes.Add(watchedExe);
                 }
             }
         }
 
-        foreach (string exe in recoveredBeforeDebounceExes)
+        foreach ((string exe, int liveCount) in recoveredBeforeDebounceExes)
         {
-            _logger.Info("Watcher", $"Process '{exe}' reappeared before exit debounce elapsed.");
+            _logger.Info("Watcher", $"Process '{exe}' reappeared before exit debounce elapsed (active instances: {liveCount}).");
+        }
+
+        foreach ((string exe, int liveCount) in handoffEvents)
+        {
+            _logger.Info("Watcher", $"Adopted new PID instance for '{exe}' during process handoff (active instances: {liveCount}).");
         }
 
         foreach (string exe in missingStartedExes)
         {
-            _logger.Info("Watcher", $"Process '{exe}' is no longer running; starting {_exitDebounce.TotalSeconds:0.#}s exit debounce.");
+            _logger.Info("Watcher", $"Process '{exe}' has no remaining instances; starting {_exitDebounce.TotalSeconds:0.#}s exit debounce.");
         }
 
         foreach (string exe in exitedExes)
@@ -278,9 +355,10 @@ public sealed class ProcessWatcher : IProcessWatcher
             try
             {
                 using Process proc = Process.GetProcessById((int)pid);
-                string exeName = proc.ProcessName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                string rawExeName = proc.ProcessName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                     ? proc.ProcessName
                     : $"{proc.ProcessName}.exe";
+                string exeName = NativeEngineService.NormalizeExeName(rawExeName);
 
                 if (ExcludedWindowExes.Contains(exeName) || NativeEngineService.CheckProtectedExecutable(exeName))
                 {
@@ -343,22 +421,50 @@ public sealed class ProcessWatcher : IProcessWatcher
         }
     }
 
-    private static IReadOnlyCollection<string> GetRunningProcessExeNames()
+    private static IReadOnlyCollection<ProcessInstanceInfo> AdaptNamesToInstances(IReadOnlyCollection<string> names)
     {
-        if (OperatingSystem.IsWindows() && TryGetProcessNamesViaToolhelp(out HashSet<string> fastNames))
+        var instances = new List<ProcessInstanceInfo>(names.Count);
+        foreach (string name in names)
         {
-            return fastNames;
+            string normalized = NativeEngineService.NormalizeExeName(name);
+            if (!string.IsNullOrWhiteSpace(normalized))
+            {
+                instances.Add(new ProcessInstanceInfo(0u, 0L, normalized));
+            }
         }
 
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return instances;
+    }
+
+    private static IReadOnlyCollection<ProcessInstanceInfo> GetRunningProcessInstances(IReadOnlySet<string> watchedExes)
+    {
+        if (OperatingSystem.IsWindows() &&
+            TryGetProcessInstancesViaToolhelp(watchedExes, out List<ProcessInstanceInfo> fastInstances))
+        {
+            return fastInstances;
+        }
+
+        var instances = new List<ProcessInstanceInfo>();
         foreach (Process proc in Process.GetProcesses())
         {
             try
             {
-                if (!string.IsNullOrWhiteSpace(proc.ProcessName))
+                if (string.IsNullOrWhiteSpace(proc.ProcessName))
                 {
-                    names.Add($"{proc.ProcessName}.exe");
+                    continue;
                 }
+
+                string rawExe = proc.ProcessName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    ? proc.ProcessName
+                    : $"{proc.ProcessName}.exe";
+                string exe = NativeEngineService.NormalizeExeName(rawExe);
+                if (!watchedExes.Contains(exe))
+                {
+                    continue;
+                }
+
+                long startTimeUtcTicks = TryGetProcessStartTimeUtcTicks(proc);
+                instances.Add(new ProcessInstanceInfo((uint)proc.Id, startTimeUtcTicks, exe));
             }
             catch
             {
@@ -370,12 +476,14 @@ public sealed class ProcessWatcher : IProcessWatcher
             }
         }
 
-        return names;
+        return instances;
     }
 
-    private static bool TryGetProcessNamesViaToolhelp(out HashSet<string> names)
+    private static bool TryGetProcessInstancesViaToolhelp(
+        IReadOnlySet<string> watchedExes,
+        out List<ProcessInstanceInfo> instances)
     {
-        names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        instances = [];
         nint snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0u);
         if (snapshot == 0 || snapshot == -1)
         {
@@ -396,17 +504,26 @@ public sealed class ProcessWatcher : IProcessWatcher
 
             do
             {
-                if (!string.IsNullOrWhiteSpace(entry.szExeFile))
+                if (string.IsNullOrWhiteSpace(entry.szExeFile))
                 {
-                    string exe = entry.szExeFile.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                        ? entry.szExeFile
-                        : $"{entry.szExeFile}.exe";
-                    names.Add(exe);
+                    continue;
                 }
+
+                string rawExe = entry.szExeFile.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    ? entry.szExeFile
+                    : $"{entry.szExeFile}.exe";
+                string exe = NativeEngineService.NormalizeExeName(rawExe);
+                if (!watchedExes.Contains(exe))
+                {
+                    continue;
+                }
+
+                long startTimeUtcTicks = TryGetProcessStartTimeUtcTicks(entry.th32ProcessID);
+                instances.Add(new ProcessInstanceInfo(entry.th32ProcessID, startTimeUtcTicks, exe));
             }
             while (Process32NextW(snapshot, ref entry));
 
-            return names.Count > 0;
+            return true;
         }
         finally
         {
@@ -414,7 +531,53 @@ public sealed class ProcessWatcher : IProcessWatcher
         }
     }
 
+    private static long TryGetProcessStartTimeUtcTicks(uint pid)
+    {
+        if (pid == 0 || !OperatingSystem.IsWindows())
+        {
+            return 0L;
+        }
+
+        nint hProcess = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (hProcess == 0)
+        {
+            // Access denied (e.g. elevated/protected process) or process already exited.
+            return 0L;
+        }
+
+        try
+        {
+            if (GetProcessTimes(hProcess, out long creationTime, out _, out _, out _) && creationTime > 0)
+            {
+                return DateTime.FromFileTimeUtc(creationTime).Ticks;
+            }
+        }
+        catch
+        {
+            // Fall back to 0L when start time cannot be converted or queried.
+        }
+        finally
+        {
+            CloseHandle(hProcess);
+        }
+
+        return 0L;
+    }
+
+    private static long TryGetProcessStartTimeUtcTicks(Process proc)
+    {
+        try
+        {
+            return proc.StartTime.ToUniversalTime().Ticks;
+        }
+        catch
+        {
+            return 0L;
+        }
+    }
+
     private const uint Th32csSnapProcess = 0x00000002u;
+    private const uint ProcessQueryLimitedInformation = 0x1000u;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ProcessEntry32W
@@ -442,6 +605,21 @@ public sealed class ProcessWatcher : IProcessWatcher
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Process32NextW(nint hSnapshot, ref ProcessEntry32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint OpenProcess(
+        uint dwDesiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
+        uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(
+        nint hProcess,
+        out long lpCreationTime,
+        out long lpExitTime,
+        out long lpKernelTime,
+        out long lpUserTime);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

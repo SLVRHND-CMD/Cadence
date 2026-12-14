@@ -32,14 +32,18 @@
 
 ## Implemented Capabilities
 
-- **Desktop Control Center (`ConsoleModePro.exe`):** Clean, console-first dark UI (`60 / 40 / 30 / Custom FPS` + Auto-Apply + Overlay toggles upfront, with **Ready Check**, **Display & Sync**, **App Settings**, and **Recent Activity** tucked into collapsible drawers). Includes built-in **Steam Library auto-discovery** (`steam://rungameid/` launch support + smart Unreal `-Win64-Shipping.exe` matching), fast 350ms Toolhelp process detection with automatic Hz/VRR restore on exit, and real-time FPS/frametime/API telemetry.
+- **Desktop Control Center (`ConsoleModePro.exe`):** Clean, console-first dark UI (`60 / 40 / 30 / Custom FPS` + Auto-Apply + Overlay toggles upfront, with **Ready Check**, **Display & Sync**, **App Settings**, and **Recent Activity** tucked into collapsible drawers). Includes built-in **Steam Library auto-discovery** (`steam://rungameid/` launch support + smart Unreal `-Win64-Shipping.exe` matching), fast 350ms Toolhelp process detection with automatic primary-display Hz/VRR restore on exit, and real-time FPS/frametime/API telemetry.
 - **M1 / M1.5 — Native C++20 DX11 & DX12 Hook (`ConsoleModePro.Hook.x64.dll`):** Hooks `IDXGISwapChain::Present`, `Present1`, `ResizeBuffers`, and swapchain creation via MinHook, with optional DX11 Flip Model upgrade (on early attach; Windows 11 handles windowed DX11 Flip Model natively), sub-millisecond hybrid/waitable/busy-wait pacing, and exact NTSC rational targets (`5994/100`, `3996/100`, `2997/100`).
 - **M2A — In-Game Quick Access Overlay:** Dear ImGui overlay rendered directly in DX11, DX12, Vulkan, and OpenGL games (compact bar / live graph / hidden startup options, `Alt+O` show/hide toggle, global master off switch, and live FPS/pacing menu via `Alt+Insert`, `Guide+A`, or `LB+RB+Back`).
 - **M2B — Hardware VRR Driver Control (`ConsoleModePro.Drivers.x64.dll`):** Direct NVIDIA G-Sync (NVAPI) and AMD FreeSync (ADLX v2.0) driver interrogation and crash-safe state toggling/restoration.
 - **M2C — Vulkan & OpenGL Hook Support:** Non-intrusive late-load hooks for `vulkan-1.dll` (+ direct ICD driver entrypoints) and `opengl32.dll` (`wglSwapBuffers` / `wglDeleteContext`), plus `PresentArbiter` protection against DXGI-interop double-pacing.
 - **M3A — FSR 4 & Upscaler Boost Manager (Optional, AMD GPUs):** Auto-shown on AMD GPUs (or via **Advanced Settings → App Settings**), providing anti-cheat-aware deployment, `.cmpro.orig` backup, and SHA-256 one-click restore for **OptiScaler** (`dxgi.dll`) and **RX 6000 FSR 4 shader overrides** (`amd_fidelityfx_upscaler_dx12.dll`).
 
-See [spec.md](./spec.md) for the full roadmap (including M4 Console-Grade Dynamic Automation).
+> **Scope & Compatibility Notes:**
+> - **Primary Display Switching:** Automatic display refresh-rate switching currently targets your **Windows primary monitor** (multi-monitor per-display switching is not currently supported).
+> - **Single-Player / Non-Anti-Cheat Focus:** Because ConsoleMode Pro injects a native graphics hook DLL into target games, it is intended for **single-player, offline, and non-anti-cheat PC games**. For multiplayer games protected by kernel anti-cheat (Vanguard, EAC, BattlEye, Ricochet), use [**ConsoleMode Lite**](https://github.com/SLVRHND-CMD/ConsoleMode).
+
+See [spec.md](./spec.md) for the full roadmap (including future/exploratory M4 dynamic automation).
 
 ---
 
@@ -47,7 +51,7 @@ See [spec.md](./spec.md) for the full roadmap (including M4 Console-Grade Dynami
 
 Self-contained Windows bundles require no `.NET 8 SDK` or `Visual Studio 2022` to run:
 
-1. Download **`ConsoleModePro-v1.0.0-win-x64.zip`** (and optionally `SHA256SUMS.txt` to verify integrity) from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest).
+1. Download **`ConsoleModePro-v1.0.1-win-x64.zip`** (and optionally `SHA256SUMS.txt` to verify integrity) from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest).
 2. Extract the `.zip` into any folder and keep these three files together:
    - `ConsoleModePro.exe`
    - `ConsoleModePro.Hook.x64.dll`

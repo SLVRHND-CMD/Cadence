@@ -413,4 +413,94 @@ public sealed class ControlCenterTests
         Assert.Empty(engine.AttachCalls);
         Assert.Equal(SessionState.Idle, orch.State);
     }
+
+    // ---------------- MainWindow Diagnostics Formatting ----------------
+
+    [Fact]
+    public void MainWindow_FormatMonitorSummary_ClarifiesPrimaryMonitorAndHandlesMissingCaps()
+    {
+        var validCaps = new DisplayCapabilities
+        {
+            Width = 2560,
+            Height = 1440,
+            CurrentRefreshRateHz = 120,
+            SupportedRefreshRatesHz = [60, 120]
+        };
+        Assert.Equal("Primary monitor: 2560×1440 at 120Hz", MainWindow.FormatMonitorSummary(validCaps));
+
+        var missingCaps = new DisplayCapabilities();
+        Assert.Equal("Primary monitor: Unavailable", MainWindow.FormatMonitorSummary(missingCaps));
+    }
+
+    [Fact]
+    public void MainWindow_FormatMonitorCapabilities_GivesActionableVrrFeedback()
+    {
+        var caps60 = new DisplayCapabilities
+        {
+            Width = 1920,
+            Height = 1080,
+            CurrentRefreshRateHz = 60,
+            SupportedRefreshRatesHz = [60]
+        };
+
+        string unsupportedText = MainWindow.FormatMonitorCapabilities(caps60, new FakeVrr { IsSupported = false });
+        Assert.Contains("120Hz+ needed for 40 FPS", unsupportedText);
+        Assert.Contains("use Fixed Hz or toggle VRR in GPU driver", unsupportedText);
+
+        var supportedVrr = new ConfigurableVrr("AMD FreeSync (ADLX)", isSupported: true, enabled: true);
+        var caps144 = new DisplayCapabilities
+        {
+            Width = 2560,
+            Height = 1440,
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        string supportedText = MainWindow.FormatMonitorCapabilities(caps144, supportedVrr);
+        Assert.Contains("60 / 40 / 30 / Custom ready", supportedText);
+        Assert.Contains("AMD FreeSync (ADLX): On", supportedText);
+    }
+
+    [Fact]
+    public void MainWindow_FormatEngineStatus_ReportsMissingDllIpcAndConnectedFeatures()
+    {
+        var missingDll = new NativeEngineStatus(false, "hook.dll", false, 0, NativeGraphicsApi.Unknown, 0, 0, false);
+        var (missingDetail, missingTelemetry, _) = MainWindow.FormatEngineStatus(missingDll, null);
+        Assert.Contains(NativeEngineService.HookDllFileName, missingDetail);
+        Assert.Equal("Live FPS: Unavailable", missingTelemetry);
+
+        var ipcDown = new NativeEngineStatus(true, "hook.dll", false, 0, NativeGraphicsApi.Unknown, 0, 0, false);
+        var (ipcDetail, ipcTelemetry, _) = MainWindow.FormatEngineStatus(ipcDown, null);
+        Assert.Contains("IPC link unavailable", ipcDetail);
+        Assert.Equal("Live FPS: Unavailable", ipcTelemetry);
+
+        var connected = new NativeEngineStatus(
+            true,
+            "hook.dll",
+            true,
+            4321,
+            NativeGraphicsApi.DirectX11,
+            40.0,
+            25.0,
+            true,
+            NativeFeatureFlags.AllowTearing | NativeFeatureFlags.EnableOverlay);
+        var profile = Profile();
+        profile.ForceFlipModel = true;
+
+        var (connDetail, connTelemetry, _) = MainWindow.FormatEngineStatus(connected, profile);
+        Assert.Contains("Connected (DirectX11)", connDetail);
+        Assert.Contains("Late attach (game swapchain kept)", connDetail);
+        Assert.Contains("Low-Lag VRR", connDetail);
+        Assert.Contains("Overlay", connDetail);
+        Assert.Equal("Live FPS: 40.0 (25.00 ms)", connTelemetry);
+    }
+
+    private sealed class ConfigurableVrr(string summary, bool isSupported, bool enabled) : IVrrProvider
+    {
+        public GpuVrrVendor Vendor => isSupported ? GpuVrrVendor.Amd : GpuVrrVendor.None;
+        public string ProviderSummary => summary;
+        public bool IsSupported => isSupported;
+        public bool IsVrrEnabled() => enabled;
+        public bool TrySetVrrEnabled(bool value) => false;
+        public void Dispose() { }
+    }
 }
