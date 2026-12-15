@@ -1,6 +1,8 @@
 #include "consolemode/frame_pacer.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -51,13 +53,41 @@ void FramePacer::Reset() {
     last_present_ns_ = 0;
     frame_count_ = 0;
     last_frametime_us_ = 0;
+    last_work_time_us_ = 0;
+    hitch_count_ = 0;
+    budget_overrun_count_ = 0;
+
     frametime_window_ns_.fill(0);
     window_index_ = 0;
     window_count_ = 0;
+
+    work_window_ns_.fill(0);
+    work_index_ = 0;
+    work_count_ = 0;
+
+    p99_window_ns_.fill(0);
+    p99_index_ = 0;
+    p99_count_ = 0;
 }
 
 void FramePacer::Pace() {
     int64_t now = clock_fn_();
+    const int64_t entry_now = now;
+
+    if (last_present_ns_ != 0 && entry_now >= last_present_ns_) {
+        const int64_t work_ns = entry_now - last_present_ns_;
+        last_work_time_us_ = static_cast<uint64_t>(work_ns / 1000LL);
+        work_window_ns_[work_index_] = work_ns;
+        work_index_ = (work_index_ + 1) % kWindowSize;
+        if (work_count_ < kWindowSize) {
+            ++work_count_;
+        }
+
+        if (target_interval_ns_ > 0 &&
+            work_ns > target_interval_ns_ + (target_interval_ns_ / 20)) {
+            ++budget_overrun_count_;
+        }
+    }
 
     if (target_interval_ns_ > 0) {
         if (next_deadline_ns_ == 0) {
@@ -94,10 +124,32 @@ void FramePacer::Pace() {
     if (last_present_ns_ != 0 && now >= last_present_ns_) {
         const int64_t delta_ns = now - last_present_ns_;
         last_frametime_us_ = static_cast<uint64_t>(delta_ns / 1000LL);
+
+        if (target_interval_ns_ > 0) {
+            if (delta_ns > (target_interval_ns_ * 3) / 2 && delta_ns >= 25'000'000LL) {
+                ++hitch_count_;
+            }
+        } else if (window_count_ >= 8) {
+            int64_t sum_ns = 0;
+            for (size_t i = 0; i < window_count_; ++i) {
+                sum_ns += frametime_window_ns_[i];
+            }
+            const int64_t mean_ns = sum_ns / static_cast<int64_t>(window_count_);
+            if (delta_ns > mean_ns * 2 && delta_ns >= 33'333'333LL) {
+                ++hitch_count_;
+            }
+        }
+
         frametime_window_ns_[window_index_] = delta_ns;
         window_index_ = (window_index_ + 1) % kWindowSize;
         if (window_count_ < kWindowSize) {
             ++window_count_;
+        }
+
+        p99_window_ns_[p99_index_] = delta_ns;
+        p99_index_ = (p99_index_ + 1) % kP99WindowSize;
+        if (p99_count_ < kP99WindowSize) {
+            ++p99_count_;
         }
     }
 
@@ -109,6 +161,9 @@ PacerTelemetry FramePacer::Telemetry() const {
     PacerTelemetry t{};
     t.frame_count = frame_count_;
     t.last_frametime_us = last_frametime_us_;
+    t.last_work_time_us = last_work_time_us_;
+    t.hitch_count = hitch_count_;
+    t.budget_overrun_count = budget_overrun_count_;
 
     if (window_count_ > 0) {
         int64_t total_ns = 0;
@@ -120,6 +175,51 @@ PacerTelemetry FramePacer::Telemetry() const {
                 (static_cast<double>(window_count_) * static_cast<double>(kNsPerSecond)) /
                 static_cast<double>(total_ns);
             t.avg_fps_x100 = static_cast<uint32_t>(avg_fps * 100.0 + 0.5);
+        }
+
+        if (window_count_ > 1) {
+            const double mean_ns = static_cast<double>(total_ns) / static_cast<double>(window_count_);
+            double abs_dev_sum = 0.0;
+            for (size_t i = 0; i < window_count_; ++i) {
+                abs_dev_sum += std::abs(static_cast<double>(frametime_window_ns_[i]) - mean_ns);
+            }
+            const double mad_ns = abs_dev_sum / static_cast<double>(window_count_);
+            t.frametime_jitter_us = static_cast<uint32_t>(mad_ns / 1000.0 + 0.5);
+        }
+    }
+
+    if (work_count_ > 0) {
+        int64_t total_work_ns = 0;
+        for (size_t i = 0; i < work_count_; ++i) {
+            total_work_ns += work_window_ns_[i];
+        }
+        const int64_t avg_work_ns = total_work_ns / static_cast<int64_t>(work_count_);
+        t.avg_work_time_us = static_cast<uint64_t>(avg_work_ns / 1000LL);
+
+        if (target_interval_ns_ > 0 && avg_work_ns < target_interval_ns_) {
+            const double ratio =
+                static_cast<double>(target_interval_ns_ - avg_work_ns) /
+                static_cast<double>(target_interval_ns_);
+            const int64_t scaled = static_cast<int64_t>(ratio * 1000.0 + 0.5);
+            t.headroom_percent_x10 = static_cast<uint32_t>(std::clamp<int64_t>(scaled, 0, 1000));
+        }
+    }
+
+    if (p99_count_ > 0) {
+        std::array<int64_t, kP99WindowSize> sorted{};
+        std::copy_n(p99_window_ns_.begin(), p99_count_, sorted.begin());
+        const size_t raw_idx = static_cast<size_t>(std::ceil(0.99 * static_cast<double>(p99_count_)));
+        const size_t idx = (raw_idx == 0) ? 0 : std::min(raw_idx - 1, p99_count_ - 1);
+        std::nth_element(
+            sorted.begin(),
+            sorted.begin() + static_cast<std::ptrdiff_t>(idx),
+            sorted.begin() + static_cast<std::ptrdiff_t>(p99_count_));
+
+        const int64_t p99_ns = sorted[idx];
+        t.p99_frametime_us = static_cast<uint64_t>(p99_ns / 1000LL);
+        if (p99_ns > 0) {
+            const double one_pct_low = static_cast<double>(kNsPerSecond) / static_cast<double>(p99_ns);
+            t.one_percent_low_x100 = static_cast<uint32_t>(one_pct_low * 100.0 + 0.5);
         }
     }
 

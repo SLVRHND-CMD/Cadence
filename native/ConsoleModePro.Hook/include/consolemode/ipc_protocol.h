@@ -29,6 +29,24 @@ enum class GraphicsApi : uint32_t {
     OpenGL = 4,
 };
 
+enum class StabilityVerdictCode : uint32_t {
+    Unknown = 0,
+    Stable = 1,
+    GpuBound = 2,
+    CpuBound = 3,
+    BackgroundInterference = 4,
+    MemoryOrPagingHitch = 5,
+    PacingJitter = 6,
+};
+
+enum StabilityStatusFlags : uint32_t {
+    StabilityFlagNone = 0,
+    StabilityFlagCpuAffinityOptimized = 1u << 0,
+    StabilityFlagProcessPriorityBoosted = 1u << 1,
+    StabilityFlagEcoQosDisabled = 1u << 2,
+    StabilityFlagAutoTierSteppedDown = 1u << 3,
+};
+
 enum FeatureFlags : uint32_t {
     FlagNone = 0,
     FlagForceFlipModel = 1u << 0,
@@ -67,8 +85,24 @@ struct IpcBlock {
     uint32_t overlay_hud_mode;
     uint32_t overlay_visible;
 
-    // Reserved for future milestones
-    uint8_t reserved[160];
+    // Hook-written Stability Guard telemetry (bytes 96..139)
+    uint64_t last_work_time_us;
+    uint64_t avg_work_time_us;
+    uint64_t p99_frametime_us;
+    uint32_t one_percent_low_x100;
+    uint32_t hitch_count;
+    uint32_t budget_overrun_count;
+    uint32_t headroom_percent_x10;
+    uint32_t frametime_jitter_us;
+
+    // Host-written Stability Guard diagnosis for overlay (bytes 140..183)
+    uint32_t stability_status_code;
+    uint32_t stability_flags;
+    uint32_t stability_recommended_fps;
+    char stability_culprit[32];
+
+    // Reserved for future milestones (bytes 184..255)
+    uint8_t reserved[72];
 };
 #pragma pack(pop)
 
@@ -87,5 +121,18 @@ static_assert(offsetof(IpcBlock, overlay_target_fps_den) == 80);
 static_assert(offsetof(IpcBlock, overlay_pacing_mode) == 84);
 static_assert(offsetof(IpcBlock, overlay_hud_mode) == 88);
 static_assert(offsetof(IpcBlock, overlay_visible) == 92);
+static_assert(offsetof(IpcBlock, last_work_time_us) == 96);
+static_assert(offsetof(IpcBlock, avg_work_time_us) == 104);
+static_assert(offsetof(IpcBlock, p99_frametime_us) == 112);
+static_assert(offsetof(IpcBlock, one_percent_low_x100) == 120);
+static_assert(offsetof(IpcBlock, hitch_count) == 124);
+static_assert(offsetof(IpcBlock, budget_overrun_count) == 128);
+static_assert(offsetof(IpcBlock, headroom_percent_x10) == 132);
+static_assert(offsetof(IpcBlock, frametime_jitter_us) == 136);
+static_assert(offsetof(IpcBlock, stability_status_code) == 140);
+static_assert(offsetof(IpcBlock, stability_flags) == 144);
+static_assert(offsetof(IpcBlock, stability_recommended_fps) == 148);
+static_assert(offsetof(IpcBlock, stability_culprit) == 152);
+static_assert(offsetof(IpcBlock, reserved) == 184);
 
 } // namespace consolemode::ipc
