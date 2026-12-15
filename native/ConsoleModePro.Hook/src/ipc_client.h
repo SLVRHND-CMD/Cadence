@@ -1,6 +1,8 @@
 #pragma once
 
+#include "consolemode/frame_pacer.h"
 #include "consolemode/ipc_protocol.h"
+#include "consolemode/overlay_state.h"
 
 #include <windows.h>
 
@@ -28,11 +30,10 @@ public:
     bool IsConnected() const { return block_ != nullptr; }
 
     HookConfigSnapshot ReadConfig();
+    StabilityOverlaySnapshot ReadStabilitySnapshot();
     void WriteTelemetry(
         ipc::GraphicsApi api,
-        uint64_t frame_count,
-        uint64_t last_frametime_us,
-        uint32_t avg_fps_x100,
+        const PacerTelemetry& telemetry,
         uint32_t active_flags);
     void WriteOverlayOverride(
         uint32_t seq,

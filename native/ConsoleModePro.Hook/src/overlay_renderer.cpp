@@ -936,6 +936,51 @@ void DrawPacingButton(
     }
 }
 
+ImVec4 StabilityVerdictColor(ipc::StabilityVerdictCode code) {
+    switch (code) {
+        case ipc::StabilityVerdictCode::Stable:
+            return ImVec4(0.06f, 0.78f, 0.51f, 1.00f);
+        case ipc::StabilityVerdictCode::PacingJitter:
+            return ImVec4(0.96f, 0.62f, 0.04f, 1.00f);
+        case ipc::StabilityVerdictCode::GpuBound:
+        case ipc::StabilityVerdictCode::CpuBound:
+        case ipc::StabilityVerdictCode::BackgroundInterference:
+        case ipc::StabilityVerdictCode::MemoryOrPagingHitch:
+            return ImVec4(0.94f, 0.30f, 0.30f, 1.00f);
+        case ipc::StabilityVerdictCode::Unknown:
+        default:
+            return ImVec4(0.65f, 0.70f, 0.78f, 1.00f);
+    }
+}
+
+void FormatStabilityBoostSummary(uint32_t stability_flags, char* out_buf, size_t out_size) {
+    if (out_buf == nullptr || out_size == 0) {
+        return;
+    }
+
+    out_buf[0] = '\0';
+    size_t offset = 0;
+    auto append_tag = [&](const char* tag) {
+        if (offset >= out_size) {
+            return;
+        }
+        const int written = std::snprintf(
+            out_buf + offset,
+            out_size - offset,
+            "%s%s",
+            offset > 0 ? " " : "",
+            tag);
+        if (written > 0) {
+            offset += static_cast<size_t>(written);
+        }
+    };
+
+    if ((stability_flags & ipc::StabilityFlagCpuAffinityOptimized) != 0u) append_tag("[P-Cores]");
+    if ((stability_flags & ipc::StabilityFlagProcessPriorityBoosted) != 0u) append_tag("[Prio+]");
+    if ((stability_flags & ipc::StabilityFlagEcoQosDisabled) != 0u) append_tag("[NoEco]");
+    if ((stability_flags & ipc::StabilityFlagAutoTierSteppedDown) != 0u) append_tag("[Auto-Tier]");
+}
+
 void DrawOverlayUi(
     ipc::GraphicsApi api,
     const PacerTelemetry& telemetry,
@@ -946,6 +991,23 @@ void DrawOverlayUi(
     const size_t history_count = state.CopyHistoryOrdered(history.data(), history.size());
     const float live_fps = static_cast<float>(telemetry.avg_fps_x100) / 100.0f;
     const float live_ms = static_cast<float>(telemetry.last_frametime_us) / 1000.0f;
+    const float one_pct_low = static_cast<float>(telemetry.one_percent_low_x100) / 100.0f;
+    const uint64_t work_us = telemetry.avg_work_time_us > 0
+        ? telemetry.avg_work_time_us
+        : telemetry.last_work_time_us;
+    const float work_ms = static_cast<float>(work_us) / 1000.0f;
+    const float headroom_pct = static_cast<float>(telemetry.headroom_percent_x10) / 10.0f;
+    const float jitter_ms = static_cast<float>(telemetry.frametime_jitter_us) / 1000.0f;
+
+    const StabilityOverlaySnapshot& stab = state.Stability();
+    const char* verdict_label = OverlayState::VerdictLabel(stab.verdict);
+    const ImVec4 verdict_color = StabilityVerdictColor(stab.verdict);
+    char boost_summary[64]{};
+    FormatStabilityBoostSummary(stab.stability_flags, boost_summary, sizeof(boost_summary));
+
+    const double target_eff = (state.TargetFpsNum() > 0 && state.TargetFpsDen() > 0)
+        ? static_cast<double>(state.TargetFpsNum()) / static_cast<double>(state.TargetFpsDen())
+        : 0.0;
 
     // 1. Top-Left Performance HUD (click-through)
     if (state.HudMode() != ipc::OverlayHudMode::Hidden) {
@@ -960,9 +1022,7 @@ void DrawOverlayUi(
             ImGuiWindowFlags_NoInputs;
 
         if (ImGui::Begin("##ConsoleModeHud", nullptr, kHudFlags)) {
-            if (state.TargetFpsNum() > 0) {
-                const double target_eff = static_cast<double>(state.TargetFpsNum()) /
-                                          static_cast<double>(state.TargetFpsDen());
+            if (target_eff > 0.0) {
                 ImGui::Text("ConsoleMode Pro | %s | %.1f FPS (Cap %.1f) | %.2f ms",
                     ApiDisplayName(api),
                     live_fps,
@@ -973,6 +1033,23 @@ void DrawOverlayUi(
                     ApiDisplayName(api),
                     live_fps,
                     live_ms);
+            }
+
+            if (target_eff > 0.0) {
+                ImGui::Text("1%% Low: %.1f | Work: %.1f ms (%.0f%% free) | ",
+                    one_pct_low,
+                    work_ms,
+                    headroom_pct);
+            } else {
+                ImGui::Text("1%% Low: %.1f | Work: %.1f ms | ",
+                    one_pct_low,
+                    work_ms);
+            }
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::TextColored(verdict_color, "%s", verdict_label);
+            if (stab.culprit[0] != '\0') {
+                ImGui::SameLine();
+                ImGui::TextColored(verdict_color, "(%s)", stab.culprit);
             }
 
             if (history_count > 1) {
@@ -993,6 +1070,13 @@ void DrawOverlayUi(
                     state.AvgMs(),
                     state.P99Ms(),
                     state.MaxMs());
+                ImGui::Text("Hitches: %u  |  Overruns: %u  |  Jitter: %.1f ms",
+                    telemetry.hitch_count,
+                    telemetry.budget_overrun_count,
+                    jitter_ms);
+                if (boost_summary[0] != '\0') {
+                    ImGui::Text("Boosts: %s", boost_summary);
+                }
             }
         }
         ImGui::End();
@@ -1075,6 +1159,41 @@ void DrawOverlayUi(
             ImGui::Text("Display Sync: %s  |  Tearing: %s",
                 has_flip ? "Flip Model" : "Default",
                 has_tearing ? "On" : "Off");
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Stability Guard");
+            if (target_eff > 0.0) {
+                ImGui::Text("Work: %.1f ms (%.0f%% free)  |  1%% Low: %.1f FPS",
+                    work_ms,
+                    headroom_pct,
+                    one_pct_low);
+            } else {
+                ImGui::Text("Work: %.1f ms  |  1%% Low: %.1f FPS", work_ms, one_pct_low);
+            }
+            ImGui::Text("Hitches: %u  |  Overruns: %u  |  Jitter: %.1f ms",
+                telemetry.hitch_count,
+                telemetry.budget_overrun_count,
+                jitter_ms);
+            ImGui::TextUnformatted("Diagnosis: ");
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::TextColored(verdict_color, "%s", verdict_label);
+            if (stab.culprit[0] != '\0') {
+                ImGui::TextColored(verdict_color, "Interference: %s", stab.culprit);
+            }
+            if (boost_summary[0] != '\0') {
+                ImGui::Text("Active Boosts: %s", boost_summary);
+            }
+            if (stab.recommended_fps > 0u) {
+                const double fps_diff = target_eff - static_cast<double>(stab.recommended_fps);
+                if (target_eff <= 0.0 || fps_diff > 0.5 || fps_diff < -0.5) {
+                    char rec_label[64]{};
+                    std::snprintf(rec_label, sizeof(rec_label), "Apply Recommended (%u FPS)", stab.recommended_fps);
+                    if (ImGui::Button(rec_label, ImVec2(-1.0f, 0.0f))) {
+                        state.ApplyPresetFps(stab.recommended_fps, 1u);
+                        out_config_changed = true;
+                    }
+                }
+            }
 
             if (ImGui::Button("Hide Overlay (Alt+O)", ImVec2(-1.0f, 0.0f))) {
                 state.SetMenuOpen(false);
