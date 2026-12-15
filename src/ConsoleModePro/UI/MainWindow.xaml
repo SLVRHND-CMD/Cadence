@@ -337,6 +337,99 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Stability Guard & Diagnostics Drawer -->
+                        <Expander x:Name="StabilityExpander"
+                                  Style="{StaticResource DarkExpanderStyle}"
+                                  IsExpanded="False">
+                            <Expander.Header>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse x:Name="StabilityStatusDot"
+                                             Grid.Column="0"
+                                             Width="10"
+                                             Height="10"
+                                             Fill="{StaticResource AccentBrush}"
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="Stability Guard"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,10,0" />
+                                    <TextBlock x:Name="StabilitySummaryText"
+                                               Grid.Column="2"
+                                               Text="Idle — diagnostics activate while a game runs."
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Expander.Header>
+                            <StackPanel>
+                                <CheckBox x:Name="OptimizeCpuCheck"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          Content="Optimize CPU scheduling (pin P-cores on hybrid CPUs + AboveNormal priority + EcoQoS off)"
+                                          Click="ProfileOptionChanged" />
+                                <CheckBox x:Name="SmartAutoTierCheck"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          Content="Smart Auto-Tier (seamlessly step 60 → 40 → 30 FPS on 120Hz/VRR when GPU work exceeds budget)"
+                                          Click="ProfileOptionChanged" />
+
+                                <Border Background="{StaticResource BgInputBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="12"
+                                        Margin="0,6,0,10">
+                                    <StackPanel>
+                                        <TextBlock x:Name="StabilityHeadlineText"
+                                                   Text="Ready for live telemetry"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock x:Name="StabilityDetailText"
+                                                   Text="Start a game to measure pre-sleep render work, 1% lows, CPU/GPU saturation, and background interference."
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,6" />
+                                        <TextBlock x:Name="StabilityMetricsText"
+                                                   Text="1% Low: -- | Work: -- | Headroom: -- | Hitches: 0 | On-Budget: --"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,6" />
+                                        <TextBlock x:Name="StabilityRecommendationText"
+                                                   Text=""
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource AccentBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="ApplyRecommendedTierButton"
+                                            Content="Apply Recommended Tier"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Margin="0,0,8,0"
+                                            Visibility="Collapsed"
+                                            Click="ApplyRecommendedTierButton_Click" />
+                                    <Button x:Name="ExportDiagnosticReportButton"
+                                            Content="Export Report…"
+                                            Style="{StaticResource BaseButtonStyle}"
+                                            Click="ExportDiagnosticReportButton_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Expander>
+
                         <!-- AMD FSR 4 & Upscaler Boost (Hidden on non-AMD GPUs unless overridden) -->
                         <Expander x:Name="UpscalerExpander"
                                   Style="{StaticResource DarkExpanderStyle}"

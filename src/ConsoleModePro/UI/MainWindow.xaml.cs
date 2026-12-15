@@ -12,6 +12,7 @@ using Brush = System.Windows.Media.Brush;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using OpenFolderDialog = Microsoft.Win32.OpenFolderDialog;
+using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace ConsoleModePro.UI;
 
@@ -66,6 +67,7 @@ public partial class MainWindow : Window
     private readonly IUpscalerManager _upscalerManager;
     private readonly IUpscalerDownloader _upscalerDownloader;
     private readonly IGameLibraryScanner? _gameLibraryScanner;
+    private readonly StabilityGuardService? _stabilityGuard;
     private readonly PrerequisiteChecker _preflight;
     private readonly ObservableCollection<PreflightItemViewModel> _preflightItems = [];
     private readonly ObservableCollection<ActivityItemViewModel> _activityItems = [];
@@ -93,7 +95,8 @@ public partial class MainWindow : Window
         IUpscalerManager upscalerManager,
         IUpscalerDownloader upscalerDownloader,
         Action openLogsAction,
-        IGameLibraryScanner? gameLibraryScanner = null)
+        IGameLibraryScanner? gameLibraryScanner = null,
+        StabilityGuardService? stabilityGuard = null)
     {
         InitializeComponent();
 
@@ -110,6 +113,7 @@ public partial class MainWindow : Window
         _upscalerManager = upscalerManager;
         _upscalerDownloader = upscalerDownloader;
         _gameLibraryScanner = gameLibraryScanner;
+        _stabilityGuard = stabilityGuard;
         _preflight = new PrerequisiteChecker(_nativeEngine, _displayService, _vrrProvider, _gameLauncher);
 
         _config = _configStore.LoadConfig();
@@ -490,9 +494,13 @@ public partial class MainWindow : Window
                 featureLabel = $" • {string.Join(" + ", active)}";
             }
 
+            string telemetryText = status.StabilityTelemetry is { OnePercentLowFps: > 0 } stab
+                ? $"Live FPS: {status.LiveFps:0.0} (1% Low: {stab.OnePercentLowFps:0.0} • Work: {stab.AvgWorkTimeMs:0.0} ms)"
+                : $"Live FPS: {status.LiveFps:0.0} ({status.LastFrameTimeMs:0.00} ms)";
+
             return (
                 $"Connected ({status.DetectedApi}){featureLabel}",
-                $"Live FPS: {status.LiveFps:0.0} ({status.LastFrameTimeMs:0.00} ms)",
+                telemetryText,
                 featureLabel);
         }
 
@@ -500,6 +508,36 @@ public partial class MainWindow : Window
             "Ready — waiting for a game to start",
             "Live FPS: Idle",
             string.Empty);
+    }
+
+    internal static (string HeaderSummary, string BrushKey) FormatStabilityHeader(
+        StabilityDiagnosis? diagnosis,
+        SessionHealthSummary? lastSummary)
+    {
+        if (diagnosis is not null)
+        {
+            string brush = diagnosis.Verdict switch
+            {
+                StabilityVerdict.Stable => "SuccessBrush",
+                StabilityVerdict.Unknown => "AccentBrush",
+                StabilityVerdict.PacingJitter => "WarningBrush",
+                _ => "DangerBrush"
+            };
+
+            string text = diagnosis.Verdict == StabilityVerdict.Unknown
+                ? diagnosis.Headline
+                : $"{diagnosis.Headline} ({diagnosis.OnBudgetPercent:0}% on-budget • 1% low {diagnosis.LatestFrame.OnePercentLowFps:0.0})";
+
+            return (text, brush);
+        }
+
+        if (lastSummary is not null)
+        {
+            string brush = lastSummary.DominantVerdict == StabilityVerdict.Stable ? "SuccessBrush" : "WarningBrush";
+            return ($"Last: {lastSummary.GameDisplayName} — {lastSummary.OnBudgetPercent:0}% on-budget, {lastSummary.TotalHitches} hitch(es)", brush);
+        }
+
+        return ("Idle — diagnostics activate while a game runs.", "AccentBrush");
     }
 
     private void RefreshDisplayCapabilities()
@@ -513,6 +551,7 @@ public partial class MainWindow : Window
     {
         NativeEngineStatus status = _nativeEngine.GetStatus();
         _orchestrator.SyncFromOverlayIfChanged(status);
+        _stabilityGuard?.ProcessTick(status);
 
         (string detail, string telemetry, string featureLabel) = FormatEngineStatus(status, _orchestrator.ActiveProfile);
 
@@ -522,6 +561,7 @@ public partial class MainWindow : Window
             EngineStatusDot.Fill = (Brush)FindResource("WarningBrush");
             EngineStatusDetail.Text = detail;
             EngineTelemetryText.Text = telemetry;
+            RefreshStabilityGuardUi();
             return;
         }
 
@@ -544,6 +584,72 @@ public partial class MainWindow : Window
 
         EngineStatusDetail.Text = detail;
         EngineTelemetryText.Text = telemetry;
+        RefreshStabilityGuardUi();
+    }
+
+    private void RefreshStabilityGuardUi()
+    {
+        if (StabilitySummaryText is null)
+        {
+            return;
+        }
+
+        StabilityDiagnosis? diag = _stabilityGuard?.CurrentDiagnosis;
+        SessionHealthSummary? last = _stabilityGuard?.LastSessionSummary;
+        (string headerSummary, string brushKey) = FormatStabilityHeader(diag, last);
+        StabilityStatusDot.Fill = (Brush)FindResource(brushKey);
+        StabilitySummaryText.Text = headerSummary;
+
+        if (diag is not null)
+        {
+            StabilityHeadlineText.Text = diag.Headline;
+            StabilityDetailText.Text = diag.Detail;
+
+            double workMs = diag.LatestFrame.AvgWorkTimeMs > 0
+                ? diag.LatestFrame.AvgWorkTimeMs
+                : diag.LatestFrame.LastWorkTimeMs;
+            string boosts = StabilityGuardService.FormatFlags(diag.ActiveOptimizations);
+            string cpuGpuSuffix = diag.LatestSystem is { } sys
+                ? $" | Peak Thread: {sys.TargetPeakThreadCpuPercent:0}% | RAM: {sys.RamUsagePercent:0}%" +
+                  (sys.GpuUtilizationPercent.HasValue ? $" | GPU: {sys.GpuUtilizationPercent.Value:0}%" : string.Empty)
+                : string.Empty;
+
+            StabilityMetricsText.Text =
+                $"1% Low: {diag.LatestFrame.OnePercentLowFps:0.0} FPS | Work: {workMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0}% free) | " +
+                $"Hitches: {diag.SessionHitchCount} | On-Budget: {diag.OnBudgetPercent:0.0}% | Boosts: {boosts}{cpuGpuSuffix}";
+
+            StabilityRecommendationText.Text = $"Tip: {diag.Recommendation}";
+            StabilityRecommendationText.Visibility = Visibility.Visible;
+
+            if (diag.RecommendedTargetFps is int recFps)
+            {
+                ApplyRecommendedTierButton.Content = $"Apply {recFps} FPS";
+                ApplyRecommendedTierButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ApplyRecommendedTierButton.Visibility = Visibility.Collapsed;
+            }
+        }
+        else if (last is not null)
+        {
+            StabilityHeadlineText.Text = $"Last Session: {last.GameDisplayName} ({last.GraphicsApi})";
+            StabilityDetailText.Text = last.SummaryText;
+            StabilityMetricsText.Text =
+                $"1% Low Avg: {last.AvgOnePercentLowFps:0.0} FPS | Work Avg: {last.AvgWorkTimeMs:0.0} ms | " +
+                $"Hitches: {last.TotalHitches} | On-Budget: {last.OnBudgetPercent:0.0}% | Boosts: {StabilityGuardService.FormatFlags(last.AppliedOptimizations)}";
+            StabilityRecommendationText.Text = $"Recommendation: {last.RecommendationText}";
+            StabilityRecommendationText.Visibility = Visibility.Visible;
+            ApplyRecommendedTierButton.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            StabilityHeadlineText.Text = "Ready for live telemetry";
+            StabilityDetailText.Text = "Start a game to measure pre-sleep render work, 1% lows, CPU/GPU saturation, and background interference.";
+            StabilityMetricsText.Text = "1% Low: -- | Work: -- | Headroom: -- | Hitches: 0 | On-Budget: --";
+            StabilityRecommendationText.Visibility = Visibility.Collapsed;
+            ApplyRecommendedTierButton.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void LoadGlobalSettingsUi()
@@ -616,6 +722,8 @@ public partial class MainWindow : Window
         AllowTearingCheck.IsChecked = profile.AllowTearing;
         EnableOverlayCheck.IsChecked = profile.EnableOverlay;
         AutoApplyCheck.IsChecked = profile.AutoApply;
+        OptimizeCpuCheck.IsChecked = profile.OptimizeCpuScheduling;
+        SmartAutoTierCheck.IsChecked = profile.EnableSmartAutoTier;
         SteamAppIdTextBox.Text = profile.SteamAppId;
         ProfileExePathText.Text = string.IsNullOrWhiteSpace(profile.ExePath)
             ? "Executable path: Not set"
@@ -631,6 +739,7 @@ public partial class MainWindow : Window
         _suppressUiEvents = false;
         UpdateUpscalerCardVisibility(profile);
         RefreshUpscalerInspection();
+        RefreshStabilityGuardUi();
     }
 
     private void UpdateUpscalerCardVisibility(GameProfile? profile)
@@ -755,6 +864,8 @@ public partial class MainWindow : Window
         profile.AllowTearing = AllowTearingCheck.IsChecked == true;
         profile.EnableOverlay = EnableOverlayCheck.IsChecked == true;
         profile.AutoApply = AutoApplyCheck.IsChecked == true;
+        profile.OptimizeCpuScheduling = OptimizeCpuCheck.IsChecked == true;
+        profile.EnableSmartAutoTier = SmartAutoTierCheck.IsChecked == true;
         profile.SteamAppId = SteamAppIdTextBox.Text?.Trim() ?? string.Empty;
         profile.EnableOptiScaler = EnableOptiScalerCheck.IsChecked == true;
         if (Fsr4OverrideCombo.SelectedIndex >= 0)
@@ -770,6 +881,43 @@ public partial class MainWindow : Window
 
         int selectedIdx = ProfilesListBox.SelectedIndex;
         ReloadProfilesList(selectedIdx);
+    }
+
+    private void ApplyRecommendedTierButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stabilityGuard?.ApplyRecommendedTier() == true)
+        {
+            RefreshStabilityGuardUi();
+        }
+    }
+
+    private void ExportDiagnosticReportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stabilityGuard is null)
+        {
+            return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = "Save Stability Guard Diagnostic Report",
+            Filter = "Markdown Report (*.md)|*.md|Text Files (*.txt)|*.txt",
+            DefaultExt = ".md",
+            FileName = $"ConsoleModePro-Diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.md"
+        };
+
+        if (dlg.ShowDialog(this) == true)
+        {
+            try
+            {
+                _stabilityGuard.ExportDiagnosticReport(dlg.FileName);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Stability", "Failed to export diagnostic report.", ex);
+                MessageBox.Show(this, $"Could not save report: {ex.Message}", "Export Report", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
     }
 
     private void GlobalOptionChanged(object sender, RoutedEventArgs e)

@@ -655,4 +655,91 @@ public sealed class SessionOrchestratorTests
         Assert.True(vrr.Enabled);
         Assert.Null(store.Recovery);
     }
+
+    private sealed class FakeProcessOptimizer : IProcessOptimizer
+    {
+        public List<(uint Pid, string Exe)> ApplyCalls { get; } = [];
+        public List<uint> RestoreCalls { get; } = [];
+        public StabilityOptimizationFlags ActiveFlags { get; private set; } = StabilityOptimizationFlags.None;
+
+        public ProcessOptimizationResult Apply(uint pid, string exeName)
+        {
+            ApplyCalls.Add((pid, exeName));
+            ActiveFlags = StabilityOptimizationFlags.CpuAffinityOptimized |
+                          StabilityOptimizationFlags.ProcessPriorityBoosted |
+                          StabilityOptimizationFlags.EcoQosDisabled;
+            return new ProcessOptimizationResult(true, ActiveFlags, "P-Core Affinity + AboveNormal Priority + EcoQoS Off");
+        }
+
+        public bool Restore(uint pid)
+        {
+            RestoreCalls.Add(pid);
+            ActiveFlags = StabilityOptimizationFlags.None;
+            return true;
+        }
+
+        public StabilityOptimizationFlags GetAppliedFlags(uint pid) => ActiveFlags;
+    }
+
+    [Fact]
+    public void OptimizeCpuScheduling_AppliesOnActivate_TogglesMidSessionWithoutClobberingAutoTier_AndRestoresOnDeactivate()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        var optimizer = new FakeProcessOptimizer();
+
+        using var orchestrator = new SessionOrchestrator(
+            display, engine, watcher, new NoOpVrrProvider(), store, processOptimizer: optimizer);
+
+        var profile = new GameProfile
+        {
+            ExeName = "RDR2.exe",
+            DisplayName = "Red Dead Redemption 2",
+            TargetFpsMode = TargetFpsMode.Performance60,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            OptimizeCpuScheduling = true,
+            EnableSmartAutoTier = true
+        };
+
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+        Assert.Single(optimizer.ApplyCalls);
+        Assert.Equal((1234u, "RDR2.exe"), optimizer.ApplyCalls[0]);
+        Assert.True(orchestrator.ActiveOptimizationFlags.HasFlag(StabilityOptimizationFlags.CpuAffinityOptimized));
+
+        // Step down via Smart Auto-Tier (120Hz allows 60 -> 40 without SetRefreshRate)
+        display.SetRefreshCalls.Clear();
+        Assert.True(orchestrator.ApplyRuntimeAutoTier(TargetFpsMode.Balanced40, out string tierLabel));
+        Assert.Contains("40 FPS", tierLabel);
+        Assert.Empty(display.SetRefreshCalls);
+        Assert.Equal(TargetFpsMode.Balanced40, orchestrator.EffectiveRuntimeFpsMode);
+
+        // Disabling CPU optimization mid-session restores optimizer WITHOUT clobbering active 40 FPS auto-tier
+        GameProfile toggledCpuOff = profile.Clone();
+        toggledCpuOff.OptimizeCpuScheduling = false;
+        Assert.True(orchestrator.UpdateActiveProfileIfMatching(toggledCpuOff));
+        Assert.Single(optimizer.RestoreCalls);
+        Assert.Equal(StabilityOptimizationFlags.None, orchestrator.ActiveOptimizationFlags);
+        Assert.Equal(TargetFpsMode.Balanced40, orchestrator.EffectiveRuntimeFpsMode);
+        Assert.Equal(new RationalFps(40, 1), engine.UpdateCalls[^1].Fps);
+
+        // Re-enabling CPU optimization re-applies cleanly
+        GameProfile toggledCpuOn = toggledCpuOff.Clone();
+        toggledCpuOn.OptimizeCpuScheduling = true;
+        Assert.True(orchestrator.UpdateActiveProfileIfMatching(toggledCpuOn));
+        Assert.Equal(2, optimizer.ApplyCalls.Count);
+
+        // Disabling Smart Auto-Tier while stepped down restores original 60 FPS target
+        GameProfile autoTierOff = toggledCpuOn.Clone();
+        autoTierOff.EnableSmartAutoTier = false;
+        Assert.True(orchestrator.UpdateActiveProfileIfMatching(autoTierOff));
+        Assert.Equal(TargetFpsMode.Performance60, orchestrator.EffectiveRuntimeFpsMode);
+        Assert.Equal(new RationalFps(60, 1), engine.UpdateCalls[^1].Fps);
+
+        orchestrator.Deactivate();
+        Assert.Equal(2, optimizer.RestoreCalls.Count);
+        Assert.Equal(0u, orchestrator.ActiveTargetPid);
+        Assert.Null(orchestrator.EffectiveRuntimeFpsMode);
+    }
 }

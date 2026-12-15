@@ -493,6 +493,80 @@ public sealed class ControlCenterTests
         Assert.Contains("Low-Lag VRR", connDetail);
         Assert.Contains("Overlay", connDetail);
         Assert.Equal("Live FPS: 40.0 (25.00 ms)", connTelemetry);
+
+        var withStability = connected with
+        {
+            StabilityTelemetry = new FrameStabilitySnapshot(500, 14.5, 15.0, 26.0, 38.5, 0, 0, 40.0, 0.4)
+        };
+        var (_, richTelemetry, _) = MainWindow.FormatEngineStatus(withStability, profile);
+        Assert.Contains("1% Low: 38.5", richTelemetry);
+        Assert.Contains("Work: 15.0 ms", richTelemetry);
+    }
+
+    [Fact]
+    public void GameProfile_StabilityFlags_DefaultFalseAndSurviveClone()
+    {
+        GameProfile profile = Profile();
+        Assert.False(profile.OptimizeCpuScheduling);
+        Assert.False(profile.EnableSmartAutoTier);
+
+        profile.OptimizeCpuScheduling = true;
+        profile.EnableSmartAutoTier = true;
+
+        GameProfile cloned = profile.Clone();
+        Assert.True(cloned.OptimizeCpuScheduling);
+        Assert.True(cloned.EnableSmartAutoTier);
+    }
+
+    [Fact]
+    public void MainWindow_FormatStabilityHeader_FormatsIdleLiveAndLastSessionStates()
+    {
+        var (idleText, idleBrush) = MainWindow.FormatStabilityHeader(null, null);
+        Assert.Contains("Idle", idleText);
+        Assert.Equal("AccentBrush", idleBrush);
+
+        var snap = new FrameStabilitySnapshot(120, 14.0, 14.0, 25.0, 39.2, 0, 0, 44.0, 0.3);
+        var stableDiag = new StabilityDiagnosis(
+            StabilityVerdict.Stable,
+            "Stable frame pacing",
+            "Detail",
+            "No changes needed.",
+            null,
+            null,
+            StabilityOptimizationFlags.CpuAffinityOptimized,
+            99.5,
+            0,
+            snap,
+            null,
+            DateTimeOffset.UtcNow);
+        var (stableText, stableBrush) = MainWindow.FormatStabilityHeader(stableDiag, null);
+        Assert.Contains("Stable frame pacing", stableText);
+        Assert.Contains("100% on-budget", stableText);
+        Assert.Equal("SuccessBrush", stableBrush);
+
+        var gpuDiag = stableDiag with { Verdict = StabilityVerdict.GpuBound, Headline = "GPU budget overrun" };
+        var (gpuText, gpuBrush) = MainWindow.FormatStabilityHeader(gpuDiag, null);
+        Assert.Contains("GPU budget overrun", gpuText);
+        Assert.Equal("DangerBrush", gpuBrush);
+
+        var summary = new SessionHealthSummary(
+            "Red Dead Redemption 2",
+            "RDR2.exe",
+            NativeGraphicsApi.Vulkan,
+            DateTimeOffset.UtcNow.AddMinutes(-10),
+            DateTimeOffset.UtcNow,
+            96.0,
+            2,
+            18.5,
+            37.0,
+            StabilityVerdict.GpuBound,
+            "Summary",
+            "Recommendation",
+            StabilityOptimizationFlags.None);
+        var (lastText, lastBrush) = MainWindow.FormatStabilityHeader(null, summary);
+        Assert.Contains("Red Dead Redemption 2", lastText);
+        Assert.Contains("2 hitch(es)", lastText);
+        Assert.Equal("WarningBrush", lastBrush);
     }
 
     private sealed class ConfigurableVrr(string summary, bool isSupported, bool enabled) : IVrrProvider
