@@ -31,10 +31,15 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 - Console-first WPF workspace with collapsible **Ready Check** pill, **Advanced Settings** drawer, nested **Recent Activity**, and GPU-aware **AMD FSR 4 / OptiScaler** management.
 - Fast 350ms Toolhelp process detection with immediate launch attachment and automatic primary-display Hz/VRR restoration on exit.
 
-### Milestone 4 — Console-Grade Dynamic Automation *(Future / Exploratory — Not Yet Implemented)*
-- ETW (Event Tracing for Windows) zero-delay process interception before first swapchain creation.
-- Dynamic auto-tiering (graceful 60 FPS → 40 FPS @ 120Hz fallback when GPU frametimes exceed budget).
-- Custom EDID / display timing synthesis and per-game P-core / timer-resolution optimization.
+### Milestone 4 — Stability Guard & Dynamic Automation *(M4A Implemented; M4B Future)*
+- **M4A — Stability Guard *(Implemented)*:**
+  - Pre-sleep render work (`last_work_time_us`, `avg_work_time_us`), pacing headroom %, rolling `p99_frametime_us` / `1% low` FPS, budget overruns, hitches, and frame-time jitter measured directly inside `FramePacer::Pace()` and streamed through the 256-byte `CMP1` IPC block.
+  - Real-time bottleneck diagnosis (`BottleneckAnalyzer` + `WindowsSystemTelemetryProvider`) identifying **GPU Budget Overrun**, **CPU Thread Bottleneck**, **Background CPU Interference** (process name), **VRAM / RAM Paging Hitches**, and **Power Saver / Pacing Jitter**, surfaced in both the WPF Control Center and the in-game Dear ImGui HUD/Quick Access menu.
+  - Per-profile **Optimize CPU Scheduling** (`WindowsProcessOptimizer`: P-core affinity pinning on hybrid CPUs with 4-thread floor, `AboveNormal` priority boost, and Windows EcoQoS disable with clean restoration on exit).
+  - Seamless **Smart Auto-Tiering** (`AutoTierController`) with hysteresis (`60 -> 40 -> 30` on 120Hz/VRR, `60 -> 30` on 60Hz) without mid-game monitor blanking, plus one-click Markdown diagnostic report export.
+- **M4B — Remaining Future / Exploratory:**
+  - ETW (Event Tracing for Windows) zero-delay process interception before first swapchain creation.
+  - Custom EDID / display timing synthesis.
 
 ---
 

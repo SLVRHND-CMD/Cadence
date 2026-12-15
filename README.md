@@ -38,12 +38,13 @@
 - **M2B — Hardware VRR Driver Control (`ConsoleModePro.Drivers.x64.dll`):** Direct NVIDIA G-Sync (NVAPI) and AMD FreeSync (ADLX v2.0) driver interrogation and crash-safe state toggling/restoration.
 - **M2C — Vulkan & OpenGL Hook Support:** Non-intrusive late-load hooks for `vulkan-1.dll` (+ direct ICD driver entrypoints) and `opengl32.dll` (`wglSwapBuffers` / `wglDeleteContext`), plus `PresentArbiter` protection against DXGI-interop double-pacing.
 - **M3A — FSR 4 & Upscaler Boost Manager (Optional, AMD GPUs):** Auto-shown on AMD GPUs (or via **Advanced Settings → App Settings**), providing anti-cheat-aware deployment, `.cmpro.orig` backup, and SHA-256 one-click restore for **OptiScaler** (`dxgi.dll`) and **RX 6000 FSR 4 shader overrides** (`amd_fidelityfx_upscaler_dx12.dll`).
+- **M4A — Stability Guard & Live Bottleneck Diagnostics:** Measures true pre-sleep CPU+GPU render work, headroom %, rolling **1% low FPS**, and hitch/jitter telemetry inside the native hook, correlates spikes against per-thread CPU saturation, GPU/VRAM load, RAM paging, Windows Power Saver, and background CPU hogs, and provides per-game **P-core + AboveNormal + EcoQoS CPU scheduling optimization**, seamless **Smart Auto-Tiering** (`60 → 40 → 30` on 120Hz/VRR), in-game HUD/Quick Menu diagnosis & one-click recommended FPS apply, and Markdown diagnostic report export.
 
 > **Scope & Compatibility Notes:**
 > - **Primary Display Switching:** Automatic display refresh-rate switching currently targets your **Windows primary monitor** (multi-monitor per-display switching is not currently supported).
 > - **Single-Player / Non-Anti-Cheat Focus:** Because ConsoleMode Pro injects a native graphics hook DLL into target games, it is intended for **single-player, offline, and non-anti-cheat PC games**. For multiplayer games protected by kernel anti-cheat (Vanguard, EAC, BattlEye, Ricochet), use [**ConsoleMode Lite**](https://github.com/SLVRHND-CMD/ConsoleMode).
 
-See [spec.md](./spec.md) for the full roadmap (including future/exploratory M4 dynamic automation).
+See [spec.md](./spec.md) for the full roadmap (including M4A Stability Guard and remaining exploratory M4B items).
 
 ---
 
