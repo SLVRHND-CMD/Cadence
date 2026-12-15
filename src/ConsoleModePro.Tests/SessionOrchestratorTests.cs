@@ -57,9 +57,17 @@ public sealed class SessionOrchestratorTests
                 : new NativeAttachResult(true, 1234, "Attached");
         }
 
+        public List<(StabilityVerdict Verdict, StabilityOptimizationFlags Flags, uint RecommendedFps, string? Culprit)> StabilityCalls { get; } = [];
+
         public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags)
         {
             UpdateCalls.Add((targetFps, pacingMode, flags));
+            return true;
+        }
+
+        public bool UpdateStabilityStatus(StabilityVerdict verdict, StabilityOptimizationFlags flags, uint recommendedFps, string? culpritProcessName)
+        {
+            StabilityCalls.Add((verdict, flags, recommendedFps, culpritProcessName));
             return true;
         }
 

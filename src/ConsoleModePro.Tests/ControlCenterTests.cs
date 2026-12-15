@@ -46,6 +46,7 @@ public sealed class ControlCenterTests
             return new NativeAttachResult(true, 4321, "Attached");
         }
         public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags) => true;
+        public bool UpdateStabilityStatus(StabilityVerdict verdict, StabilityOptimizationFlags flags, uint recommendedFps, string? culpritProcessName) => true;
         public void ClearActiveConfig() { }
         public void Dispose() { }
     }
