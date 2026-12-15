@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ConsoleModePro.Models;
 using ConsoleModePro.Services;
 using Xunit;
 
@@ -10,6 +11,7 @@ public sealed class NativeIpcProtocolTests
     public void NativeIpcBlock_MatchesCppLayoutExactly()
     {
         Assert.Equal(256, Marshal.SizeOf<NativeIpcBlock>());
+        Assert.Equal(44, Marshal.SizeOf<NativeStabilityIpcPayload>());
         Assert.Equal(0, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Magic)).ToInt32());
         Assert.Equal(8, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ConfigSequence)).ToInt32());
         Assert.Equal(16, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.TargetFpsNum)).ToInt32());
@@ -24,6 +26,24 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(84, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OverlayPacingMode)).ToInt32());
         Assert.Equal(88, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OverlayHudMode)).ToInt32());
         Assert.Equal(92, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OverlayVisible)).ToInt32());
+        Assert.Equal(96, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.LastWorkTimeUs)).ToInt32());
+        Assert.Equal(104, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.AvgWorkTimeUs)).ToInt32());
+        Assert.Equal(112, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.P99FrameTimeUs)).ToInt32());
+        Assert.Equal(120, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OnePercentLowX100)).ToInt32());
+        Assert.Equal(124, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.HitchCount)).ToInt32());
+        Assert.Equal(128, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.BudgetOverrunCount)).ToInt32());
+        Assert.Equal(132, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.HeadroomPercentX10)).ToInt32());
+        Assert.Equal(136, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.FrametimeJitterUs)).ToInt32());
+        Assert.Equal(140, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityStatusCode)).ToInt32());
+        Assert.Equal(144, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityFlags)).ToInt32());
+        Assert.Equal(148, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityRecommendedFps)).ToInt32());
+        Assert.Equal(152, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityCulprit)).ToInt32());
+        Assert.Equal(184, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
+
+        Assert.Equal(0, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.StatusCode)).ToInt32());
+        Assert.Equal(4, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Flags)).ToInt32());
+        Assert.Equal(8, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.RecommendedFps)).ToInt32());
+        Assert.Equal(12, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Culprit)).ToInt32());
     }
 
     [Theory]
@@ -66,5 +86,23 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(1u << 2, (uint)NativeFeatureFlags.EnableOverlay);
         Assert.Equal(1u << 5, (uint)NativeFeatureFlags.OverlayStartHidden);
         Assert.Equal(1u << 6, (uint)NativeFeatureFlags.OverlayGraphMode);
+    }
+
+    [Fact]
+    public void StabilityEnums_MatchCppValuesAndBitmasks()
+    {
+        Assert.Equal(0u, (uint)StabilityVerdict.Unknown);
+        Assert.Equal(1u, (uint)StabilityVerdict.Stable);
+        Assert.Equal(2u, (uint)StabilityVerdict.GpuBound);
+        Assert.Equal(3u, (uint)StabilityVerdict.CpuBound);
+        Assert.Equal(4u, (uint)StabilityVerdict.BackgroundInterference);
+        Assert.Equal(5u, (uint)StabilityVerdict.MemoryOrPagingHitch);
+        Assert.Equal(6u, (uint)StabilityVerdict.PacingJitter);
+
+        Assert.Equal(0u, (uint)StabilityOptimizationFlags.None);
+        Assert.Equal(1u << 0, (uint)StabilityOptimizationFlags.CpuAffinityOptimized);
+        Assert.Equal(1u << 1, (uint)StabilityOptimizationFlags.ProcessPriorityBoosted);
+        Assert.Equal(1u << 2, (uint)StabilityOptimizationFlags.EcoQosDisabled);
+        Assert.Equal(1u << 3, (uint)StabilityOptimizationFlags.AutoTierSteppedDown);
     }
 }

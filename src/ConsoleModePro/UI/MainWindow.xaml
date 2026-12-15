@@ -131,7 +131,7 @@
                                              VerticalAlignment="Center"
                                              Margin="0,0,7,0" />
                                     <TextBlock x:Name="EngineStatusDetail"
-                                               Text="Checking pacer files..."
+                                               Text="Checking frame smoother..."
                                                FontSize="11.5"
                                                FontWeight="SemiBold"
                                                Foreground="{StaticResource TextPrimaryBrush}"
@@ -189,14 +189,14 @@
                             Style="{StaticResource PrimaryButtonStyle}"
                             Padding="16,9"
                             Margin="0,0,8,0"
-                            ToolTip="Start the game and attach ConsoleMode Pro frame pacing automatically."
+                            ToolTip="Start the game and turn on smooth frame pacing automatically."
                             Click="LaunchGameButton_Click" />
                     <Button x:Name="ActivateToggleButton"
                             Grid.Column="2"
                             Content="Apply Now"
                             Style="{StaticResource BaseButtonStyle}"
                             Padding="14,9"
-                            ToolTip="Attach to the selected game if it is already running."
+                            ToolTip="Turn on frame smoothing for this game if it's already open."
                             Click="ActivateToggleButton_Click" />
                 </Grid>
             </Border>
@@ -337,6 +337,101 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Stability Guard & Diagnostics Drawer -->
+                        <Expander x:Name="StabilityExpander"
+                                  Style="{StaticResource DarkExpanderStyle}"
+                                  IsExpanded="False">
+                            <Expander.Header>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse x:Name="StabilityStatusDot"
+                                             Grid.Column="0"
+                                             Width="10"
+                                             Height="10"
+                                             Fill="{StaticResource AccentBrush}"
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="Stability Guard"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextPrimaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,10,0" />
+                                    <TextBlock x:Name="StabilitySummaryText"
+                                               Grid.Column="2"
+                                               Text="Idle — diagnostics activate while a game runs."
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Expander.Header>
+                            <StackPanel>
+                                <CheckBox x:Name="OptimizeCpuCheck"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          Content="Boost game CPU priority (uses fast performance cores and prevents Windows throttling)"
+                                          ToolTip="Pins the game to P-cores on hybrid CPUs, sets AboveNormal priority, and disables EcoQoS."
+                                          Click="ProfileOptionChanged" />
+                                <CheckBox x:Name="SmartAutoTierCheck"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          Content="Auto-adjust FPS target (smoothly steps 60 → 40 → 30 FPS if your PC can't keep up)"
+                                          ToolTip="Requires a 120Hz+ monitor or FreeSync/G-Sync (VRR)."
+                                          Click="ProfileOptionChanged" />
+
+                                <Border Background="{StaticResource BgInputBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="12"
+                                        Margin="0,6,0,10">
+                                    <StackPanel>
+                                        <TextBlock x:Name="StabilityHeadlineText"
+                                                   Text="Ready for live telemetry"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock x:Name="StabilityDetailText"
+                                                   Text="Start a game to check smoothness, spot stutters, and see if your GPU, CPU, or a background app is slowing it down."
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,6" />
+                                        <TextBlock x:Name="StabilityMetricsText"
+                                                   Text="Smoothness (1% Low): -- | Frame Load: -- | Headroom: -- | Stutters: 0 | Steady: --"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,6" />
+                                        <TextBlock x:Name="StabilityRecommendationText"
+                                                   Text=""
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource AccentBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="ApplyRecommendedTierButton"
+                                            Content="Apply Recommended Tier"
+                                            Style="{StaticResource PrimaryButtonStyle}"
+                                            Margin="0,0,8,0"
+                                            Visibility="Collapsed"
+                                            Click="ApplyRecommendedTierButton_Click" />
+                                    <Button x:Name="ExportDiagnosticReportButton"
+                                            Content="Export Report…"
+                                            Style="{StaticResource BaseButtonStyle}"
+                                            Click="ExportDiagnosticReportButton_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Expander>
+
                         <!-- AMD FSR 4 & Upscaler Boost (Hidden on non-AMD GPUs unless overridden) -->
                         <Expander x:Name="UpscalerExpander"
                                   Style="{StaticResource DarkExpanderStyle}"
@@ -349,7 +444,7 @@
                                            Foreground="{StaticResource TextPrimaryBrush}" />
                             </Expander.Header>
                             <StackPanel>
-                                <TextBlock Text="One-click download of official OptiScaler and FSR 4 shader overrides from GitHub, with automatic backups and one-click restore. Single-player games only."
+                                <TextBlock Text="Boost clarity and FPS on AMD GPUs using OptiScaler &amp; FSR 4. Downloads official files automatically, backs up originals, and lets you verify or undo anytime. Single-player games only."
                                            Style="{StaticResource MutedCaptionStyle}"
                                            Margin="0,0,0,10" />
 
@@ -388,16 +483,23 @@
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="12"
                                            TextWrapping="Wrap"
+                                           Margin="0,0,0,6" />
+                                <TextBlock x:Name="UpscalerVerifyDetailText"
+                                           Text=""
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap"
+                                           Visibility="Collapsed"
                                            Margin="0,0,0,8" />
 
                                 <CheckBox x:Name="EnableOptiScalerCheck"
-                                          Content="Copy OptiScaler bridge (dxgi.dll) into this game folder"
+                                          Content="Enable OptiScaler upscaler bridge in this game (adds dxgi.dll)"
                                           Foreground="{StaticResource TextPrimaryBrush}"
                                           Margin="0,0,0,8"
                                           Click="ProfileOptionChanged" />
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <TextBlock Text="FSR 4 shader preset:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="135" />
+                                    <TextBlock Text="FSR 4 quality / speed mode:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="160" />
                                     <ComboBox x:Name="Fsr4OverrideCombo" Width="280" SelectionChanged="Fsr4OverrideCombo_SelectionChanged">
                                         <ComboBoxItem Content="None (Keep game's built-in upscaler)" Tag="None" />
                                         <ComboBoxItem Content="RX 6000 Balanced Quality (r2 Exact)" Tag="R2Exact" />
@@ -434,6 +536,7 @@
 
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="ApplyUpscalerButton" Content="Apply FSR 4 Files" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="ApplyUpscalerButton_Click" />
+                                    <Button x:Name="VerifyUpscalerButton" Content="Verify Files" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="VerifyUpscalerButton_Click" />
                                     <Button x:Name="RestoreUpscalerButton" Content="Restore Original Files" Style="{StaticResource BaseButtonStyle}" Click="RestoreUpscalerButton_Click" />
                                 </StackPanel>
                             </StackPanel>
@@ -458,8 +561,8 @@
                                            Margin="0,0,0,8" />
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                    <RadioButton x:Name="SyncFixedRadio" Content="Lock Monitor Refresh (e.g. 120Hz / 60Hz)" GroupName="SyncMode" Margin="0,0,16,0" Foreground="{StaticResource TextPrimaryBrush}" Checked="ProfileOptionChanged" />
-                                    <RadioButton x:Name="SyncVrrRadio" Content="Use Variable Refresh (G-Sync / FreeSync)" GroupName="SyncMode" Foreground="{StaticResource TextPrimaryBrush}" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="SyncFixedRadio" Content="Match Monitor Refresh Rate (e.g. 120Hz / 60Hz)" GroupName="SyncMode" Margin="0,0,16,0" Foreground="{StaticResource TextPrimaryBrush}" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="SyncVrrRadio" Content="Use FreeSync / G-Sync (Variable Refresh)" GroupName="SyncMode" Foreground="{StaticResource TextPrimaryBrush}" Checked="ProfileOptionChanged" />
                                 </StackPanel>
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -481,12 +584,12 @@
                                 </StackPanel>
 
                                 <CheckBox x:Name="AllowTearingCheck"
-                                          Content="Allow screen tearing for lower lag with VRR"
+                                          Content="Lower input lag with FreeSync / G-Sync (allows tearing)"
                                           Foreground="{StaticResource TextPrimaryBrush}"
                                           Margin="0,0,0,6"
                                           Click="ProfileOptionChanged" />
                                 <CheckBox x:Name="ForceFlipModelCheck"
-                                          Content="Try DX11 Flip Model upgrade (only takes effect on early attach)"
+                                          Content="Modernize older DirectX 11 display mode (only applies if launched from ConsoleMode Pro)"
                                           Foreground="{StaticResource TextPrimaryBrush}"
                                           Margin="0,0,0,4"
                                           Click="ProfileOptionChanged" />
@@ -504,7 +607,7 @@
                                              LostFocus="SteamAppIdTextBox_LostFocus" />
                                 </StackPanel>
                                 <TextBlock x:Name="ProfileExePathText"
-                                           Text="Executable path: Not set"
+                                           Text="Game file: Not set"
                                            FontSize="11.5"
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextTrimming="CharacterEllipsis"

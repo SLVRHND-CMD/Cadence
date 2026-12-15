@@ -32,6 +32,9 @@ public partial class App : Application
     private INativeEngineService? _nativeEngine;
     private IVrrProvider? _vrrProvider;
     private ProcessWatcher? _processWatcher;
+    private IProcessOptimizer? _processOptimizer;
+    private ISystemTelemetryProvider? _telemetryProvider;
+    private StabilityGuardService? _stabilityGuard;
     private SessionOrchestrator? _orchestrator;
     private TrayManager? _trayManager;
     private MainWindow? _mainWindow;
@@ -74,6 +77,8 @@ public partial class App : Application
         _vrrProvider = new NativeVrrProvider(_logger);
         IStartupService startupService = new StartupService(_logger);
         _processWatcher = new ProcessWatcher(_logger);
+        _processOptimizer = new WindowsProcessOptimizer(_logger);
+        _telemetryProvider = new WindowsSystemTelemetryProvider(_logger);
 
         _orchestrator = new SessionOrchestrator(
             displayService,
@@ -81,6 +86,14 @@ public partial class App : Application
             _processWatcher,
             _vrrProvider,
             _configStore,
+            _logger,
+            processOptimizer: _processOptimizer);
+
+        _stabilityGuard = new StabilityGuardService(
+            _orchestrator,
+            _nativeEngine,
+            displayService,
+            _telemetryProvider,
             _logger);
 
         _orchestrator.RecoverIfNeeded();
@@ -109,7 +122,8 @@ public partial class App : Application
             new UpscalerManager(_logger),
             new UpscalerDownloader(_logger),
             OpenLogsFolder,
-            new SteamLibraryScanner(_logger));
+            new SteamLibraryScanner(_logger),
+            _stabilityGuard);
 
         AppConfig config = _configStore.LoadConfig();
         bool startInTrayArg = e.Args.Any(arg =>
@@ -245,6 +259,7 @@ public partial class App : Application
             _orchestrator.Dispose();
         }
 
+        _stabilityGuard?.Dispose();
         _processWatcher?.Dispose();
         _nativeEngine?.Dispose();
         _vrrProvider?.Dispose();

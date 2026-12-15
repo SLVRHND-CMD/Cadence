@@ -239,6 +239,11 @@ bool ProcessPresentBoundary(
             g_overlay_state.PushFrameTimeMs(static_cast<float>(telemetry.last_frametime_us) / 1000.0f);
         }
 
+        if (telemetry.frame_count == 1 || (telemetry.frame_count % 16) == 0) {
+            std::lock_guard<std::mutex> ipc_lock(g_ipc_mutex);
+            g_overlay_state.UpdateStabilitySnapshot(g_ipc.ReadStabilitySnapshot());
+        }
+
         flags_snapshot = g_active_flags.load(std::memory_order_relaxed);
 
         if (overlay_cb != nullptr && g_overlay_state.IsOverlayEnabled()) {
@@ -268,12 +273,7 @@ bool ProcessPresentBoundary(
 
     if (telemetry.frame_count == 1 || (telemetry.frame_count % 8) == 0) {
         std::lock_guard<std::mutex> ipc_lock(g_ipc_mutex);
-        g_ipc.WriteTelemetry(
-            api,
-            telemetry.frame_count,
-            telemetry.last_frametime_us,
-            telemetry.avg_fps_x100,
-            flags_snapshot);
+        g_ipc.WriteTelemetry(api, telemetry, flags_snapshot);
     }
 
     return true;

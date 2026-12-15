@@ -179,6 +179,31 @@ void OverlayState::SetHudMode(ipc::OverlayHudMode hud_mode) {
     }
 }
 
+void OverlayState::UpdateStabilitySnapshot(const StabilityOverlaySnapshot& snap) {
+    stability_ = snap;
+    stability_.culprit[sizeof(stability_.culprit) - 1] = '\0';
+}
+
+const char* OverlayState::VerdictLabel(ipc::StabilityVerdictCode code) {
+    switch (code) {
+        case ipc::StabilityVerdictCode::Stable:
+            return "Stable";
+        case ipc::StabilityVerdictCode::GpuBound:
+            return "GPU Bound";
+        case ipc::StabilityVerdictCode::CpuBound:
+            return "CPU Bottleneck";
+        case ipc::StabilityVerdictCode::BackgroundInterference:
+            return "Background Hog";
+        case ipc::StabilityVerdictCode::MemoryOrPagingHitch:
+            return "VRAM/RAM Hitch";
+        case ipc::StabilityVerdictCode::PacingJitter:
+            return "Pacing Jitter";
+        case ipc::StabilityVerdictCode::Unknown:
+        default:
+            return "Analyzing";
+    }
+}
+
 void OverlayState::CycleHudMode() {
     switch (hud_mode_) {
         case ipc::OverlayHudMode::Mini:

@@ -19,6 +19,7 @@ public sealed class SessionOrchestrator : IDisposable
     private readonly IConfigStore _configStore;
     private readonly IAppLogger _logger;
     private readonly Func<DateTime> _bootTimestampProvider;
+    private readonly IProcessOptimizer? _processOptimizer;
     private readonly object _sync = new();
 
     private SessionState _state = SessionState.Idle;
@@ -26,6 +27,10 @@ public sealed class SessionOrchestrator : IDisposable
     private string _activeHzLabel = string.Empty;
     private string _statusMessage = "Idle — waiting for a game.";
     private uint _lastProcessedOverlaySeq;
+    private uint _activeTargetPid;
+    private StabilityOptimizationFlags _activeOptimizationFlags = StabilityOptimizationFlags.None;
+    private TargetFpsMode? _effectiveRuntimeFpsMode;
+    private uint _manualOverrideSequence;
     private bool _disposed;
 
     public SessionOrchestrator(
@@ -35,7 +40,8 @@ public sealed class SessionOrchestrator : IDisposable
         IVrrProvider vrrProvider,
         IConfigStore configStore,
         IAppLogger? logger = null,
-        Func<DateTime>? bootTimestampProvider = null)
+        Func<DateTime>? bootTimestampProvider = null,
+        IProcessOptimizer? processOptimizer = null)
     {
         _displayService = displayService;
         _nativeEngine = nativeEngine;
@@ -44,6 +50,7 @@ public sealed class SessionOrchestrator : IDisposable
         _configStore = configStore;
         _logger = logger ?? NullAppLogger.Instance;
         _bootTimestampProvider = bootTimestampProvider ?? GetDefaultBootTimestampUtc;
+        _processOptimizer = processOptimizer;
 
         _processWatcher.ProfileProcessStarted += OnWatchedProcessStarted;
         _processWatcher.ProfileProcessExited += OnWatchedProcessExited;
@@ -67,6 +74,26 @@ public sealed class SessionOrchestrator : IDisposable
     public string StatusMessage
     {
         get { lock (_sync) return _statusMessage; }
+    }
+
+    public uint ActiveTargetPid
+    {
+        get { lock (_sync) return _activeTargetPid; }
+    }
+
+    public StabilityOptimizationFlags ActiveOptimizationFlags
+    {
+        get { lock (_sync) return _activeOptimizationFlags; }
+    }
+
+    public TargetFpsMode? EffectiveRuntimeFpsMode
+    {
+        get { lock (_sync) return _effectiveRuntimeFpsMode; }
+    }
+
+    public uint ManualOverrideSequence
+    {
+        get { lock (_sync) return _manualOverrideSequence; }
     }
 
     public void SyncWatchedProcesses()
@@ -225,6 +252,15 @@ public sealed class SessionOrchestrator : IDisposable
                 _logger.Warn("Orchestrator", $"Could not toggle hardware VRR to {desiredVrr}.");
             }
 
+            _activeTargetPid = attachResult.TargetPid;
+            _activeOptimizationFlags = StabilityOptimizationFlags.None;
+            _effectiveRuntimeFpsMode = profile.TargetFpsMode;
+            if (profile.OptimizeCpuScheduling && _processOptimizer is not null && _activeTargetPid != 0)
+            {
+                ProcessOptimizationResult opt = _processOptimizer.Apply(_activeTargetPid, exeName);
+                _activeOptimizationFlags = opt.Flags;
+            }
+
             _lastProcessedOverlaySeq = 0;
             _activeHzLabel = targetHz.HasValue ? $"{targetHz.Value}Hz" : "VRR";
             string fpsLabel = rationalFps.Denominator == 1
@@ -340,6 +376,11 @@ public sealed class SessionOrchestrator : IDisposable
     {
         lock (_sync)
         {
+            if (_activeTargetPid != 0 && _processOptimizer is not null)
+            {
+                _processOptimizer.Restore(_activeTargetPid);
+            }
+
             _nativeEngine.ClearActiveConfig();
 
             RecoveryState? recovery = _configStore.LoadRecoveryState();
@@ -360,6 +401,9 @@ public sealed class SessionOrchestrator : IDisposable
 
             _configStore.ClearRecoveryState();
             _lastProcessedOverlaySeq = 0;
+            _activeTargetPid = 0;
+            _activeOptimizationFlags = StabilityOptimizationFlags.None;
+            _effectiveRuntimeFpsMode = null;
             _activeHzLabel = string.Empty;
             SetState(SessionState.Idle, null, "Idle — desktop restored.");
         }
@@ -392,15 +436,33 @@ public sealed class SessionOrchestrator : IDisposable
                 return true;
             }
 
+            bool targetChanged = updatedProfile.TargetFpsMode != _activeProfile.TargetFpsMode ||
+                                 updatedProfile.CustomTargetFps != _activeProfile.CustomTargetFps ||
+                                 updatedProfile.SyncStrategy != _activeProfile.SyncStrategy;
+            bool autoTierDisabled = !updatedProfile.EnableSmartAutoTier &&
+                                    _effectiveRuntimeFpsMode.HasValue &&
+                                    _effectiveRuntimeFpsMode.Value != updatedProfile.TargetFpsMode;
+
+            TargetFpsMode effectiveMode = (targetChanged || autoTierDisabled)
+                ? updatedProfile.TargetFpsMode
+                : (_effectiveRuntimeFpsMode ?? updatedProfile.TargetFpsMode);
+
             DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
             if (!caps.IsModeSupported(updatedProfile.TargetFpsMode, updatedProfile.SyncStrategy))
             {
                 return false;
             }
 
-            int? targetHz = caps.GetBestRefreshRateHz(updatedProfile.TargetFpsMode, updatedProfile.SyncStrategy);
+            int? targetHz = (targetChanged || autoTierDisabled)
+                ? caps.GetBestRefreshRateHz(updatedProfile.TargetFpsMode, updatedProfile.SyncStrategy)
+                : (updatedProfile.SyncStrategy == SyncStrategy.Vrr
+                    ? null
+                    : (DisplayCapabilities.Is30Multiple(caps.CurrentRefreshRateHz) || DisplayCapabilities.Is40Multiple(caps.CurrentRefreshRateHz)
+                        ? caps.CurrentRefreshRateHz
+                        : caps.GetBestRefreshRateHz(effectiveMode, updatedProfile.SyncStrategy)));
+
             RationalFps rationalFps = caps.GetTargetRationalFps(
-                updatedProfile.TargetFpsMode,
+                effectiveMode,
                 updatedProfile.CustomTargetFps,
                 targetHz);
 
@@ -413,6 +475,26 @@ public sealed class SessionOrchestrator : IDisposable
                     flags))
             {
                 return false;
+            }
+
+            if (_processOptimizer is not null && _activeTargetPid != 0)
+            {
+                if (updatedProfile.OptimizeCpuScheduling && _activeOptimizationFlags == StabilityOptimizationFlags.None)
+                {
+                    ProcessOptimizationResult opt = _processOptimizer.Apply(_activeTargetPid, updatedExe);
+                    _activeOptimizationFlags = opt.Flags;
+                }
+                else if (!updatedProfile.OptimizeCpuScheduling && _activeOptimizationFlags != StabilityOptimizationFlags.None)
+                {
+                    _processOptimizer.Restore(_activeTargetPid);
+                    _activeOptimizationFlags = StabilityOptimizationFlags.None;
+                }
+            }
+
+            _effectiveRuntimeFpsMode = effectiveMode;
+            if (targetChanged)
+            {
+                _manualOverrideSequence++;
             }
 
             if (_vrrProvider.IsSupported)
@@ -437,7 +519,8 @@ public sealed class SessionOrchestrator : IDisposable
                 ? $"{rationalFps.Numerator} FPS"
                 : $"{rationalFps.EffectiveFps:0.00} FPS";
 
-            SetState(_state, updatedProfile.Clone(), $"Active: {updatedProfile.DisplayName} ({fpsLabel} @ {_activeHzLabel})");
+            string prefix = effectiveMode == updatedProfile.TargetFpsMode ? "Active" : "Active (Auto-Tier)";
+            SetState(_state, updatedProfile.Clone(), $"{prefix}: {updatedProfile.DisplayName} ({fpsLabel} @ {_activeHzLabel})");
             return true;
         }
     }
@@ -497,8 +580,50 @@ public sealed class SessionOrchestrator : IDisposable
                     : $"{eff:0.00} FPS";
             }
 
+            _effectiveRuntimeFpsMode = _activeProfile.TargetFpsMode;
+            _manualOverrideSequence++;
+
             string hzText = string.IsNullOrWhiteSpace(_activeHzLabel) ? "Active" : _activeHzLabel;
             SetState(_state, _activeProfile.Clone(), $"Active (Overlay): {_activeProfile.DisplayName} ({fpsLabel} @ {hzText})");
+            return true;
+        }
+    }
+
+    public bool ApplyRuntimeAutoTier(TargetFpsMode newTier, out string statusLabel)
+    {
+        statusLabel = string.Empty;
+        lock (_sync)
+        {
+            if (_state == SessionState.Idle || _activeProfile is null)
+            {
+                return false;
+            }
+
+            DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+            int? activeHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
+                ? null
+                : (DisplayCapabilities.Is30Multiple(caps.CurrentRefreshRateHz) || DisplayCapabilities.Is40Multiple(caps.CurrentRefreshRateHz)
+                    ? caps.CurrentRefreshRateHz
+                    : null);
+
+            RationalFps rationalFps = caps.GetTargetRationalFps(newTier, _activeProfile.CustomTargetFps, activeHz);
+            GlobalSettings global = _configStore.LoadConfig().Global;
+            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
+
+            if (!_nativeEngine.UpdateActiveConfig(rationalFps, _activeProfile.PacingMode, flags))
+            {
+                return false;
+            }
+
+            _effectiveRuntimeFpsMode = newTier;
+            string fpsLabel = rationalFps.Denominator == 1
+                ? $"{rationalFps.Numerator} FPS"
+                : $"{rationalFps.EffectiveFps:0.00} FPS";
+            string hzText = string.IsNullOrWhiteSpace(_activeHzLabel) ? "Active" : _activeHzLabel;
+            statusLabel = $"{fpsLabel} @ {hzText}";
+
+            string prefix = newTier == _activeProfile.TargetFpsMode ? "Active" : "Active (Auto-Tier)";
+            SetState(_state, _activeProfile.Clone(), $"{prefix}: {_activeProfile.DisplayName} ({statusLabel})");
             return true;
         }
     }
@@ -514,9 +639,10 @@ public sealed class SessionOrchestrator : IDisposable
 
             GlobalSettings global = _configStore.LoadConfig().Global;
             DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
-            int? targetHz = caps.GetBestRefreshRateHz(_activeProfile.TargetFpsMode, _activeProfile.SyncStrategy);
+            TargetFpsMode effectiveMode = _effectiveRuntimeFpsMode ?? _activeProfile.TargetFpsMode;
+            int? targetHz = caps.GetBestRefreshRateHz(effectiveMode, _activeProfile.SyncStrategy);
             RationalFps rationalFps = caps.GetTargetRationalFps(
-                _activeProfile.TargetFpsMode,
+                effectiveMode,
                 _activeProfile.CustomTargetFps,
                 targetHz);
 

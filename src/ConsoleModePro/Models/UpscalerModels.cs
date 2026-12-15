@@ -58,3 +58,35 @@ public sealed class UpscalerDeploymentManifest
     public Fsr4OverrideVariant OverrideVariant { get; set; } = Fsr4OverrideVariant.None;
     public List<UpscalerManagedFileEntry> Files { get; set; } = [];
 }
+
+public enum UpscalerFileVerificationStatus
+{
+    Ok,
+    Missing,
+    Modified,
+    Corrupt,
+    Outdated
+}
+
+public enum UpscalerVerificationHealth
+{
+    NotConfigured,
+    NotInstalled,
+    Healthy,
+    NeedsAttention,
+    Broken
+}
+
+public sealed record UpscalerFileCheckResult(
+    string RelativePath,
+    UpscalerFileVerificationStatus Status,
+    string Detail,
+    bool IsUserConfig = false);
+
+public sealed record UpscalerVerificationReport(
+    UpscalerVerificationHealth Health,
+    bool HasManagedDeployment,
+    bool NeedsRepair,
+    string Headline,
+    string Detail,
+    IReadOnlyList<UpscalerFileCheckResult> Files);

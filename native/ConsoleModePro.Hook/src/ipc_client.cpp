@@ -52,6 +52,14 @@ void IpcClient::Disconnect() {
             block_->avg_fps_x100 = 0;
             block_->last_frametime_us = 0;
             block_->active_flags = 0;
+            block_->last_work_time_us = 0;
+            block_->avg_work_time_us = 0;
+            block_->p99_frametime_us = 0;
+            block_->one_percent_low_x100 = 0;
+            block_->hitch_count = 0;
+            block_->budget_overrun_count = 0;
+            block_->headroom_percent_x10 = 0;
+            block_->frametime_jitter_us = 0;
         }
         UnmapViewOfFile(const_cast<ipc::IpcBlock*>(block_));
         block_ = nullptr;
@@ -81,11 +89,30 @@ HookConfigSnapshot IpcClient::ReadConfig() {
     return snapshot;
 }
 
+StabilityOverlaySnapshot IpcClient::ReadStabilitySnapshot() {
+    StabilityOverlaySnapshot snap{};
+    if (block_ == nullptr && !Connect()) {
+        return snap;
+    }
+
+    const uint32_t target_pid = block_->target_pid;
+    if (target_pid != 0 && target_pid != current_pid_) {
+        return snap;
+    }
+
+    snap.verdict = static_cast<ipc::StabilityVerdictCode>(block_->stability_status_code);
+    snap.stability_flags = block_->stability_flags;
+    snap.recommended_fps = block_->stability_recommended_fps;
+    for (size_t i = 0; i < sizeof(snap.culprit); ++i) {
+        snap.culprit[i] = block_->stability_culprit[i];
+    }
+    snap.culprit[sizeof(snap.culprit) - 1] = '\0';
+    return snap;
+}
+
 void IpcClient::WriteTelemetry(
     ipc::GraphicsApi api,
-    uint64_t frame_count,
-    uint64_t last_frametime_us,
-    uint32_t avg_fps_x100,
+    const PacerTelemetry& telemetry,
     uint32_t active_flags) {
     if (block_ == nullptr && !Connect()) {
         return;
@@ -93,10 +120,18 @@ void IpcClient::WriteTelemetry(
 
     block_->hooked_pid = current_pid_;
     block_->graphics_api = static_cast<uint32_t>(api);
-    block_->frame_count = frame_count;
-    block_->last_frametime_us = last_frametime_us;
-    block_->avg_fps_x100 = avg_fps_x100;
+    block_->frame_count = telemetry.frame_count;
+    block_->last_frametime_us = telemetry.last_frametime_us;
+    block_->avg_fps_x100 = telemetry.avg_fps_x100;
     block_->active_flags = active_flags;
+    block_->last_work_time_us = telemetry.last_work_time_us;
+    block_->avg_work_time_us = telemetry.avg_work_time_us;
+    block_->p99_frametime_us = telemetry.p99_frametime_us;
+    block_->one_percent_low_x100 = telemetry.one_percent_low_x100;
+    block_->hitch_count = telemetry.hitch_count;
+    block_->budget_overrun_count = telemetry.budget_overrun_count;
+    block_->headroom_percent_x10 = telemetry.headroom_percent_x10;
+    block_->frametime_jitter_us = telemetry.frametime_jitter_us;
     block_->heartbeat_ms = GetTickCount64();
 }
 

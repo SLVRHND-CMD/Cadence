@@ -12,6 +12,7 @@ public sealed class NativeEngineServiceTests
         public bool IsInitialized { get; private set; }
         public NativeIpcBlock Current { get; private set; }
         public List<NativeIpcBlock> Writes { get; } = [];
+        public List<NativeStabilityIpcPayload> StabilityWrites { get; } = [];
 
         public bool TryInitialize(IAppLogger logger)
         {
@@ -25,6 +26,14 @@ public sealed class NativeEngineServiceTests
         {
             Current = block;
             Writes.Add(block);
+        }
+
+        public void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload)
+        {
+            StabilityWrites.Add(payload);
+            NativeIpcBlock updated = Current;
+            updated.ApplyStabilityPayload(in payload);
+            Current = updated;
         }
 
         public void Dispose() { }
@@ -101,6 +110,98 @@ public sealed class NativeEngineServiceTests
         Assert.Equal(0u, ipcStore.Current.TargetFpsNum);
         Assert.Equal(0u, ipcStore.Current.Flags);
         Assert.False(service.UpdateActiveConfig(new RationalFps(60, 1), NativePacingMode.BusyWait, NativeFeatureFlags.None));
+    }
+
+    [Fact]
+    public void UpdateStabilityStatus_WritesStabilitySliceOnly_TruncatesCulprit_AndClearResetsIt()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (4242u, 123456789L),
+            injectDll: (uint _, string _, out string error) =>
+            {
+                error = string.Empty;
+                return true;
+            },
+            isProcessAlive: (_, _) => true);
+
+        NativeAttachResult attach = service.AttachAndConfigure(
+            "RDR2.exe",
+            new RationalFps(40, 1),
+            NativePacingMode.HybridWait,
+            NativeFeatureFlags.EnableOverlay);
+        Assert.True(attach.Succeeded);
+        int writesBeforeStability = ipcStore.Writes.Count;
+
+        string longName = new string('A', 40) + ".exe";
+        bool ok = service.UpdateStabilityStatus(
+            StabilityVerdict.BackgroundInterference,
+            StabilityOptimizationFlags.CpuAffinityOptimized | StabilityOptimizationFlags.ProcessPriorityBoosted,
+            30u,
+            longName);
+
+        Assert.True(ok);
+        Assert.Equal(writesBeforeStability, ipcStore.Writes.Count);
+        Assert.Single(ipcStore.StabilityWrites);
+        Assert.Equal(4242u, ipcStore.Current.TargetPid);
+        Assert.Equal((uint)StabilityVerdict.BackgroundInterference, ipcStore.Current.StabilityStatusCode);
+        Assert.Equal(30u, ipcStore.Current.StabilityRecommendedFps);
+        Assert.Equal(new string('A', 31), ipcStore.Current.GetStabilityCulpritString());
+
+        service.ClearActiveConfig();
+        Assert.Equal(0u, ipcStore.Current.TargetPid);
+        Assert.Equal(0u, ipcStore.Current.StabilityStatusCode);
+        Assert.Equal(0u, ipcStore.Current.StabilityFlags);
+        Assert.Equal(0u, ipcStore.Current.StabilityRecommendedFps);
+        Assert.Equal(string.Empty, ipcStore.Current.GetStabilityCulpritString());
+    }
+
+    [Fact]
+    public void GetStatus_WhenReceivingTelemetry_MapsStabilityMetricsAccurately()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => null,
+            injectDll: (uint _, string _, out string err) => { err = ""; return false; },
+            isProcessAlive: (_, _) => true);
+
+        NativeIpcBlock block = ipcStore.Read();
+        block.HookedPid = 5555;
+        block.GraphicsApi = (uint)NativeGraphicsApi.Vulkan;
+        block.FrameCount = 1200;
+        block.LastFrameTimeUs = 25000;
+        block.AvgFpsX100 = 4000;
+        block.HeartbeatMs = unchecked((ulong)Environment.TickCount64);
+        block.LastWorkTimeUs = 14200;
+        block.AvgWorkTimeUs = 15000;
+        block.P99FrameTimeUs = 26500;
+        block.OnePercentLowX100 = 3774;
+        block.HitchCount = 2;
+        block.BudgetOverrunCount = 3;
+        block.HeadroomPercentX10 = 400;
+        block.FrametimeJitterUs = 600;
+        ipcStore.Write(in block);
+
+        NativeEngineStatus status = service.GetStatus();
+        Assert.True(status.IsReceivingTelemetry);
+        Assert.NotNull(status.StabilityTelemetry);
+        Assert.Equal(1200UL, status.StabilityTelemetry!.FrameCount);
+        Assert.Equal(14.2, status.StabilityTelemetry.LastWorkTimeMs, 2);
+        Assert.Equal(15.0, status.StabilityTelemetry.AvgWorkTimeMs, 2);
+        Assert.Equal(26.5, status.StabilityTelemetry.P99FrameTimeMs, 2);
+        Assert.Equal(37.74, status.StabilityTelemetry.OnePercentLowFps, 2);
+        Assert.Equal(2u, status.StabilityTelemetry.HitchCount);
+        Assert.Equal(3u, status.StabilityTelemetry.BudgetOverrunCount);
+        Assert.Equal(40.0, status.StabilityTelemetry.HeadroomPercent, 1);
+        Assert.Equal(0.6, status.StabilityTelemetry.JitterMs, 2);
     }
 
     [Theory]

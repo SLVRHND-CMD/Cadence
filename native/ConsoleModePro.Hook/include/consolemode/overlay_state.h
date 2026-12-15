@@ -8,6 +8,13 @@
 
 namespace consolemode {
 
+struct StabilityOverlaySnapshot {
+    ipc::StabilityVerdictCode verdict = ipc::StabilityVerdictCode::Unknown;
+    uint32_t stability_flags = 0;
+    uint32_t recommended_fps = 0;
+    char culprit[32]{};
+};
+
 class OverlayState {
 public:
     static constexpr size_t kHistoryCapacity = 90;
@@ -30,6 +37,10 @@ public:
         ipc::PacingMode mode,
         bool overlay_enabled,
         ipc::OverlayHudMode initial_hud_mode = ipc::OverlayHudMode::Mini);
+
+    void UpdateStabilitySnapshot(const StabilityOverlaySnapshot& snap);
+    const StabilityOverlaySnapshot& Stability() const { return stability_; }
+    static const char* VerdictLabel(ipc::StabilityVerdictCode code);
 
     void ApplyPresetFps(uint32_t fps_num, uint32_t fps_den);
     void AdjustCustomFps(int delta);
@@ -67,6 +78,7 @@ private:
     ipc::PacingMode pacing_mode_ = ipc::PacingMode::HybridWait;
     ipc::OverlayHudMode hud_mode_ = ipc::OverlayHudMode::Mini;
     uint32_t overlay_command_seq_ = 0;
+    StabilityOverlaySnapshot stability_{};
 };
 
 } // namespace consolemode

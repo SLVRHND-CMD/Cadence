@@ -19,7 +19,8 @@ public sealed record NativeEngineStatus(
     double LastFrameTimeMs,
     bool IsReceivingTelemetry,
     NativeFeatureFlags ActiveFlags = NativeFeatureFlags.None,
-    OverlayOverrideSnapshot? LatestOverlayOverride = null);
+    OverlayOverrideSnapshot? LatestOverlayOverride = null,
+    FrameStabilitySnapshot? StabilityTelemetry = null);
 
 public sealed record NativeAttachResult(
     bool Succeeded,
@@ -39,5 +40,10 @@ public interface INativeEngineService : IDisposable
         RationalFps targetFps,
         NativePacingMode pacingMode,
         NativeFeatureFlags flags);
+    bool UpdateStabilityStatus(
+        StabilityVerdict verdict,
+        StabilityOptimizationFlags flags,
+        uint recommendedFps,
+        string? culpritProcessName);
     void ClearActiveConfig();
 }

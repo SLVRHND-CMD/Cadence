@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -469,6 +470,109 @@ void TestBusyWaitAndReset() {
     Expect(reset_telemetry.frame_count == 0, "Reset clears frame count");
     Expect(reset_telemetry.last_frametime_us == 0, "Reset clears last frametime");
     Expect(reset_telemetry.avg_fps_x100 == 0, "Reset clears avg fps");
+    Expect(reset_telemetry.last_work_time_us == 0, "Reset clears last work time");
+    Expect(reset_telemetry.avg_work_time_us == 0, "Reset clears avg work time");
+    Expect(reset_telemetry.p99_frametime_us == 0, "Reset clears P99 frametime");
+    Expect(reset_telemetry.one_percent_low_x100 == 0, "Reset clears 1% low FPS");
+    Expect(reset_telemetry.hitch_count == 0, "Reset clears hitch count");
+    Expect(reset_telemetry.budget_overrun_count == 0, "Reset clears budget overrun count");
+    Expect(reset_telemetry.headroom_percent_x10 == 0, "Reset clears headroom");
+    Expect(reset_telemetry.frametime_jitter_us == 0, "Reset clears jitter");
+}
+
+void TestStabilityTelemetryMetrics() {
+    int64_t fake_now = 1'000'000'000LL;
+    int calls_in_frame = 0;
+
+    consolemode::FramePacer pacer(
+        [&]() {
+            if (calls_in_frame++ > 0) {
+                fake_now += 500'000LL;
+            }
+            return fake_now;
+        },
+        [&](int64_t ns) { fake_now += ns; });
+
+    auto step_frame = [&](int64_t work_ns) {
+        fake_now += work_ns;
+        calls_in_frame = 0;
+        pacer.Pace();
+    };
+
+    // 1. Steady 10ms work under 40 FPS (25ms target) -> 60.0% headroom, near-0 jitter, 0 overruns, 0 hitches
+    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    step_frame(0);
+    for (int i = 0; i < 10; ++i) {
+        step_frame(10'000'000LL);
+    }
+
+    auto t = pacer.Telemetry();
+    Expect(t.last_work_time_us == 10'000u, "Tracks exact pre-sleep work time (10ms)");
+    Expect(t.avg_work_time_us == 10'000u, "Tracks rolling average work time (10ms)");
+    Expect(t.headroom_percent_x10 == 600u, "Computes 60.0% pacing headroom");
+    Expect(t.budget_overrun_count == 0u, "Zero overruns when under budget");
+    Expect(t.hitch_count == 0u, "Zero hitches on steady paced frames");
+    Expect(t.frametime_jitter_us <= 100u, "Near-zero jitter on steady paced frames");
+    Expect(t.p99_frametime_us == 25'000u, "P99 frametime equals 25ms target");
+    Expect(t.one_percent_low_x100 == 4000u, "1% low equals 40.00 FPS on steady frames");
+
+    // 2. Mild overrun (28ms > 25ms + 5%) increments budget_overrun_count without counting as a 1.5x hitch
+    step_frame(28'000'000LL);
+    t = pacer.Telemetry();
+    Expect(t.budget_overrun_count == 1u, "28ms work triggers budget overrun");
+    Expect(t.hitch_count == 0u, "28ms does not count as >1.5x hitch");
+
+    // 3. Large 60ms hitch increments both overrun & hitch counters and depresses 1% low / P99
+    step_frame(60'000'000LL);
+    t = pacer.Telemetry();
+    Expect(t.budget_overrun_count == 2u, "60ms hitch increments budget overrun");
+    Expect(t.hitch_count == 1u, "60ms spike increments hitch count");
+    Expect(t.p99_frametime_us == 60'000u, "P99 captures 60ms hitch");
+    Expect(t.one_percent_low_x100 >= 1660u && t.one_percent_low_x100 <= 1675u, "1% low drops near 16.67 FPS");
+    Expect(t.frametime_jitter_us > 1000u, "Jitter spikes after hitch");
+
+    // 4. Uncapped mode reports 0 headroom and detects uncapped jitter + spike hitches
+    pacer.Reset();
+    pacer.Configure(0, 1, consolemode::ipc::PacingMode::HybridWait);
+    step_frame(0);
+    for (int i = 0; i < 10; ++i) {
+        step_frame((i % 2 == 0) ? 10'000'000LL : 20'000'000LL);
+    }
+    t = pacer.Telemetry();
+    Expect(t.headroom_percent_x10 == 0u, "Uncapped headroom is 0");
+    Expect(t.frametime_jitter_us >= 4500u && t.frametime_jitter_us <= 5500u, "Uncapped alternating 10/20ms measures ~5ms MAD jitter");
+    Expect(t.hitch_count == 0u, "Regular alternating work does not count as uncapped hitch");
+
+    step_frame(40'000'000LL); // > 2x 15ms mean and >= 33.3ms
+    t = pacer.Telemetry();
+    Expect(t.hitch_count == 1u, "Uncapped 40ms spike (>2x mean and >=33.3ms) triggers hitch");
+}
+
+void TestOverlayStabilitySnapshot() {
+    using namespace consolemode;
+
+    OverlayState state;
+    StabilityOverlaySnapshot raw{};
+    raw.verdict = ipc::StabilityVerdictCode::BackgroundInterference;
+    raw.stability_flags = ipc::StabilityFlagCpuAffinityOptimized | ipc::StabilityFlagProcessPriorityBoosted;
+    raw.recommended_fps = 40;
+    std::array<char, 32> unterminated{};
+    unterminated.fill('X');
+    for (size_t i = 0; i < 32; ++i) {
+        raw.culprit[i] = unterminated[i];
+    }
+
+    state.UpdateStabilitySnapshot(raw);
+    Expect(state.Stability().culprit[31] == '\0', "UpdateStabilitySnapshot guarantees null termination");
+    Expect(state.Stability().verdict == ipc::StabilityVerdictCode::BackgroundInterference, "Preserves stability verdict");
+    Expect(state.Stability().recommended_fps == 40u, "Preserves recommended FPS");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::Unknown)) == "Analyzing", "Unknown verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::Stable)) == "Stable", "Stable verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::GpuBound)) == "GPU Bound", "GpuBound verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::CpuBound)) == "CPU Bottleneck", "CpuBound verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::BackgroundInterference)) == "Background Hog", "BackgroundInterference verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::MemoryOrPagingHitch)) == "VRAM/RAM Hitch", "MemoryOrPagingHitch verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::PacingJitter)) == "Pacing Jitter", "PacingJitter verdict label");
 }
 
 } // namespace
@@ -478,6 +582,8 @@ int main() {
     TestHybridPacingAndTelemetry();
     TestHitchRecovery();
     TestBusyWaitAndReset();
+    TestStabilityTelemetryMetrics();
+    TestOverlayStabilitySnapshot();
     TestSwapChainPolicy();
     TestOverlayState();
     TestVrrController();

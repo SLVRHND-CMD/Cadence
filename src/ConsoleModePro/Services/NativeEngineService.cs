@@ -14,6 +14,7 @@ internal interface INativeIpcStore : IDisposable
     bool TryInitialize(IAppLogger logger);
     NativeIpcBlock Read();
     void Write(in NativeIpcBlock block);
+    void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload);
 }
 
 internal delegate bool InjectDllDelegate(uint pid, string fullDllPath, out string error);
@@ -136,6 +137,19 @@ public sealed class NativeEngineService : INativeEngineService
                     block.OverlayVisible != 0)
                 : null;
 
+            FrameStabilitySnapshot? stabilityTelemetry = receiving
+                ? new FrameStabilitySnapshot(
+                    block.FrameCount,
+                    block.LastWorkTimeUs / 1000.0,
+                    block.AvgWorkTimeUs / 1000.0,
+                    block.P99FrameTimeUs / 1000.0,
+                    block.OnePercentLowX100 / 100.0,
+                    block.HitchCount,
+                    block.BudgetOverrunCount,
+                    block.HeadroomPercentX10 / 10.0,
+                    block.FrametimeJitterUs / 1000.0)
+                : null;
+
             return new NativeEngineStatus(
                 dllPresent,
                 _hookDllPath,
@@ -146,7 +160,8 @@ public sealed class NativeEngineService : INativeEngineService
                 block.LastFrameTimeUs / 1000.0,
                 receiving,
                 (NativeFeatureFlags)block.ActiveFlags,
-                overlayOverride);
+                overlayOverride,
+                stabilityTelemetry);
         }
     }
 
@@ -247,6 +262,29 @@ public sealed class NativeEngineService : INativeEngineService
         }
     }
 
+    public bool UpdateStabilityStatus(
+        StabilityVerdict verdict,
+        StabilityOptimizationFlags flags,
+        uint recommendedFps,
+        string? culpritProcessName)
+    {
+        lock (_sync)
+        {
+            if (!_ipcStore.IsInitialized)
+            {
+                return false;
+            }
+
+            NativeStabilityIpcPayload payload = NativeStabilityIpcPayload.Create(
+                verdict,
+                flags,
+                recommendedFps,
+                culpritProcessName);
+            _ipcStore.WriteStabilitySnapshot(in payload);
+            return true;
+        }
+    }
+
     public void ClearActiveConfig()
     {
         lock (_sync)
@@ -257,6 +295,7 @@ public sealed class NativeEngineService : INativeEngineService
             }
 
             WriteIpcConfig(0, new RationalFps(0, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None, resetOverlayOverrides: true);
+            _ipcStore.WriteStabilitySnapshot(default);
             PruneExitedProcesses();
         }
     }
@@ -546,6 +585,17 @@ public sealed class NativeEngineService : INativeEngineService
 
             NativeIpcBlock copy = block;
             _accessor.Write(0, ref copy);
+        }
+
+        public void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload)
+        {
+            if (_accessor is null)
+            {
+                return;
+            }
+
+            NativeStabilityIpcPayload copy = payload;
+            _accessor.Write(NativeIpcBlock.StabilityPayloadOffset, ref copy);
         }
 
         public void Dispose()
