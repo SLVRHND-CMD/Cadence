@@ -343,6 +343,39 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (profile.EnableOptiScaler || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
+        {
+            UpscalerVerificationReport verify = _upscalerManager.VerifyGame(profile, _config.Global);
+            if (verify.Health == UpscalerVerificationHealth.Broken)
+            {
+                MessageBoxResult choice = MessageBox.Show(
+                    this,
+                    $"{verify.Headline}\n\n{verify.Detail}\n\nRepair the upscaler files now before launching {profile.DisplayName}?",
+                    "Verify Upscaler Files",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Warning);
+
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (choice == MessageBoxResult.Yes)
+                {
+                    UpscalerActionResult repair = _upscalerManager.ApplyToGame(profile, _config.Global);
+                    RefreshUpscalerInspection();
+                    if (!repair.Succeeded)
+                    {
+                        _logger.Warn("Upscaler", repair.Message);
+                        MessageBox.Show(this, repair.Message, "Verify Upscaler Files", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+
+                    _logger.Info("Upscaler", $"Pre-launch repair completed: {repair.Message}");
+                }
+            }
+        }
+
         using var cts = new CancellationTokenSource();
         _launchCts = cts;
         CancellationToken token = cts.Token;
@@ -645,8 +678,8 @@ public partial class MainWindow : Window
         else
         {
             StabilityHeadlineText.Text = "Ready for live telemetry";
-            StabilityDetailText.Text = "Start a game to measure pre-sleep render work, 1% lows, CPU/GPU saturation, and background interference.";
-            StabilityMetricsText.Text = "1% Low: -- | Work: -- | Headroom: -- | Hitches: 0 | On-Budget: --";
+            StabilityDetailText.Text = "Start a game to check smoothness, spot stutters, and see if your GPU, CPU, or a background app is slowing it down.";
+            StabilityMetricsText.Text = "Smoothness (1% Low): -- | Frame Load: -- | Headroom: -- | Stutters: 0 | Steady: --";
             StabilityRecommendationText.Visibility = Visibility.Collapsed;
             ApplyRecommendedTierButton.Visibility = Visibility.Collapsed;
         }
@@ -726,8 +759,8 @@ public partial class MainWindow : Window
         SmartAutoTierCheck.IsChecked = profile.EnableSmartAutoTier;
         SteamAppIdTextBox.Text = profile.SteamAppId;
         ProfileExePathText.Text = string.IsNullOrWhiteSpace(profile.ExePath)
-            ? "Executable path: Not set"
-            : $"Executable path: {profile.ExePath}";
+            ? "Game file: Not set"
+            : $"Game file: {profile.ExePath}";
 
         EnableOptiScalerCheck.IsChecked = profile.EnableOptiScaler;
         Fsr4OverrideCombo.SelectedIndex = Math.Clamp((int)profile.Fsr4OverrideVariant, 0, 5);
@@ -1082,6 +1115,34 @@ public partial class MainWindow : Window
         }
     }
 
+    private void VerifyUpscalerButton_Click(object sender, RoutedEventArgs e)
+    {
+        GameProfile? profile = SelectedProfile;
+        if (profile is null)
+        {
+            return;
+        }
+
+        SaveEditorToSelectedProfile();
+        UpscalerVerificationReport verify = _upscalerManager.VerifyGame(profile, _config.Global);
+        RefreshUpscalerInspection();
+
+        string fileLines = verify.Files.Count > 0
+            ? "\n\n" + string.Join("\n", verify.Files.Select(FormatVerificationFileLine))
+            : string.Empty;
+
+        string summaryMsg = $"{verify.Headline}\n\n{verify.Detail}{fileLines}";
+        _logger.Info("Upscaler", $"File check for {profile.DisplayName}: {verify.Headline}");
+
+        MessageBoxImage icon = verify.Health switch
+        {
+            UpscalerVerificationHealth.Broken => MessageBoxImage.Warning,
+            UpscalerVerificationHealth.NeedsAttention or UpscalerVerificationHealth.NotInstalled => MessageBoxImage.Information,
+            _ => MessageBoxImage.Information
+        };
+        MessageBox.Show(this, summaryMsg, "Verify Upscaler Files", MessageBoxButton.OK, icon);
+    }
+
     private void RestoreUpscalerButton_Click(object sender, RoutedEventArgs e)
     {
         GameProfile? profile = SelectedProfile;
@@ -1121,16 +1182,58 @@ public partial class MainWindow : Window
         if (profile is null)
         {
             UpscalerStatusText.Text = "Select a game with a located folder to inspect upscaler files.";
+            UpscalerVerifyDetailText.Text = string.Empty;
+            UpscalerVerifyDetailText.Visibility = Visibility.Collapsed;
+            ApplyUpscalerButton.Content = "Apply FSR 4 Files";
             ApplyUpscalerButton.IsEnabled = false;
+            VerifyUpscalerButton.IsEnabled = false;
             RestoreUpscalerButton.IsEnabled = false;
             return;
         }
 
         GameUpscalerInspection inspection = _upscalerManager.InspectGame(profile);
+        UpscalerVerificationReport verify = _upscalerManager.VerifyGame(profile, _config.Global);
         UpscalerStatusText.Text = inspection.Summary;
+
+        if (verify.HasManagedDeployment || verify.Health != UpscalerVerificationHealth.NotConfigured)
+        {
+            List<string> lines = [verify.Headline];
+            if (!string.IsNullOrWhiteSpace(verify.Detail) && verify.Files.Count == 0)
+            {
+                lines.Add(verify.Detail);
+            }
+            foreach (UpscalerFileCheckResult file in verify.Files)
+            {
+                lines.Add(FormatVerificationFileLine(file));
+            }
+            UpscalerVerifyDetailText.Text = string.Join("\n", lines);
+            UpscalerVerifyDetailText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpscalerVerifyDetailText.Text = string.Empty;
+            UpscalerVerifyDetailText.Visibility = Visibility.Collapsed;
+        }
+
         bool hasAntiCheat = inspection.DetectedAntiCheatFiles.Count > 0;
+        ApplyUpscalerButton.Content = verify.NeedsRepair && verify.HasManagedDeployment
+            ? "Repair / Re-apply Files"
+            : "Apply FSR 4 Files";
         ApplyUpscalerButton.IsEnabled = inspection.HasGameDirectory && !hasAntiCheat;
+        VerifyUpscalerButton.IsEnabled = inspection.HasGameDirectory;
         RestoreUpscalerButton.IsEnabled = inspection.HasManagedDeployment;
+    }
+
+    private static string FormatVerificationFileLine(UpscalerFileCheckResult file)
+    {
+        string icon = file.Status switch
+        {
+            UpscalerFileVerificationStatus.Ok => "✓",
+            UpscalerFileVerificationStatus.Outdated => "!",
+            UpscalerFileVerificationStatus.Modified when file.IsUserConfig => "!",
+            _ => "✕"
+        };
+        return $"{icon} {file.RelativePath}: {file.Detail}";
     }
 
     private void Fsr4GpuTierCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -139,7 +139,11 @@ public sealed class UpscalerManager : IUpscalerManager
         bool hasManagedDeployment = File.Exists(manifestPath);
         if (hasManagedDeployment && TryLoadManifest(manifestPath, out _) is { OptiScalerDeployed: true })
         {
-            optiInstalled = true;
+            if (File.Exists(Path.Combine(gameDir, "dxgi.dll")) ||
+                File.Exists(Path.Combine(gameDir, "OptiScaler.dll")))
+            {
+                optiInstalled = true;
+            }
         }
 
         string nativeFfx = !string.IsNullOrEmpty(upscalerDll) ? upscalerDll : altFfxDll;
@@ -163,6 +167,285 @@ public sealed class UpscalerManager : IUpscalerManager
             antiCheat,
             hasManagedDeployment,
             summary);
+    }
+
+    public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global)
+    {
+        string? gameDir = GetValidGameDirectory(profile);
+        if (string.IsNullOrEmpty(gameDir))
+        {
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.NotConfigured,
+                false,
+                false,
+                "Locate the game's folder first",
+                "Choose the game's .exe so ConsoleMode Pro can check its upscaler files.",
+                []);
+        }
+
+        string manifestPath = Path.Combine(gameDir, ManifestFileName);
+        if (!File.Exists(manifestPath))
+        {
+            if (profile.EnableOptiScaler || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
+            {
+                return new UpscalerVerificationReport(
+                    UpscalerVerificationHealth.NotInstalled,
+                    false,
+                    true,
+                    "Upscaler files aren't installed in this game yet",
+                    "Click 'Apply FSR 4 Files' to copy OptiScaler / FSR 4 into the game folder.",
+                    []);
+            }
+
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.NotConfigured,
+                false,
+                false,
+                "No upscaler mods configured for this game",
+                "Enable OptiScaler or pick an FSR 4 mode if you want to use it here.",
+                []);
+        }
+
+        UpscalerDeploymentManifest? manifest = TryLoadManifest(manifestPath, out string? manifestError);
+        if (manifest is null || manifest.Files is null)
+        {
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.Broken,
+                true,
+                true,
+                "Backup manifest is unreadable",
+                $"The tracking file ({ManifestFileName}) is corrupted ({manifestError ?? "invalid JSON"}). Click 'Repair / Re-apply Files' or verify game files in your launcher.",
+                []);
+        }
+
+        string? libraryOptiSha = null;
+        string? libraryFsr4Sha = null;
+        try
+        {
+            if (profile.EnableOptiScaler &&
+                !string.IsNullOrWhiteSpace(global.OptiScalerLibraryDirectory) &&
+                Directory.Exists(global.OptiScalerLibraryDirectory))
+            {
+                (_, string? mainFile) = ResolveOptiScalerSource(global.OptiScalerLibraryDirectory);
+                if (!string.IsNullOrEmpty(mainFile) && File.Exists(mainFile) && new FileInfo(mainFile).Length > 0)
+                {
+                    libraryOptiSha = ComputeSha256Hex(mainFile);
+                }
+            }
+        }
+        catch
+        {
+            libraryOptiSha = null;
+        }
+
+        try
+        {
+            if (profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
+            {
+                string? overridePath = ResolveOverrideDllPath(profile, global);
+                if (!string.IsNullOrEmpty(overridePath) && File.Exists(overridePath) && new FileInfo(overridePath).Length > 0)
+                {
+                    libraryFsr4Sha = ComputeSha256Hex(overridePath);
+                }
+            }
+        }
+        catch
+        {
+            libraryFsr4Sha = null;
+        }
+
+        string normalizedRoot = Path.GetFullPath(gameDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        List<UpscalerFileCheckResult> results = [];
+        foreach (UpscalerManagedFileEntry? entry in manifest.Files)
+        {
+            if (entry is null || string.IsNullOrWhiteSpace(entry.RelativePath))
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    "(unknown)",
+                    UpscalerFileVerificationStatus.Corrupt,
+                    "Manifest entry is missing a file path.",
+                    false));
+                continue;
+            }
+
+            string fileName = Path.GetFileName(entry.RelativePath);
+            bool isUserConfig = string.Equals(fileName, "OptiScaler.ini", StringComparison.OrdinalIgnoreCase);
+            string targetPath = Path.GetFullPath(Path.Combine(gameDir, entry.RelativePath));
+
+            if (!targetPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Corrupt,
+                    "Unsafe file path outside game folder.",
+                    isUserConfig));
+                continue;
+            }
+
+            if (!File.Exists(targetPath))
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Missing,
+                    "Missing from game folder (may have been removed by a game update).",
+                    isUserConfig));
+                continue;
+            }
+
+            long length;
+            try
+            {
+                length = new FileInfo(targetPath).Length;
+            }
+            catch (Exception ex)
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Corrupt,
+                    $"Could not inspect file: {ex.Message}",
+                    isUserConfig));
+                continue;
+            }
+
+            if (length <= 0)
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Corrupt,
+                    "File is empty (0 bytes) or corrupted.",
+                    isUserConfig));
+                continue;
+            }
+
+            string currentSha;
+            try
+            {
+                currentSha = ComputeSha256Hex(targetPath);
+            }
+            catch (Exception ex)
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Corrupt,
+                    $"Could not read file: {ex.Message}",
+                    isUserConfig));
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(entry.DeployedSha256) &&
+                !string.Equals(currentSha, entry.DeployedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                if (isUserConfig)
+                {
+                    results.Add(new UpscalerFileCheckResult(
+                        entry.RelativePath,
+                        UpscalerFileVerificationStatus.Modified,
+                        "Custom OptiScaler.ini edits detected (kept safely).",
+                        true));
+                }
+                else if (!string.IsNullOrWhiteSpace(entry.OriginalSha256) &&
+                         string.Equals(currentSha, entry.OriginalSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    results.Add(new UpscalerFileCheckResult(
+                        entry.RelativePath,
+                        UpscalerFileVerificationStatus.Modified,
+                        "Replaced by the original game file (likely after a game update or file verify).",
+                        false));
+                }
+                else
+                {
+                    results.Add(new UpscalerFileCheckResult(
+                        entry.RelativePath,
+                        UpscalerFileVerificationStatus.Modified,
+                        "Changed on disk since ConsoleMode Pro installed it (likely overwritten by a game update).",
+                        false));
+                }
+            }
+            else if (string.Equals(fileName, "dxgi.dll", StringComparison.OrdinalIgnoreCase) &&
+                     !string.IsNullOrEmpty(libraryOptiSha) &&
+                     !string.Equals(currentSha, libraryOptiSha, StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Outdated,
+                    "Intact, but a newer OptiScaler version is in your downloaded folder.",
+                    false));
+            }
+            else if (string.Equals(fileName, FidelityFxUpscalerDllName, StringComparison.OrdinalIgnoreCase) &&
+                     !string.IsNullOrEmpty(libraryFsr4Sha) &&
+                     !string.Equals(currentSha, libraryFsr4Sha, StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Outdated,
+                    "Intact, but a newer FSR 4 file is in your downloaded folder.",
+                    false));
+            }
+            else
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Ok,
+                    "Verified OK",
+                    isUserConfig));
+            }
+        }
+
+        bool profileMismatch = manifest.OptiScalerDeployed != profile.EnableOptiScaler ||
+                               manifest.OverrideVariant != profile.Fsr4OverrideVariant;
+
+        int brokenCount = results.Count(r =>
+            r.Status is UpscalerFileVerificationStatus.Missing or UpscalerFileVerificationStatus.Corrupt ||
+            (r.Status == UpscalerFileVerificationStatus.Modified && !r.IsUserConfig));
+        int outdatedCount = results.Count(r => r.Status == UpscalerFileVerificationStatus.Outdated);
+        bool userEditedIni = results.Any(r => r.Status == UpscalerFileVerificationStatus.Modified && r.IsUserConfig);
+
+        if (brokenCount > 0)
+        {
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.Broken,
+                true,
+                true,
+                $"{brokenCount} upscaler file(s) missing or overwritten",
+                "A game update or file verification likely changed your game folder. Click 'Repair / Re-apply Files' to restore OptiScaler / FSR 4.",
+                results);
+        }
+
+        if (profileMismatch)
+        {
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.NeedsAttention,
+                true,
+                true,
+                "Game folder doesn't match your current profile settings",
+                "Click 'Repair / Re-apply Files' to update the game folder to match your selected OptiScaler / FSR 4 options.",
+                results);
+        }
+
+        if (outdatedCount > 0)
+        {
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.NeedsAttention,
+                true,
+                true,
+                "Newer upscaler files available in your library",
+                "Your current game files are intact, or click 'Repair / Re-apply Files' to update them to your latest downloaded version.",
+                results);
+        }
+
+        string okHeadline = userEditedIni
+            ? "All upscaler DLLs verified OK (custom OptiScaler.ini preserved)"
+            : $"All {results.Count} upscaler file(s) verified OK";
+
+        return new UpscalerVerificationReport(
+            UpscalerVerificationHealth.Healthy,
+            true,
+            false,
+            okHeadline,
+            "Files match ConsoleMode Pro's backup record — no reinstall needed.",
+            results);
     }
 
     public string? ResolveOverrideDllPath(GameProfile profile, GlobalSettings global)

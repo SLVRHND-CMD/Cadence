@@ -501,4 +501,225 @@ public sealed class UpscalerManagerTests : IDisposable
         Assert.False(File.Exists(Path.Combine(gameDir, "dxgi.dll")));
         Assert.False(File.Exists(Path.Combine(gameDir, "OptiScaler.ini")));
     }
+
+    [Fact]
+    public void VerifyGame_HealthyDeployment_ReturnsHealthyAndAllFilesOk()
+    {
+        string gameDir = CreateSubDir("verify_healthy");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        string optiDir = CreateSubDir("opti_healthy");
+        File.WriteAllText(Path.Combine(optiDir, "OptiScaler.dll"), "OPTI-V1");
+
+        string overridesRoot = CreateSubDir("ovr_healthy");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_healthy", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName),
+            "FSR4-V1");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Healthy Game",
+            EnableOptiScaler = true,
+            Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact
+        };
+        var global = new GlobalSettings
+        {
+            OptiScalerLibraryDirectory = optiDir,
+            Fsr4OverrideLibraryDirectory = overridesRoot
+        };
+
+        Assert.True(manager.ApplyToGame(profile, global).Succeeded);
+
+        UpscalerVerificationReport report = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.Healthy, report.Health);
+        Assert.True(report.HasManagedDeployment);
+        Assert.False(report.NeedsRepair);
+        Assert.NotEmpty(report.Files);
+        Assert.All(report.Files, f => Assert.Equal(UpscalerFileVerificationStatus.Ok, f.Status));
+    }
+
+    [Fact]
+    public void VerifyGame_MissingOrOverwrittenDll_ReturnsBrokenAndNeedsRepair()
+    {
+        string gameDir = CreateSubDir("verify_broken");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        string targetFfx = Path.Combine(gameDir, UpscalerManager.FidelityFxUpscalerDllName);
+        File.WriteAllText(targetFfx, "ORIGINAL-GAME-FFX");
+
+        string optiDir = CreateSubDir("opti_broken");
+        File.WriteAllText(Path.Combine(optiDir, "OptiScaler.dll"), "OPTI-V1");
+
+        string overridesRoot = CreateSubDir("ovr_broken");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_broken", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName),
+            "FSR4-V1");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Broken Game",
+            EnableOptiScaler = true,
+            Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact
+        };
+        var global = new GlobalSettings
+        {
+            OptiScalerLibraryDirectory = optiDir,
+            Fsr4OverrideLibraryDirectory = overridesRoot
+        };
+
+        Assert.True(manager.ApplyToGame(profile, global).Succeeded);
+
+        // Simulate a game patch deleting dxgi.dll and overwriting the FSR4 DLL with the original game DLL.
+        File.Delete(Path.Combine(gameDir, "dxgi.dll"));
+        File.WriteAllText(targetFfx, "ORIGINAL-GAME-FFX");
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.True(inspection.HasManagedDeployment);
+        // OptiScaler.ini still exists in the folder so OptiScalerInstalled may see the ini,
+        // but VerifyGame catches both missing dxgi.dll and overwritten FSR4 DLL accurately.
+        UpscalerVerificationReport report = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.Broken, report.Health);
+        Assert.True(report.NeedsRepair);
+        Assert.Contains(report.Files, f =>
+            f.RelativePath == "dxgi.dll" && f.Status == UpscalerFileVerificationStatus.Missing);
+        Assert.Contains(report.Files, f =>
+            f.RelativePath == UpscalerManager.FidelityFxUpscalerDllName &&
+            f.Status == UpscalerFileVerificationStatus.Modified &&
+            !f.IsUserConfig);
+
+        // Also ensure InspectGame does not falsely treat OptiScaler as installed if only manifest remains.
+        File.Delete(Path.Combine(gameDir, "OptiScaler.ini"));
+        Assert.False(manager.InspectGame(profile).OptiScalerInstalled);
+    }
+
+    [Fact]
+    public void VerifyGame_UserEditedOptiScalerIni_RemainsHealthyAndPreservesEdits()
+    {
+        string gameDir = CreateSubDir("verify_ini");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        string optiDir = CreateSubDir("opti_ini");
+        File.WriteAllText(Path.Combine(optiDir, "OptiScaler.dll"), "OPTI-V1");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "INI Game",
+            EnableOptiScaler = true
+        };
+        var global = new GlobalSettings { OptiScalerLibraryDirectory = optiDir };
+
+        Assert.True(manager.ApplyToGame(profile, global).Succeeded);
+        File.AppendAllText(Path.Combine(gameDir, "OptiScaler.ini"), "\r\n# User tweak\r\n");
+
+        UpscalerVerificationReport report = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.Healthy, report.Health);
+        Assert.False(report.NeedsRepair);
+        Assert.Contains(report.Files, f =>
+            f.RelativePath == "OptiScaler.ini" &&
+            f.Status == UpscalerFileVerificationStatus.Modified &&
+            f.IsUserConfig);
+    }
+
+    [Fact]
+    public void VerifyGame_NewerLibraryFile_ReturnsNeedsAttentionOutdated()
+    {
+        string gameDir = CreateSubDir("verify_outdated");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        string optiDir = CreateSubDir("opti_outdated");
+        string optiSource = Path.Combine(optiDir, "OptiScaler.dll");
+        File.WriteAllText(optiSource, "OPTI-V1");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Outdated Game",
+            EnableOptiScaler = true
+        };
+        var global = new GlobalSettings { OptiScalerLibraryDirectory = optiDir };
+
+        Assert.True(manager.ApplyToGame(profile, global).Succeeded);
+
+        // Simulate downloading a newer OptiScaler build into the library folder.
+        File.WriteAllText(optiSource, "OPTI-V2-NEWER");
+
+        UpscalerVerificationReport report = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.NeedsAttention, report.Health);
+        Assert.True(report.NeedsRepair);
+        Assert.Contains(report.Files, f =>
+            f.RelativePath == "dxgi.dll" && f.Status == UpscalerFileVerificationStatus.Outdated);
+    }
+
+    [Fact]
+    public void VerifyGame_ProfileDrift_ReturnsNeedsAttention()
+    {
+        string gameDir = CreateSubDir("verify_drift");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        string overridesRoot = CreateSubDir("ovr_drift");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_drift", "r2", "exact"), UpscalerManager.FidelityFxUpscalerDllName),
+            "FSR4-EXACT");
+        File.WriteAllText(
+            Path.Combine(CreateSubDir("ovr_drift", "r2", "lossy"), UpscalerManager.FidelityFxUpscalerDllName),
+            "FSR4-LOSSY");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Drift Game",
+            Fsr4OverrideVariant = Fsr4OverrideVariant.R2Exact
+        };
+        var global = new GlobalSettings { Fsr4OverrideLibraryDirectory = overridesRoot };
+
+        Assert.True(manager.ApplyToGame(profile, global).Succeeded);
+
+        // User changes profile preset without clicking Apply yet.
+        profile.Fsr4OverrideVariant = Fsr4OverrideVariant.R2Lossy;
+
+        UpscalerVerificationReport report = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.NeedsAttention, report.Health);
+        Assert.True(report.NeedsRepair);
+        Assert.Contains("doesn't match", report.Headline, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void VerifyGame_CorruptManifest_ReturnsBroken()
+    {
+        string gameDir = CreateSubDir("verify_corrupt");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(gameDir, UpscalerManager.ManifestFileName), "{ corrupt json");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Corrupt Game",
+            EnableOptiScaler = true
+        };
+
+        UpscalerVerificationReport report = manager.VerifyGame(profile, new GlobalSettings());
+        Assert.Equal(UpscalerVerificationHealth.Broken, report.Health);
+        Assert.True(report.HasManagedDeployment);
+        Assert.True(report.NeedsRepair);
+    }
 }
