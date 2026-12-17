@@ -96,6 +96,7 @@ public sealed class ProcessWatcher : IProcessWatcher
 
     public event EventHandler<string>? ProfileProcessStarted;
     public event EventHandler<string>? ProfileProcessExited;
+    public event EventHandler<string>? ProfileProcessInstanceChanged;
 
     public void UpdateWatchedExecutables(IEnumerable<string> exeNames)
     {
@@ -291,11 +292,13 @@ public sealed class ProcessWatcher : IProcessWatcher
         foreach ((string exe, int liveCount) in recoveredBeforeDebounceExes)
         {
             _logger.Info("Watcher", $"Process '{exe}' reappeared before exit debounce elapsed (active instances: {liveCount}).");
+            ProfileProcessInstanceChanged?.Invoke(this, exe);
         }
 
         foreach ((string exe, int liveCount) in handoffEvents)
         {
             _logger.Info("Watcher", $"Adopted new PID instance for '{exe}' during process handoff (active instances: {liveCount}).");
+            ProfileProcessInstanceChanged?.Invoke(this, exe);
         }
 
         foreach (string exe in missingStartedExes)

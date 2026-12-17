@@ -613,11 +613,19 @@ public sealed class UpscalerManager : IUpscalerManager
                 bool copiedIni = false;
                 foreach ((string optionalFile, string src) in optiOptionalSources)
                 {
-                    DeployFileWithBackup(src, Path.Combine(gameDir, optionalFile), gameDir, manifest, journal);
+                    string optionalTarget = Path.Combine(gameDir, optionalFile);
                     if (string.Equals(optionalFile, "OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
                     {
+                        if (File.Exists(optionalTarget))
+                        {
+                            // Preserve existing custom user OptiScaler.ini across repair/re-apply.
+                            copiedIni = true;
+                            continue;
+                        }
                         copiedIni = true;
                     }
+
+                    DeployFileWithBackup(src, optionalTarget, gameDir, manifest, journal);
                 }
 
                 string targetIni = Path.Combine(gameDir, "OptiScaler.ini");

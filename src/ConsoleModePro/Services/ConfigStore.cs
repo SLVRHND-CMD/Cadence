@@ -49,13 +49,22 @@ public sealed class ConfigStore : IConfigStore
 
             try
             {
-                string json = File.ReadAllText(_configPath);
-                return JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                string json = ReadAllTextWithRetry(_configPath);
+                AppConfig config = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                config.Global ??= new GlobalSettings();
+                config.Profiles ??= [];
+                config.Profiles.RemoveAll(p => p is null || NativeEngineService.CheckProtectedExecutable(p.ExeName));
+                return config;
+            }
+            catch (JsonException ex)
+            {
+                _logger.Error("Config", $"Corrupt JSON in '{_configPath}'; backing up corrupt file and falling back to defaults.", ex);
+                BackupCorruptFile(_configPath);
+                return new AppConfig();
             }
             catch (Exception ex)
             {
-                _logger.Error("Config", $"Failed to load config from '{_configPath}'; backing up corrupt file and falling back to defaults.", ex);
-                BackupCorruptFile(_configPath);
+                _logger.Error("Config", $"Temporarily unable to read '{_configPath}' (file preserved); falling back to defaults for this read.", ex);
                 return new AppConfig();
             }
         }
@@ -80,14 +89,37 @@ public sealed class ConfigStore : IConfigStore
 
             try
             {
-                string json = File.ReadAllText(_recoveryPath);
+                string json = ReadAllTextWithRetry(_recoveryPath);
                 return JsonSerializer.Deserialize<RecoveryState>(json, JsonOptions);
+            }
+            catch (JsonException ex)
+            {
+                _logger.Error("Config", $"Corrupt JSON in '{_recoveryPath}'; backing up corrupt file.", ex);
+                BackupCorruptFile(_recoveryPath);
+                return null;
             }
             catch (Exception ex)
             {
-                _logger.Error("Config", $"Failed to load recovery state from '{_recoveryPath}'; backing up corrupt file.", ex);
-                BackupCorruptFile(_recoveryPath);
+                _logger.Error("Config", $"Temporarily unable to read '{_recoveryPath}' (file preserved).", ex);
                 return null;
+            }
+        }
+    }
+
+    private static string ReadAllTextWithRetry(string path)
+    {
+        const int maxAttempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs);
+                return reader.ReadToEnd();
+            }
+            catch (IOException) when (attempt < maxAttempts)
+            {
+                Thread.Sleep(25);
             }
         }
     }

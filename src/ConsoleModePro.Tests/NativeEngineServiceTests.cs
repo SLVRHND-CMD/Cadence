@@ -28,6 +28,14 @@ public sealed class NativeEngineServiceTests
             Writes.Add(block);
         }
 
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
+        {
+            NativeIpcBlock updated = Current;
+            updated.ApplyHostConfigPayload(publishEvenSequence, in payload, resetOverlayOverrides);
+            Current = updated;
+            Writes.Add(updated);
+        }
+
         public void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload)
         {
             StabilityWrites.Add(payload);
@@ -216,11 +224,19 @@ public sealed class NativeEngineServiceTests
     [InlineData("ConsoleModePro.exe")]
     [InlineData("ConsoleMode.exe")]
     [InlineData("explorer.exe")]
+    [InlineData("explorer")]
+    [InlineData("explorer.exe.")]
+    [InlineData("explorer.exe:stream")]
     [InlineData("dwm.exe")]
+    [InlineData("dwm")]
     [InlineData("csrss.exe")]
+    [InlineData("csrss")]
     [InlineData("lsass.exe")]
+    [InlineData("lsass")]
     [InlineData("winlogon.exe")]
     [InlineData("services.exe")]
+    [InlineData("ConsoleModePro")]
+    [InlineData("LosslessScaling")]
     public void CheckProtectedExecutable_BlocksProtectedExecutablesAndVariants(string exeName)
     {
         Assert.True(NativeEngineService.CheckProtectedExecutable(exeName));
@@ -230,5 +246,39 @@ public sealed class NativeEngineServiceTests
     public void CheckProtectedExecutable_AllowsNormalGameExecutable()
     {
         Assert.False(NativeEngineService.CheckProtectedExecutable(@"C:\Games\eldenring.exe"));
+    }
+
+    [Fact]
+    public void UpdateActiveConfig_PublishesEvenSeqlockSequenceWithoutClobberingHookTelemetry()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (7777u, 999L),
+            injectDll: (uint _, string _, out string error) => { error = string.Empty; return true; },
+            isProcessAlive: (_, _) => true);
+
+        Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
+        Assert.Equal(0u, ipcStore.Current.ConfigSequence % 2u);
+
+        // Simulate hook-written telemetry already present in shared memory.
+        NativeIpcBlock withTelemetry = ipcStore.Current;
+        withTelemetry.HookedPid = 7777u;
+        withTelemetry.FrameCount = 12345UL;
+        withTelemetry.AvgFpsX100 = 6000u;
+        ipcStore.Write(in withTelemetry);
+
+        uint seqBefore = ipcStore.Current.ConfigSequence;
+        Assert.True(service.UpdateActiveConfig(new RationalFps(3996, 100), NativePacingMode.BusyWait, NativeFeatureFlags.EnableOverlay));
+
+        Assert.True(ipcStore.Current.ConfigSequence > seqBefore);
+        Assert.Equal(0u, ipcStore.Current.ConfigSequence % 2u);
+        Assert.Equal(3996u, ipcStore.Current.TargetFpsNum);
+        Assert.Equal(100u, ipcStore.Current.TargetFpsDen);
+        Assert.Equal(12345UL, ipcStore.Current.FrameCount);
+        Assert.Equal(6000u, ipcStore.Current.AvgFpsX100);
     }
 }

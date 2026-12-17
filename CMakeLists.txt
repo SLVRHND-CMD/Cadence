@@ -5,6 +5,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(MSVC)
+    # Link the CRT statically (/MT) so injected hook/driver DLLs never fail LoadLibraryW
+    # when a target game ships an older local copy of MSVCP140.dll / VCRUNTIME140_1.dll.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 # Platform-independent frame pacing, swapchain policy, overlay state, arbiter, VRR controller & IPC protocol library
 add_library(consolemode_pacer STATIC
     native/ConsoleModePro.Hook/src/dx12_queue_registry.cpp

@@ -21,6 +21,7 @@ public:
     bool HasAuthoritativeQueue(uintptr_t swap_chain, uintptr_t device) const;
 
     void UnregisterSwapChain(uintptr_t swap_chain);
+    void UnregisterCommandQueue(uintptr_t queue);
     void Clear();
 
 private:
@@ -41,11 +42,18 @@ private:
         }
     };
 
+    struct DeviceFallbackStats {
+        uint64_t count = 0;
+        uint64_t last_seen_seq = 0;
+    };
+
     mutable std::mutex mutex_;
+    uint64_t observe_seq_ = 0;
     std::unordered_map<uintptr_t, uintptr_t> swapchain_queues_;
     std::unordered_map<uintptr_t, uintptr_t> authoritative_device_queues_;
     std::unordered_map<DeviceThreadKey, uintptr_t, DeviceThreadKeyHash> thread_fallback_queues_;
     std::unordered_map<uintptr_t, uintptr_t> device_fallback_queues_;
+    std::unordered_map<uintptr_t, std::unordered_map<uintptr_t, DeviceFallbackStats>> device_queue_stats_;
 };
 
 Dx12QueueRegistry& GlobalDx12QueueRegistry();

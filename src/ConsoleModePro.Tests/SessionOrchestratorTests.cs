@@ -79,6 +79,7 @@ public sealed class SessionOrchestratorTests
     {
         public event EventHandler<string>? ProfileProcessStarted;
         public event EventHandler<string>? ProfileProcessExited;
+        public event EventHandler<string>? ProfileProcessInstanceChanged;
         public List<string> Watched { get; private set; } = [];
 
         public void UpdateWatchedExecutables(IEnumerable<string> exeNames) => Watched = exeNames.ToList();
@@ -87,6 +88,7 @@ public sealed class SessionOrchestratorTests
         public IReadOnlyList<RunningAppInfo> GetRunningWindowedApps() => [];
         public void TriggerStart(string exe) => ProfileProcessStarted?.Invoke(this, exe);
         public void TriggerExit(string exe) => ProfileProcessExited?.Invoke(this, exe);
+        public void TriggerInstanceChanged(string exe) => ProfileProcessInstanceChanged?.Invoke(this, exe);
         public void Dispose() { }
     }
 
@@ -392,13 +394,13 @@ public sealed class SessionOrchestratorTests
     }
 
     [Fact]
-    public void NativeVrrProvider_InitializesGracefullyWithoutHardwareGpus()
+    public void NativeVrrProvider_InitializesGracefullyWhenDriverDllMissing()
     {
-        using var provider = new NativeVrrProvider();
-        // Should never throw on CI runners lacking NVIDIA/AMD GPUs; queries remain safe read-only calls.
-        _ = provider.Vendor;
-        _ = provider.IsSupported;
-        _ = provider.IsVrrEnabled();
+        string missingPath = Path.Combine(Path.GetTempPath(), $"cmpro-missing-vrr-{Guid.NewGuid():N}.dll");
+        using var provider = new NativeVrrProvider(logger: null, driversDllPath: missingPath);
+        Assert.Equal(GpuVrrVendor.None, provider.Vendor);
+        Assert.False(provider.IsSupported);
+        Assert.False(provider.IsVrrEnabled());
         Assert.False(string.IsNullOrWhiteSpace(provider.ProviderSummary));
     }
 
@@ -741,5 +743,128 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(2, optimizer.RestoreCalls.Count);
         Assert.Equal(0u, orchestrator.ActiveTargetPid);
         Assert.Null(orchestrator.EffectiveRuntimeFpsMode);
+    }
+
+    [Fact]
+    public void ActiveManual_WhenGameExits_AutoRestoresDesktopRefreshRateAndVrr()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        var vrr = new FakeVrrProvider { IsSupported = true, Enabled = true };
+        var store = new InMemoryConfigStore();
+
+        var profile = new GameProfile
+        {
+            ExeName = "manual_game.exe",
+            DisplayName = "Manual Game",
+            AutoApply = false,
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        };
+        store.Config.Profiles.Add(profile);
+
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, vrr, store);
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+        Assert.Equal(SessionState.ActiveManual, orchestrator.State);
+        Assert.Contains("manual_game.exe", watcher.Watched, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(120, display.Caps.CurrentRefreshRateHz);
+        Assert.False(vrr.Enabled);
+
+        watcher.TriggerExit("manual_game.exe");
+
+        Assert.Equal(SessionState.Idle, orchestrator.State);
+        Assert.Equal(144, display.Caps.CurrentRefreshRateHz);
+        Assert.True(vrr.Enabled);
+        Assert.Null(store.Recovery);
+        Assert.DoesNotContain("manual_game.exe", watcher.Watched, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ProcessInstanceChanged_ReattachesNativeHookAndCpuOptimizerWithoutResettingRecovery()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        var optimizer = new FakeProcessOptimizer();
+
+        var profile = new GameProfile
+        {
+            ExeName = "handoff_game.exe",
+            DisplayName = "Handoff Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            OptimizeCpuScheduling = true
+        };
+
+        using var orchestrator = new SessionOrchestrator(
+            display, engine, watcher, new NoOpVrrProvider(), store, processOptimizer: optimizer);
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: false));
+        Assert.Single(engine.AttachCalls);
+        Assert.NotNull(store.Recovery);
+        int originalRecoveryHz = store.Recovery!.OriginalRefreshRateHz;
+
+        // Simulate launcher -> shipping PID handoff.
+        watcher.TriggerInstanceChanged("handoff_game.exe");
+
+        Assert.Equal(2, engine.AttachCalls.Count);
+        Assert.Equal(2, optimizer.ApplyCalls.Count);
+        Assert.Equal(originalRecoveryHz, store.Recovery!.OriginalRefreshRateHz);
+        Assert.Equal(SessionState.ActiveAuto, orchestrator.State);
+    }
+
+    [Fact]
+    public void UpdateActiveProfile_AfterOverlayOverride_PreservesOverlayFpsOnUnrelatedToggle()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        var optimizer = new FakeProcessOptimizer();
+
+        var profile = new GameProfile
+        {
+            ExeName = "overlay_keep.exe",
+            DisplayName = "Overlay Keep",
+            TargetFpsMode = TargetFpsMode.Performance60,
+            SyncStrategy = SyncStrategy.Vrr,
+            PacingMode = NativePacingMode.HybridWait,
+            EnableOverlay = true,
+            OptimizeCpuScheduling = false
+        };
+
+        using var orchestrator = new SessionOrchestrator(
+            display, engine, watcher, new NoOpVrrProvider(), store, processOptimizer: optimizer);
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+
+        // User switches to 30 FPS / BusyWait from the in-game Quick Access overlay (session-only).
+        var status = new NativeEngineStatus(
+            HookDllPresent: true,
+            HookDllPath: "hook.dll",
+            IpcInitialized: true,
+            HookedPid: 1234,
+            DetectedApi: NativeGraphicsApi.DirectX12,
+            LiveFps: 30,
+            LastFrameTimeMs: 33.3,
+            IsReceivingTelemetry: true,
+            ActiveFlags: NativeFeatureFlags.EnableOverlay,
+            LatestOverlayOverride: new OverlayOverrideSnapshot(
+                1,
+                new RationalFps(30, 1),
+                NativePacingMode.BusyWait,
+                NativeOverlayHudMode.Mini,
+                true));
+        Assert.True(orchestrator.SyncFromOverlayIfChanged(status));
+
+        // User toggles an unrelated checkbox (OptimizeCpuScheduling) in MainWindow, which still has 60 FPS saved.
+        GameProfile unrelatedEdit = profile.Clone();
+        unrelatedEdit.OptimizeCpuScheduling = true;
+        Assert.True(orchestrator.UpdateActiveProfileIfMatching(unrelatedEdit));
+
+        Assert.Equal(TargetFpsMode.Cinematic30, orchestrator.EffectiveRuntimeFpsMode);
+        Assert.Equal(new RationalFps(30, 1), engine.UpdateCalls[^1].Fps);
+        Assert.Equal(NativePacingMode.BusyWait, engine.UpdateCalls[^1].Mode);
+        Assert.Single(optimizer.ApplyCalls);
     }
 }

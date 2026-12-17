@@ -8,6 +8,7 @@ using ConsoleModePro.Models;
 using ConsoleModePro.Services;
 using ConsoleModePro.Services.Interfaces;
 using Microsoft.Win32;
+using Application = System.Windows.Application;
 using Brush = System.Windows.Media.Brush;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
@@ -312,6 +313,16 @@ public partial class MainWindow : Window
         }
 
         string chosenExe = Path.GetFileName(dialog.FileName);
+        if (_nativeEngine.IsProtectedExecutable(chosenExe))
+        {
+            MessageBox.Show(
+                $"'{chosenExe}' is a protected Windows or system executable and cannot be hooked.",
+                "ConsoleMode Pro",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
         if (!string.Equals(chosenExe, NativeEngineService.NormalizeExeName(profile.ExeName), StringComparison.OrdinalIgnoreCase))
         {
             MessageBox.Show(

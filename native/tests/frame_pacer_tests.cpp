@@ -435,7 +435,21 @@ void TestDx12QueueRegistry() {
     Expect(reg.ResolveQueue(kSwapChainB, kDev2, 500u) == kPresentQueue,
            "Late-injection prefers DIRECT queue submitting on Present thread");
     Expect(reg.ResolveQueue(kSwapChainB, kDev2, 999u) == kBackgroundQueue,
-           "Unknown thread falls back to most recent device DIRECT queue");
+           "Unknown thread falls back to most recent device DIRECT queue on tie");
+
+    // 4b. Higher submission frequency on main render queue prevents one-off secondary thread from displacing it
+    reg.ObserveExecuteCommandLists(kDev2, kPresentQueue, 500u);
+    reg.ObserveExecuteCommandLists(kDev2, kPresentQueue, 500u);
+    reg.ObserveExecuteCommandLists(kDev2, kSecondaryQueue, 700u);
+    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 999u) == kPresentQueue,
+           "Dominant DIRECT queue remains device fallback despite one-off secondary queue submission");
+
+    // 4c. UnregisterCommandQueue purges destroyed queue from authoritative and fallback maps
+    reg.UnregisterCommandQueue(kPresentQueue);
+    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 500u) != kPresentQueue,
+           "UnregisterCommandQueue purges destroyed queue from thread/device fallbacks");
+    Expect(reg.ResolveQueue(kSwapChainWrapped, kDev1, 202u) != kPresentQueue,
+           "UnregisterCommandQueue purges destroyed queue from authoritative device map");
 
     // 5. Clear resets all entries
     reg.Clear();

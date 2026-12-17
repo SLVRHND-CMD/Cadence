@@ -14,6 +14,7 @@ internal interface INativeIpcStore : IDisposable
     bool TryInitialize(IAppLogger logger);
     NativeIpcBlock Read();
     void Write(in NativeIpcBlock block);
+    void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides);
     void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload);
 }
 
@@ -36,6 +37,21 @@ public sealed class NativeEngineService : INativeEngineService
         "winlogon.exe",
         "services.exe",
         "LosslessScaling.exe"
+    };
+
+    private static readonly HashSet<string> ProtectedExecutableStems = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "",
+        "Global",
+        "ConsoleModePro",
+        "ConsoleMode",
+        "explorer",
+        "dwm",
+        "csrss",
+        "lsass",
+        "winlogon",
+        "services",
+        "LosslessScaling"
     };
 
     private readonly IAppLogger _logger;
@@ -91,13 +107,25 @@ public sealed class NativeEngineService : INativeEngineService
 
         string trimmed = exeName.Trim().Trim('"');
         int lastSep = trimmed.LastIndexOfAny(['\\', '/']);
-        return lastSep >= 0 ? trimmed[(lastSep + 1)..] : trimmed;
+        string fileName = lastSep >= 0 ? trimmed[(lastSep + 1)..] : trimmed;
+        return fileName.TrimEnd(' ', '.');
     }
 
     public static bool CheckProtectedExecutable(string? exeName)
     {
         string normalized = NormalizeExeName(exeName);
-        return string.IsNullOrWhiteSpace(normalized) || ProtectedExecutables.Contains(normalized);
+        if (string.IsNullOrWhiteSpace(normalized) || normalized.Contains(':'))
+        {
+            return true;
+        }
+
+        if (ProtectedExecutables.Contains(normalized))
+        {
+            return true;
+        }
+
+        string stem = Path.GetFileNameWithoutExtension(normalized).TrimEnd(' ', '.');
+        return string.IsNullOrWhiteSpace(stem) || ProtectedExecutableStems.Contains(stem);
     }
 
     public bool IsProtectedExecutable(string? exeName) => CheckProtectedExecutable(exeName);
@@ -312,11 +340,12 @@ public sealed class NativeEngineService : INativeEngineService
             return false;
         }
 
+        _configSequence += 2;
         NativeIpcBlock initBlock = new()
         {
             Magic = NativeIpcBlock.IpcMagic,
             Version = NativeIpcBlock.IpcVersion,
-            ConfigSequence = ++_configSequence,
+            ConfigSequence = _configSequence,
             TargetFpsDen = 1
         };
         _ipcStore.Write(in initBlock);
@@ -335,21 +364,21 @@ public sealed class NativeEngineService : INativeEngineService
             return;
         }
 
-        NativeIpcBlock block = _ipcStore.Read();
-        block.Magic = NativeIpcBlock.IpcMagic;
-        block.Version = NativeIpcBlock.IpcVersion;
-        block.TargetPid = targetPid;
-        block.TargetFpsNum = targetFps.Numerator;
-        block.TargetFpsDen = targetFps.Denominator == 0 ? 1u : targetFps.Denominator;
-        block.PacingMode = (uint)pacingMode;
-        block.Flags = (uint)flags;
-        if (resetOverlayOverrides)
+        _configSequence += 2;
+        if (_configSequence == 0)
         {
-            block.OverlayCommandSequence = 0;
-            block.OverlayVisible = 0;
+            _configSequence = 2;
         }
-        block.ConfigSequence = ++_configSequence;
-        _ipcStore.Write(in block);
+
+        NativeHostConfigPayload payload = new()
+        {
+            TargetPid = targetPid,
+            TargetFpsNum = targetFps.Numerator,
+            TargetFpsDen = targetFps.Denominator == 0 ? 1u : targetFps.Denominator,
+            PacingMode = (uint)pacingMode,
+            Flags = (uint)flags
+        };
+        _ipcStore.WriteHostConfig(_configSequence, in payload, resetOverlayOverrides);
     }
 
     private static long TryGetStartTimeUtcTicks(Process proc)
@@ -445,8 +474,15 @@ public sealed class NativeEngineService : INativeEngineService
             return false;
         }
 
+        string dllFileName = Path.GetFileName(fullDllPath);
+        if (IsModuleLoadedInProcess(pid, dllFileName))
+        {
+            _logger.Info("NativeEngine", $"Hook DLL '{dllFileName}' is already loaded in PID {pid}; skipping re-injection.");
+            return true;
+        }
+
         nint hProcess = OpenProcess(
-            ProcessCreateThread | ProcessQueryInformation | ProcessVmOperation | ProcessVmWrite | ProcessVmRead,
+            ProcessCreateThread | ProcessQueryInformation | ProcessVmOperation | ProcessVmWrite,
             false,
             pid);
         if (hProcess == 0)
@@ -461,9 +497,9 @@ public sealed class NativeEngineService : INativeEngineService
         bool shouldFreeRemoteMem = true;
         try
         {
-            if (IsWow64Process(hProcess, out bool isWow64) && isWow64)
+            if (!IsTargetX64Process(hProcess, out string archError))
             {
-                error = $"Target process (PID {pid}) is 32-bit (x86). Milestone 1 supports x64 games only.";
+                error = $"Target process (PID {pid}) is {archError}. ConsoleMode Pro supports x64 games only.";
                 return false;
             }
 
@@ -500,8 +536,21 @@ public sealed class NativeEngineService : INativeEngineService
             if (waitResult != WaitObject0)
             {
                 shouldFreeRemoteMem = false;
-                _logger.Warn("NativeEngine",
-                    $"Remote LoadLibraryW thread for PID {pid} timed out or returned status {waitResult}.");
+                error = $"Remote LoadLibraryW thread for PID {pid} timed out or returned status {waitResult}.";
+                _logger.Warn("NativeEngine", error);
+                return false;
+            }
+
+            // On x64, GetExitCodeThread truncates 64-bit HMODULEs to 32 bits, so verify module presence
+            // via Toolhelp32 snapshot when available (falling back to exit code != 0 only if snapshot fails).
+            if (!IsModuleLoadedInProcess(pid, dllFileName, out bool snapshotSucceeded))
+            {
+                if (snapshotSucceeded || !GetExitCodeThread(hThread, out uint exitCode) || exitCode == 0)
+                {
+                    error = $"Target process (PID {pid}) failed to load '{dllFileName}'. Check antivirus quarantine or anti-cheat restrictions.";
+                    _logger.Warn("NativeEngine", error);
+                    return false;
+                }
             }
 
             return true;
@@ -511,6 +560,93 @@ public sealed class NativeEngineService : INativeEngineService
             if (hThread != 0) CloseHandle(hThread);
             if (remoteMem != 0 && shouldFreeRemoteMem) VirtualFreeEx(hProcess, remoteMem, 0, MemRelease);
             CloseHandle(hProcess);
+        }
+    }
+
+    private static bool IsTargetX64Process(nint hProcess, out string archDescription)
+    {
+        archDescription = "not x64";
+        try
+        {
+            if (IsWow64Process2(hProcess, out ushort processMachine, out ushort nativeMachine))
+            {
+                if (processMachine == ImageFileMachineUnknown)
+                {
+                    if (nativeMachine == ImageFileMachineAmd64)
+                    {
+                        return true;
+                    }
+
+                    archDescription = $"native architecture 0x{nativeMachine:X4}";
+                    return false;
+                }
+
+                if (processMachine == ImageFileMachineAmd64)
+                {
+                    return true;
+                }
+
+                archDescription = processMachine == ImageFileMachineI386 ? "32-bit (x86)" : $"machine 0x{processMachine:X4}";
+                return false;
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Fall back to IsWow64Process on older Windows builds.
+        }
+
+        if (IsWow64Process(hProcess, out bool isWow64) && isWow64)
+        {
+            archDescription = "32-bit (x86)";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsModuleLoadedInProcess(uint pid, string moduleFileName) =>
+        IsModuleLoadedInProcess(pid, moduleFileName, out _);
+
+    private static bool IsModuleLoadedInProcess(uint pid, string moduleFileName, out bool snapshotSucceeded)
+    {
+        snapshotSucceeded = false;
+        if (string.IsNullOrWhiteSpace(moduleFileName))
+        {
+            return false;
+        }
+
+        nint snapshot = CreateToolhelp32Snapshot(Th32csSnapModule, pid);
+        if (snapshot == 0 || snapshot == InvalidHandleValue)
+        {
+            return false;
+        }
+
+        try
+        {
+            snapshotSucceeded = true;
+            var entry = new ModuleEntry32W
+            {
+                dwSize = (uint)Marshal.SizeOf<ModuleEntry32W>()
+            };
+
+            if (!Module32FirstW(snapshot, ref entry))
+            {
+                return false;
+            }
+
+            do
+            {
+                if (string.Equals(entry.szModule, moduleFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            } while (Module32NextW(snapshot, ref entry));
+
+            return false;
+        }
+        finally
+        {
+            CloseHandle(snapshot);
         }
     }
 
@@ -526,16 +662,21 @@ public sealed class NativeEngineService : INativeEngineService
         _ipcStore.Dispose();
     }
 
-    private sealed class MemoryMappedIpcStore : INativeIpcStore
+    private sealed unsafe class MemoryMappedIpcStore : INativeIpcStore
     {
-        private MemoryMappedFile? _mmf;
-        private MemoryMappedViewAccessor? _accessor;
+        // Grant full mapping access to SYSTEM, Administrators, and Interactive User, with a
+        // Medium Mandatory Integrity Label so standard-user (Medium IL) games can open and write
+        // telemetry/overlay commands even when ConsoleMode Pro runs elevated (High IL).
+        private const string SharedMemorySddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)S:(ML;;NW;;;ME)";
 
-        public bool IsInitialized => _accessor is not null;
+        private nint _mappingHandle;
+        private byte* _viewPtr;
+
+        public bool IsInitialized => _viewPtr != null;
 
         public bool TryInitialize(IAppLogger logger)
         {
-            if (_accessor is not null)
+            if (_viewPtr != null)
             {
                 return true;
             }
@@ -545,78 +686,193 @@ public sealed class NativeEngineService : INativeEngineService
                 return false;
             }
 
+            nint securityDescriptor = 0;
             try
             {
-                _mmf = MemoryMappedFile.CreateOrOpen(
-                    NativeIpcBlock.SharedMemoryName,
-                    Marshal.SizeOf<NativeIpcBlock>(),
-                    MemoryMappedFileAccess.ReadWrite);
-                _accessor = _mmf.CreateViewAccessor(0, Marshal.SizeOf<NativeIpcBlock>(), MemoryMappedFileAccess.ReadWrite);
+                uint size = (uint)sizeof(NativeIpcBlock);
+                nint hMap = 0;
+
+                if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        SharedMemorySddl,
+                        SddlRevision1,
+                        out securityDescriptor,
+                        out _))
+                {
+                    var sa = new SecurityAttributes
+                    {
+                        nLength = (uint)Marshal.SizeOf<SecurityAttributes>(),
+                        lpSecurityDescriptor = securityDescriptor,
+                        bInheritHandle = false
+                    };
+                    hMap = CreateFileMappingW(
+                        InvalidHandleValue,
+                        ref sa,
+                        PageReadWrite,
+                        0,
+                        size,
+                        NativeIpcBlock.SharedMemoryName);
+                }
+
+                if (hMap == 0)
+                {
+                    hMap = CreateFileMappingW(
+                        InvalidHandleValue,
+                        IntPtr.Zero,
+                        PageReadWrite,
+                        0,
+                        size,
+                        NativeIpcBlock.SharedMemoryName);
+                }
+
+                if (hMap == 0)
+                {
+                    logger.Error("NativeEngine", $"CreateFileMappingW failed (Win32 error {Marshal.GetLastWin32Error()}).");
+                    return false;
+                }
+
+                nint view = MapViewOfFile(hMap, FileMapAllAccess, 0, 0, size);
+                if (view == 0)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    CloseHandle(hMap);
+                    logger.Error("NativeEngine", $"MapViewOfFile failed (Win32 error {err}).");
+                    return false;
+                }
+
+                _mappingHandle = hMap;
+                _viewPtr = (byte*)view;
                 return true;
             }
             catch (Exception ex)
             {
                 logger.Error("NativeEngine", "Failed to create shared-memory IPC mapping.", ex);
-                _accessor?.Dispose();
-                _accessor = null;
-                _mmf?.Dispose();
-                _mmf = null;
+                Dispose();
                 return false;
+            }
+            finally
+            {
+                if (securityDescriptor != 0)
+                {
+                    LocalFree(securityDescriptor);
+                }
             }
         }
 
         public NativeIpcBlock Read()
         {
-            if (_accessor is null)
+            if (_viewPtr == null)
             {
                 return default;
             }
 
-            _accessor.Read(0, out NativeIpcBlock block);
-            return block;
+            return *(NativeIpcBlock*)_viewPtr;
         }
 
         public void Write(in NativeIpcBlock block)
         {
-            if (_accessor is null)
+            if (_viewPtr == null)
             {
                 return;
             }
 
-            NativeIpcBlock copy = block;
-            _accessor.Write(0, ref copy);
+            *(NativeIpcBlock*)_viewPtr = block;
+            Thread.MemoryBarrier();
+        }
+
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
+        {
+            if (_viewPtr == null)
+            {
+                return;
+            }
+
+            // Odd/even seqlock: publish odd sequence before mutating bytes 12..31,
+            // then publish even sequence afterward so C++ never latches torn rational FPS pairs
+            // and host writes never overwrite hook-owned telemetry (bytes 32..71, 96..139).
+            uint oddSeq = publishEvenSequence - 1u;
+            Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.ConfigSequenceOffset), oddSeq);
+            Thread.MemoryBarrier();
+
+            *(NativeHostConfigPayload*)(_viewPtr + NativeIpcBlock.HostConfigPayloadOffset) = payload;
+            if (resetOverlayOverrides)
+            {
+                Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.OverlayCommandSequenceOffset), 0u);
+                Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.OverlayVisibleOffset), 0u);
+            }
+
+            Thread.MemoryBarrier();
+            Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.ConfigSequenceOffset), publishEvenSequence);
         }
 
         public void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload)
         {
-            if (_accessor is null)
+            if (_viewPtr == null)
             {
                 return;
             }
 
-            NativeStabilityIpcPayload copy = payload;
-            _accessor.Write(NativeIpcBlock.StabilityPayloadOffset, ref copy);
+            *(NativeStabilityIpcPayload*)(_viewPtr + NativeIpcBlock.StabilityPayloadOffset) = payload;
+            Thread.MemoryBarrier();
         }
 
         public void Dispose()
         {
-            _accessor?.Dispose();
-            _accessor = null;
-            _mmf?.Dispose();
-            _mmf = null;
+            if (_viewPtr != null)
+            {
+                UnmapViewOfFile((nint)_viewPtr);
+                _viewPtr = null;
+            }
+
+            if (_mappingHandle != 0)
+            {
+                CloseHandle(_mappingHandle);
+                _mappingHandle = 0;
+            }
         }
     }
 
     private const uint ProcessCreateThread = 0x0002;
     private const uint ProcessVmOperation = 0x0008;
-    private const uint ProcessVmRead = 0x0010;
     private const uint ProcessVmWrite = 0x0020;
     private const uint ProcessQueryInformation = 0x0400;
     private const uint MemCommit = 0x1000;
     private const uint MemReserve = 0x2000;
     private const uint MemRelease = 0x8000;
     private const uint PageReadWrite = 0x04;
+    private const uint FileMapAllAccess = 0x000F001F;
+    private const uint SddlRevision1 = 1;
     private const uint WaitObject0 = 0x00000000;
+    private const uint Th32csSnapModule = 0x00000008;
+    private const ushort ImageFileMachineUnknown = 0x0000;
+    private const ushort ImageFileMachineI386 = 0x014C;
+    private const ushort ImageFileMachineAmd64 = 0x8664;
+    private static readonly nint InvalidHandleValue = new(-1);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public uint nLength;
+        public nint lpSecurityDescriptor;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool bInheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ModuleEntry32W
+    {
+        public uint dwSize;
+        public uint th32ModuleID;
+        public uint th32ProcessID;
+        public uint GlblcntUsage;
+        public uint ProccntUsage;
+        public nint modBaseAddr;
+        public uint modBaseSize;
+        public nint hModule;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szModule;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExePath;
+    }
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
@@ -624,6 +880,10 @@ public sealed class NativeEngineService : INativeEngineService
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWow64Process(nint hProcess, [MarshalAs(UnmanagedType.Bool)] out bool wow64Process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWow64Process2(nint hProcess, out ushort pProcessMachine, out ushort pNativeMachine);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint VirtualAllocEx(nint hProcess, nint lpAddress, nuint dwSize, uint flAllocationType, uint flProtect);
@@ -647,6 +907,62 @@ public sealed class NativeEngineService : INativeEngineService
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeThread(nint hThread, out uint lpExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Module32FirstW(nint hSnapshot, ref ModuleEntry32W lpme);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Module32NextW(nint hSnapshot, ref ModuleEntry32W lpme);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateFileMappingW(
+        nint hFile,
+        ref SecurityAttributes lpFileMappingAttributes,
+        uint flProtect,
+        uint dwMaximumSizeHigh,
+        uint dwMaximumSizeLow,
+        string lpName);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateFileMappingW(
+        nint hFile,
+        nint lpFileMappingAttributes,
+        uint flProtect,
+        uint dwMaximumSizeHigh,
+        uint dwMaximumSizeLow,
+        string lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint MapViewOfFile(
+        nint hFileMappingObject,
+        uint dwDesiredAccess,
+        uint dwFileOffsetHigh,
+        uint dwFileOffsetLow,
+        nuint dwNumberOfBytesToMap);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnmapViewOfFile(nint lpBaseAddress);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        string stringSecurityDescriptor,
+        uint stringSDRevision,
+        out nint securityDescriptor,
+        out uint securityDescriptorSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint LocalFree(nint hMem);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

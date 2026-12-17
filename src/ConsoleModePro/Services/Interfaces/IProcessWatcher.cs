@@ -6,6 +6,7 @@ public interface IProcessWatcher : IDisposable
 {
     event EventHandler<string>? ProfileProcessStarted;
     event EventHandler<string>? ProfileProcessExited;
+    event EventHandler<string>? ProfileProcessInstanceChanged;
 
     void UpdateWatchedExecutables(IEnumerable<string> exeNames);
     void Start();

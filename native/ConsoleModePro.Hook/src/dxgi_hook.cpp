@@ -58,6 +58,110 @@ std::atomic<uint64_t> g_dx12_registry_gen{1};
 thread_local bool t_in_internal_dx12_execute = false;
 thread_local ID3D12CommandQueue* t_last_observed_dx12_queue = nullptr;
 thread_local uint64_t t_last_observed_dx12_gen = 0;
+thread_local uint32_t t_dx12_exec_sample_counter = 0;
+
+// {6F24C6B1-8E65-43B8-9C07-4D87A4062011}
+constexpr GUID kSwapChainDestructionNotifierGuid =
+    { 0x6f24c6b1, 0x8e65, 0x43b8, { 0x9c, 0x07, 0x4d, 0x87, 0xa4, 0x06, 0x20, 0x11 } };
+// {91D8A41F-6B2C-4E19-B342-2E8A55C07B93}
+constexpr GUID kDx12QueueDestructionNotifierGuid =
+    { 0x91d8a41f, 0x6b2c, 0x4e19, { 0xb3, 0x42, 0x2e, 0x8a, 0x55, 0xc0, 0x7b, 0x93 } };
+
+class ComDestructionNotifier final : public IUnknown {
+public:
+    using CallbackFn = void(*)(uintptr_t);
+
+    ComDestructionNotifier(uintptr_t target, CallbackFn callback)
+        : target_(target), callback_(callback) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
+        if (ppvObject == nullptr) {
+            return E_POINTER;
+        }
+        if (riid == __uuidof(IUnknown)) {
+            *ppvObject = static_cast<IUnknown*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppvObject = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return ref_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG remaining = ref_count_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (remaining == 0) {
+            if (callback_ != nullptr && target_ != 0) {
+                callback_(target_);
+            }
+            delete this;
+        }
+        return remaining;
+    }
+
+private:
+    std::atomic<ULONG> ref_count_{1};
+    uintptr_t target_ = 0;
+    CallbackFn callback_ = nullptr;
+};
+
+void OnTrackedSwapChainDestroyed(uintptr_t swap_chain_ptr) {
+    auto* swap_chain = reinterpret_cast<IDXGISwapChain*>(swap_chain_ptr);
+    GlobalDx12QueueRegistry().UnregisterSwapChain(swap_chain_ptr);
+
+    HANDLE waitable_to_close = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_track_mutex);
+        auto it = g_tracked_swapchains.find(swap_chain);
+        if (it != g_tracked_swapchains.end()) {
+            waitable_to_close = it->second.waitable_handle;
+            g_tracked_swapchains.erase(it);
+            g_tracked_swapchain_count.store(g_tracked_swapchains.size(), std::memory_order_release);
+        }
+    }
+
+    if (waitable_to_close != nullptr) {
+        CloseHandle(waitable_to_close);
+    }
+}
+
+void OnDx12CommandQueueDestroyed(uintptr_t queue_ptr) {
+    GlobalDx12QueueRegistry().UnregisterCommandQueue(queue_ptr);
+    g_dx12_registry_gen.fetch_add(1, std::memory_order_release);
+}
+
+void AttachSwapChainDestructionNotifier(IDXGISwapChain* swap_chain) {
+    if (swap_chain == nullptr) {
+        return;
+    }
+    auto* notifier = new ComDestructionNotifier(
+        reinterpret_cast<uintptr_t>(swap_chain),
+        &OnTrackedSwapChainDestroyed);
+    swap_chain->SetPrivateDataInterface(kSwapChainDestructionNotifierGuid, notifier);
+    notifier->Release();
+}
+
+void AttachDx12QueueDestructionNotifier(ID3D12CommandQueue* queue) {
+    if (queue == nullptr) {
+        return;
+    }
+    IUnknown* existing = nullptr;
+    UINT data_size = sizeof(existing);
+    if (SUCCEEDED(queue->GetPrivateData(kDx12QueueDestructionNotifierGuid, &data_size, &existing)) &&
+        existing != nullptr) {
+        existing->Release();
+        return;
+    }
+
+    auto* notifier = new ComDestructionNotifier(
+        reinterpret_cast<uintptr_t>(queue),
+        &OnDx12CommandQueueDestroyed);
+    queue->SetPrivateDataInterface(kDx12QueueDestructionNotifierGuid, notifier);
+    notifier->Release();
+}
 
 bool IsFlipCompatibleFormat(DXGI_FORMAT fmt, bool& out_is_srgb) {
     out_is_srgb = false;
@@ -104,6 +208,8 @@ void TryRegisterD3D12SwapChainQueue(IDXGISwapChain* swap_chain, IUnknown* maybe_
         if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
             ID3D12Device* dev = nullptr;
             if (SUCCEEDED(queue->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) && dev != nullptr) {
+                AttachSwapChainDestructionNotifier(swap_chain);
+                AttachDx12QueueDestructionNotifier(queue);
                 GlobalDx12QueueRegistry().RegisterAuthoritativeSwapChainQueue(
                     reinterpret_cast<uintptr_t>(swap_chain),
                     reinterpret_cast<uintptr_t>(dev),
@@ -170,6 +276,8 @@ void TrackSwapChain(IDXGISwapChain* swap_chain, const policy::SwapChainUpgradeDe
     if (active_mask != 0u) {
         hook_runtime::AddActiveFlags(active_mask);
     }
+
+    AttachSwapChainDestructionNotifier(swap_chain);
 
     std::lock_guard<std::mutex> lock(g_track_mutex);
     auto it = g_tracked_swapchains.find(swap_chain);
@@ -323,10 +431,17 @@ void STDMETHODCALLTYPE HookedExecuteCommandLists(
         !t_in_internal_dx12_execute &&
         self != nullptr) {
         const uint64_t gen = g_dx12_registry_gen.load(std::memory_order_acquire);
-        if (t_last_observed_dx12_queue != self || t_last_observed_dx12_gen != gen) {
+        const bool should_sample =
+            (t_last_observed_dx12_queue != self) ||
+            (t_last_observed_dx12_gen != gen) ||
+            ((++t_dx12_exec_sample_counter & 63u) == 0u);
+        if (should_sample) {
             if (self->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
                 ID3D12Device* dev = nullptr;
                 if (SUCCEEDED(self->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) && dev != nullptr) {
+                    if (t_last_observed_dx12_queue != self || t_last_observed_dx12_gen != gen) {
+                        AttachDx12QueueDestructionNotifier(self);
+                    }
                     GlobalDx12QueueRegistry().ObserveExecuteCommandLists(
                         reinterpret_cast<uintptr_t>(dev),
                         reinterpret_cast<uintptr_t>(self),
