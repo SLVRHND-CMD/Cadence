@@ -58,16 +58,17 @@ public sealed class AppLoggerTests : IDisposable
     [Fact]
     public void Log_CapsRecentEntriesAtMaxRecentEntries()
     {
-        var logger = new AppLogger(_tempDir, retentionDays: 7, maxRecentEntries: 5);
+        var logger = new AppLogger(_tempDir, retentionDays: 7, maxRecentEntries: 10);
 
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 15; i++)
         {
             logger.Log(LogLevel.Warn, "Pacer", $"Entry {i}");
         }
 
         var recent = logger.GetRecentEntries();
-        Assert.Equal(5, recent.Count);
-        Assert.Equal(new[] { "Entry 3", "Entry 4", "Entry 5", "Entry 6", "Entry 7" },
+        Assert.Equal(10, recent.Count);
+        Assert.Equal(
+            Enumerable.Range(5, 10).Select(i => $"Entry {i}").ToArray(),
             recent.Select(e => e.Message).ToArray());
     }
 
