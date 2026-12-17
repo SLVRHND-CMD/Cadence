@@ -63,7 +63,7 @@ ConsoleModePro/
 │   └── tests/
 │       └── frame_pacer_tests.cpp        # C++20 unit tests (CTest, runs on Windows & Linux)
 ├── src/
-│   ├── ConsoleModePro/                  # .NET 8 WPF x64 App (UI, Tray, Orchestrator, Injector)
+│   ├── ConsoleModePro/                  # .NET 10 WPF x64 App (UI, Tray, Orchestrator, Injector)
 │   │   ├── Models/                      # AppConfig, GameProfile, DisplayCapabilities, RecoveryState
 │   │   ├── Services/
 │   │   │   ├── Interfaces/              # IDisplayService, INativeEngineService, IProcessWatcher, IVrrProvider, IConfigStore
@@ -77,7 +77,7 @@ ConsoleModePro/
 │   │   │   └── AppLogger.cs             # 7-day rotating diagnostic logger
 │   │   └── UI/                          # Dark-mode WPF MainWindow, AddGameDialog, TrayManager, DarkTheme
 │   └── ConsoleModePro.Tests/            # xUnit test suite (mocked hardware/injection interfaces)
-└── .github/workflows/ci.yml             # Windows (MSVC + .NET 8) & Linux (C++ core tests) CI
+└── .github/workflows/ci.yml             # Windows (MSVC + .NET 10) & Linux (C++ core tests) CI
 ```
 
 ---

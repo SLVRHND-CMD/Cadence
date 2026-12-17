@@ -7,6 +7,6 @@
 
 ## Architecture & Sync Rules
 - Keep `native/ConsoleModePro.Hook/include/consolemode/ipc_protocol.h` and `src/ConsoleModePro/Services/NativeIpcProtocol.cs` strictly binary-compatible (256-byte packed struct, 8-byte alignment, matching field offsets and magic `0x434D5031`).
-- Target `.NET 8` (`net8.0-windows`, x64) for the WPF app and **C++20** (MSVC x64) for `ConsoleModePro.Hook.x64.dll`.
+- Target `.NET 10` (`net10.0-windows`, x64) for the WPF app and **C++20** (MSVC x64) for `ConsoleModePro.Hook.x64.dll`.
 - Keep WinForms (`System.Windows.Forms` / `System.Drawing`) isolated to `src/ConsoleModePro/UI/TrayManager.cs` via namespace aliases (`Forms`, `Drawing`).
 - In WPF `.xaml.cs` files, explicitly alias `Application`, `MessageBox`, `Brush`, and `OpenFileDialog` to prevent `CS0104` collisions.
