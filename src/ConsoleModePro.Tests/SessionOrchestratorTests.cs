@@ -563,8 +563,8 @@ public sealed class SessionOrchestratorTests
 
         Assert.Equal(1, engine.ClearCalls);
         Assert.Empty(display.SetRefreshCalls);
-        Assert.Empty(vrr.SetCalls);
-        Assert.False(vrr.Enabled);
+        Assert.Equal([true], vrr.SetCalls);
+        Assert.True(vrr.Enabled);
         Assert.Null(store.Recovery);
     }
 
@@ -866,5 +866,17 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(new RationalFps(30, 1), engine.UpdateCalls[^1].Fps);
         Assert.Equal(NativePacingMode.BusyWait, engine.UpdateCalls[^1].Mode);
         Assert.Single(optimizer.ApplyCalls);
+    }
+
+    [Theory]
+    [InlineData(60, 60, true)]
+    [InlineData(60, 59, true)]
+    [InlineData(120, 119, true)]
+    [InlineData(240, 239, true)]
+    [InlineData(144, 60, false)]
+    [InlineData(120, 60, false)]
+    public void DisplayService_IsMatchingOrNtscAliasHz_HandlesNtscPairs(int requestedHz, int verifiedHz, bool expected)
+    {
+        Assert.Equal(expected, DisplayService.IsMatchingOrNtscAliasHz(requestedHz, verifiedHz));
     }
 }

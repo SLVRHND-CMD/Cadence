@@ -53,11 +53,22 @@ std::mutex g_vk_track_mutex;
 std::atomic<bool> g_hooked{false};
 std::atomic<bool> g_in_internal_vk_create{false};
 
+struct DeviceDispatch {
+    PFN_vkQueuePresentKHR queue_present = nullptr;
+    PFN_vkCreateSwapchainKHR create_swapchain = nullptr;
+    PFN_vkDestroySwapchainKHR destroy_swapchain = nullptr;
+    PFN_vkGetDeviceQueue get_device_queue = nullptr;
+    PFN_vkGetDeviceQueue2 get_device_queue2 = nullptr;
+    PFN_vkDestroyDevice destroy_device = nullptr;
+};
+
 std::unordered_map<VkInstance, uint32_t> g_instances;
 std::unordered_map<VkPhysicalDevice, VkInstance> g_physical_devices;
 std::unordered_map<VkSurfaceKHR, HWND> g_surfaces;
 std::unordered_map<VkDevice, DeviceTrack> g_devices;
 std::unordered_map<VkSwapchainKHR, SwapchainTrack> g_swapchains;
+std::unordered_map<VkDevice, DeviceDispatch> g_device_dispatch;
+std::unordered_map<VkQueue, VkDevice> g_queue_to_device;
 
 // Loader exports (vulkan-1.dll)
 PFN_vkQueuePresentKHR g_orig_vk_queue_present = nullptr;
@@ -443,11 +454,36 @@ void VKAPI_CALL HookedVkDestroyDevice(
                     ++it;
                 }
             }
+            for (auto q_it = g_queue_to_device.begin(); q_it != g_queue_to_device.end();) {
+                if (q_it->second == device) {
+                    q_it = g_queue_to_device.erase(q_it);
+                } else {
+                    ++q_it;
+                }
+            }
+            g_device_dispatch.erase(device);
         }
         overlay::OnVulkanDeviceDestroying(device);
     }
 
     g_orig_vk_destroy_device(device, pAllocator);
+}
+
+void RecordDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex, VkQueue queue) {
+    if (queue == VK_NULL_HANDLE || g_in_internal_vk_create.load(std::memory_order_acquire)) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+    g_queue_to_device[queue] = device;
+    if (queueIndex == 0u) {
+        auto it = g_devices.find(device);
+        if (it != g_devices.end() &&
+            queueFamilyIndex == it->second.graphics_queue_family &&
+            it->second.graphics_queue == VK_NULL_HANDLE) {
+            it->second.graphics_queue = queue;
+        }
+    }
 }
 
 void VKAPI_CALL HookedVkGetDeviceQueue(
@@ -456,15 +492,8 @@ void VKAPI_CALL HookedVkGetDeviceQueue(
     uint32_t queueIndex,
     VkQueue* pQueue) {
     g_orig_vk_get_device_queue(device, queueFamilyIndex, queueIndex, pQueue);
-    if (pQueue != nullptr && *pQueue != VK_NULL_HANDLE && queueIndex == 0u &&
-        !g_in_internal_vk_create.load(std::memory_order_acquire)) {
-        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
-        auto it = g_devices.find(device);
-        if (it != g_devices.end() &&
-            queueFamilyIndex == it->second.graphics_queue_family &&
-            it->second.graphics_queue == VK_NULL_HANDLE) {
-            it->second.graphics_queue = *pQueue;
-        }
+    if (pQueue != nullptr) {
+        RecordDeviceQueue(device, queueFamilyIndex, queueIndex, *pQueue);
     }
 }
 
@@ -473,15 +502,8 @@ void VKAPI_CALL HookedVkGetDeviceQueue2(
     const VkDeviceQueueInfo2* pQueueInfo,
     VkQueue* pQueue) {
     g_orig_vk_get_device_queue2(device, pQueueInfo, pQueue);
-    if (pQueueInfo != nullptr && pQueue != nullptr && *pQueue != VK_NULL_HANDLE &&
-        pQueueInfo->queueIndex == 0u && !g_in_internal_vk_create.load(std::memory_order_acquire)) {
-        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
-        auto it = g_devices.find(device);
-        if (it != g_devices.end() &&
-            pQueueInfo->queueFamilyIndex == it->second.graphics_queue_family &&
-            it->second.graphics_queue == VK_NULL_HANDLE) {
-            it->second.graphics_queue = *pQueue;
-        }
+    if (pQueueInfo != nullptr && pQueue != nullptr) {
+        RecordDeviceQueue(device, pQueueInfo->queueFamilyIndex, pQueueInfo->queueIndex, *pQueue);
     }
 }
 
@@ -527,47 +549,181 @@ VkResult VKAPI_CALL HookedIcdQueuePresentKHR(
     return HandleVkQueuePresent(queue, pPresentInfo, g_orig_icd_queue_present);
 }
 
+VkResult VKAPI_CALL DispatchVkCreateSwapchainKHR(
+    VkDevice device,
+    const VkSwapchainCreateInfoKHR* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkSwapchainKHR* pSwapchain) {
+    PFN_vkCreateSwapchainKHR orig_fn = g_orig_vk_create_swapchain;
+    {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        auto it = g_device_dispatch.find(device);
+        if (it != g_device_dispatch.end() && it->second.create_swapchain != nullptr) {
+            orig_fn = it->second.create_swapchain;
+        }
+    }
+    return HandleVkCreateSwapchain(device, pCreateInfo, pAllocator, pSwapchain, orig_fn);
+}
+
+void VKAPI_CALL DispatchVkDestroySwapchainKHR(
+    VkDevice device,
+    VkSwapchainKHR swapchain,
+    const VkAllocationCallbacks* pAllocator) {
+    PFN_vkDestroySwapchainKHR orig_fn = g_orig_vk_destroy_swapchain;
+    {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        auto it = g_device_dispatch.find(device);
+        if (it != g_device_dispatch.end() && it->second.destroy_swapchain != nullptr) {
+            orig_fn = it->second.destroy_swapchain;
+        }
+    }
+    HandleVkDestroySwapchain(device, swapchain, pAllocator, orig_fn);
+}
+
+VkResult VKAPI_CALL DispatchVkQueuePresentKHR(
+    VkQueue queue,
+    const VkPresentInfoKHR* pPresentInfo) {
+    PFN_vkQueuePresentKHR orig_fn = g_orig_vk_queue_present;
+    {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        VkDevice device = VK_NULL_HANDLE;
+        auto q_it = g_queue_to_device.find(queue);
+        if (q_it != g_queue_to_device.end()) {
+            device = q_it->second;
+        } else if (pPresentInfo != nullptr &&
+                   pPresentInfo->swapchainCount > 0 &&
+                   pPresentInfo->pSwapchains != nullptr) {
+            auto sc_it = g_swapchains.find(pPresentInfo->pSwapchains[0]);
+            if (sc_it != g_swapchains.end()) {
+                device = sc_it->second.device;
+            }
+        }
+        if (device != VK_NULL_HANDLE) {
+            auto d_it = g_device_dispatch.find(device);
+            if (d_it != g_device_dispatch.end() && d_it->second.queue_present != nullptr) {
+                orig_fn = d_it->second.queue_present;
+            }
+        }
+    }
+    return HandleVkQueuePresent(queue, pPresentInfo, orig_fn);
+}
+
+void VKAPI_CALL DispatchVkGetDeviceQueue(
+    VkDevice device,
+    uint32_t queueFamilyIndex,
+    uint32_t queueIndex,
+    VkQueue* pQueue) {
+    PFN_vkGetDeviceQueue orig_fn = g_orig_vk_get_device_queue;
+    {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        auto it = g_device_dispatch.find(device);
+        if (it != g_device_dispatch.end() && it->second.get_device_queue != nullptr) {
+            orig_fn = it->second.get_device_queue;
+        }
+    }
+    if (orig_fn != nullptr) {
+        orig_fn(device, queueFamilyIndex, queueIndex, pQueue);
+    }
+    if (pQueue != nullptr) {
+        RecordDeviceQueue(device, queueFamilyIndex, queueIndex, *pQueue);
+    }
+}
+
+void VKAPI_CALL DispatchVkGetDeviceQueue2(
+    VkDevice device,
+    const VkDeviceQueueInfo2* pQueueInfo,
+    VkQueue* pQueue) {
+    PFN_vkGetDeviceQueue2 orig_fn = g_orig_vk_get_device_queue2;
+    {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        auto it = g_device_dispatch.find(device);
+        if (it != g_device_dispatch.end() && it->second.get_device_queue2 != nullptr) {
+            orig_fn = it->second.get_device_queue2;
+        }
+    }
+    if (orig_fn != nullptr) {
+        orig_fn(device, pQueueInfo, pQueue);
+    }
+    if (pQueueInfo != nullptr && pQueue != nullptr) {
+        RecordDeviceQueue(device, pQueueInfo->queueFamilyIndex, pQueueInfo->queueIndex, *pQueue);
+    }
+}
+
+void VKAPI_CALL DispatchVkDestroyDevice(
+    VkDevice device,
+    const VkAllocationCallbacks* pAllocator) {
+    PFN_vkDestroyDevice orig_fn = g_orig_vk_destroy_device;
+    if (!g_in_internal_vk_create.load(std::memory_order_acquire)) {
+        {
+            std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+            auto d_it = g_device_dispatch.find(device);
+            if (d_it != g_device_dispatch.end() && d_it->second.destroy_device != nullptr) {
+                orig_fn = d_it->second.destroy_device;
+            }
+            g_devices.erase(device);
+            for (auto it = g_swapchains.begin(); it != g_swapchains.end();) {
+                if (it->second.device == device) {
+                    it = g_swapchains.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            for (auto q_it = g_queue_to_device.begin(); q_it != g_queue_to_device.end();) {
+                if (q_it->second == device) {
+                    q_it = g_queue_to_device.erase(q_it);
+                } else {
+                    ++q_it;
+                }
+            }
+            g_device_dispatch.erase(device);
+        }
+        overlay::OnVulkanDeviceDestroying(device);
+    }
+    if (orig_fn != nullptr) {
+        orig_fn(device, pAllocator);
+    }
+}
+
 PFN_vkVoidFunction VKAPI_CALL HookedVkGetInstanceProcAddr(VkInstance instance, const char* pName) {
     return g_orig_vk_get_instance_proc_addr(instance, pName);
 }
 
 PFN_vkVoidFunction VKAPI_CALL HookedVkGetDeviceProcAddr(VkDevice device, const char* pName) {
     PFN_vkVoidFunction fn = g_orig_vk_get_device_proc_addr(device, pName);
-    if (fn == nullptr || pName == nullptr || g_in_internal_vk_create.load(std::memory_order_acquire)) {
+    if (fn == nullptr || pName == nullptr || device == VK_NULL_HANDLE ||
+        g_in_internal_vk_create.load(std::memory_order_acquire)) {
         return fn;
     }
 
-    void* target = reinterpret_cast<void*>(fn);
     if (std::strcmp(pName, "vkQueuePresentKHR") == 0) {
-        if (target != g_loader_queue_present_addr &&
-            target != reinterpret_cast<void*>(&HookedVkQueuePresentKHR) &&
-            target != reinterpret_cast<void*>(&HookedIcdQueuePresentKHR) &&
-            g_orig_icd_queue_present == nullptr) {
-            hook_runtime::CreateAndEnableHook(
-                target,
-                reinterpret_cast<void*>(&HookedIcdQueuePresentKHR),
-                reinterpret_cast<void**>(&g_orig_icd_queue_present));
-        }
-    } else if (std::strcmp(pName, "vkCreateSwapchainKHR") == 0) {
-        if (target != g_loader_create_swapchain_addr &&
-            target != reinterpret_cast<void*>(&HookedVkCreateSwapchainKHR) &&
-            target != reinterpret_cast<void*>(&HookedIcdCreateSwapchainKHR) &&
-            g_orig_icd_create_swapchain == nullptr) {
-            hook_runtime::CreateAndEnableHook(
-                target,
-                reinterpret_cast<void*>(&HookedIcdCreateSwapchainKHR),
-                reinterpret_cast<void**>(&g_orig_icd_create_swapchain));
-        }
-    } else if (std::strcmp(pName, "vkDestroySwapchainKHR") == 0) {
-        if (target != g_loader_destroy_swapchain_addr &&
-            target != reinterpret_cast<void*>(&HookedVkDestroySwapchainKHR) &&
-            target != reinterpret_cast<void*>(&HookedIcdDestroySwapchainKHR) &&
-            g_orig_icd_destroy_swapchain == nullptr) {
-            hook_runtime::CreateAndEnableHook(
-                target,
-                reinterpret_cast<void*>(&HookedIcdDestroySwapchainKHR),
-                reinterpret_cast<void**>(&g_orig_icd_destroy_swapchain));
-        }
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        g_device_dispatch[device].queue_present = reinterpret_cast<PFN_vkQueuePresentKHR>(fn);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DispatchVkQueuePresentKHR);
+    }
+    if (std::strcmp(pName, "vkCreateSwapchainKHR") == 0) {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        g_device_dispatch[device].create_swapchain = reinterpret_cast<PFN_vkCreateSwapchainKHR>(fn);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DispatchVkCreateSwapchainKHR);
+    }
+    if (std::strcmp(pName, "vkDestroySwapchainKHR") == 0) {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        g_device_dispatch[device].destroy_swapchain = reinterpret_cast<PFN_vkDestroySwapchainKHR>(fn);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DispatchVkDestroySwapchainKHR);
+    }
+    if (std::strcmp(pName, "vkGetDeviceQueue") == 0) {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        g_device_dispatch[device].get_device_queue = reinterpret_cast<PFN_vkGetDeviceQueue>(fn);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DispatchVkGetDeviceQueue);
+    }
+    if (std::strcmp(pName, "vkGetDeviceQueue2") == 0) {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        g_device_dispatch[device].get_device_queue2 = reinterpret_cast<PFN_vkGetDeviceQueue2>(fn);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DispatchVkGetDeviceQueue2);
+    }
+    if (std::strcmp(pName, "vkDestroyDevice") == 0) {
+        std::lock_guard<std::mutex> lock(g_vk_track_mutex);
+        g_device_dispatch[device].destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(fn);
+        return reinterpret_cast<PFN_vkVoidFunction>(&DispatchVkDestroyDevice);
     }
 
     return fn;

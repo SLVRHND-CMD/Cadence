@@ -61,8 +61,54 @@ public sealed class SessionOrchestrator : IDisposable
         _processWatcher.ProfileProcessInstanceChanged += OnWatchedProcessInstanceChanged;
     }
 
-    private static DateTime GetDefaultBootTimestampUtc() =>
-        DateTime.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+    private static DateTime GetDefaultBootTimestampUtc()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                // SystemTimeOfDayInformation (class 3) returns the kernel BootTime FILETIME
+                // which remains invariant across S3 Sleep and S4 Hibernate (unlike TickCount64).
+                var info = new SystemTimeOfDayInformation();
+                int status = NtQuerySystemInformation(
+                    SystemTimeOfDayInformationClass,
+                    ref info,
+                    System.Runtime.InteropServices.Marshal.SizeOf<SystemTimeOfDayInformation>(),
+                    out _);
+                if (status == 0 && info.BootTime > 0)
+                {
+                    return DateTime.FromFileTimeUtc(info.BootTime);
+                }
+            }
+            catch
+            {
+                // Fall back to TickCount64 estimate below.
+            }
+        }
+
+        return DateTime.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+    }
+
+    private const int SystemTimeOfDayInformationClass = 3;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct SystemTimeOfDayInformation
+    {
+        public long BootTime;
+        public long CurrentTime;
+        public long TimeZoneBias;
+        public uint TimeZoneId;
+        public uint Reserved;
+        public ulong BootTimeBias;
+        public ulong SleepTimeBias;
+    }
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    private static extern int NtQuerySystemInformation(
+        int systemInformationClass,
+        ref SystemTimeOfDayInformation systemInformation,
+        int systemInformationLength,
+        out int returnLength);
 
     public event Action<SessionState, string>? StateChanged;
 
@@ -147,21 +193,21 @@ public sealed class SessionOrchestrator : IDisposable
             _nativeEngine.ClearActiveConfig();
         }
 
+        bool isFromPreviousBoot = false;
         if (recovery.BootTimestampUtc.HasValue)
         {
             DateTime currentBootUtc = _bootTimestampProvider();
             if (Math.Abs((currentBootUtc - recovery.BootTimestampUtc.Value).TotalSeconds) > 60.0)
             {
+                isFromPreviousBoot = true;
                 _logger.Warn(
                     "Orchestrator",
-                    $"Skipping hardware recovery for '{recovery.ActiveExeName}': recovery state is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}). Clearing stale recovery file.");
-                _configStore.ClearRecoveryState();
-                return;
+                    $"Recovery state for '{recovery.ActiveExeName}' is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}); skipping refresh-rate switch while still restoring persistent GPU VRR state if needed.");
             }
         }
 
         bool displayRestored = true;
-        if (recovery.RefreshRateWasChanged && recovery.OriginalRefreshRateHz > 0)
+        if (!isFromPreviousBoot && recovery.RefreshRateWasChanged && recovery.OriginalRefreshRateHz > 0)
         {
             DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
             if (!string.IsNullOrWhiteSpace(recovery.DisplayDeviceName) &&
@@ -172,12 +218,15 @@ public sealed class SessionOrchestrator : IDisposable
                     "Orchestrator",
                     $"Skipping refresh-rate recovery for '{recovery.ActiveExeName}': primary display changed from '{recovery.DisplayDeviceName}' to '{caps.DeviceName}'.");
             }
-            else if (!recovery.AppliedRefreshRateHz.HasValue || caps.CurrentRefreshRateHz == recovery.AppliedRefreshRateHz.Value)
+            else if (!recovery.AppliedRefreshRateHz.HasValue ||
+                     DisplayService.IsMatchingOrNtscAliasHz(recovery.AppliedRefreshRateHz.Value, caps.CurrentRefreshRateHz))
             {
                 displayRestored = _displayService.SetRefreshRate(recovery.OriginalRefreshRateHz);
             }
         }
 
+        // Hardware VRR settings (NVAPI / ADLX) persist across OS reboots, so restore them even
+        // when the recovery file came from a previous boot session.
         if (recovery.VrrWasChanged && _vrrProvider.IsSupported)
         {
             _vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled);
@@ -266,6 +315,21 @@ public sealed class SessionOrchestrator : IDisposable
                     recovery.AppliedRefreshRateHz = null;
                     _configStore.SaveRecoveryStateAtomic(recovery);
                     _logger.Warn("Orchestrator", $"Could not switch display to {targetHz.Value}Hz; continuing with native frame pacing.");
+                }
+                else
+                {
+                    // Re-query live display timing after switching Hz so NTSC TVs reporting nominal 60/120Hz
+                    // but running 59.94/119.88Hz get exact rational pacing (59.94 / 39.96 / 29.97 FPS).
+                    DisplayCapabilities postSwitchCaps = _displayService.GetPrimaryDisplayCapabilities();
+                    RationalFps exactPostFps = postSwitchCaps.GetTargetRationalFps(
+                        profile.TargetFpsMode,
+                        profile.CustomTargetFps,
+                        postSwitchCaps.CurrentRefreshRateHz > 0 ? postSwitchCaps.CurrentRefreshRateHz : targetHz);
+                    if (exactPostFps != rationalFps)
+                    {
+                        rationalFps = exactPostFps;
+                        _nativeEngine.UpdateActiveConfig(rationalFps, profile.PacingMode, flags);
+                    }
                 }
             }
 

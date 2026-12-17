@@ -249,15 +249,26 @@ bool PollControllerChord() {
         return false;
     }
 
+    constexpr uint64_t kDisconnectedRetryMs = 2500u;
+    static std::array<uint64_t, 4> next_retry_ms{ 0, 0, 0, 0 };
+    const uint64_t now_ms = GetTickCount64();
+
     for (DWORD i = 0; i < 4; ++i) {
+        if (next_retry_ms[i] != 0 && now_ms < next_retry_ms[i]) {
+            continue;
+        }
+
         XInputStateExRaw state{};
         if (g_xinput_get_state(i, &state) == ERROR_SUCCESS) {
+            next_retry_ms[i] = 0;
             const WORD b = state.gamepad.buttons;
             const bool guide_a = (b & kGamepadGuide) == kGamepadGuide && (b & kGamepadA) == kGamepadA;
             const bool lb_rb_back = (b & (kGamepadLB | kGamepadRB | kGamepadBack)) == (kGamepadLB | kGamepadRB | kGamepadBack);
             if (guide_a || lb_rb_back) {
                 return true;
             }
+        } else {
+            next_retry_ms[i] = now_ms + kDisconnectedRetryMs;
         }
     }
     return false;
