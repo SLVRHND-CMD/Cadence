@@ -8,16 +8,14 @@ namespace ConsoleModePro.UI;
 public sealed class TrayManager : IDisposable
 {
     private readonly Forms.NotifyIcon _notifyIcon;
+    private readonly Forms.ContextMenuStrip _contextMenu;
     private readonly Forms.ToolStripMenuItem _openMenuItem;
     private readonly Forms.ToolStripMenuItem _deactivateMenuItem;
     private readonly Forms.ToolStripMenuItem _openLogsMenuItem;
     private readonly Forms.ToolStripMenuItem _exitMenuItem;
     private readonly Drawing.Icon _idleIcon;
-    private readonly nint _idleHIcon;
     private readonly Drawing.Icon _activeIcon;
-    private readonly nint _activeHIcon;
     private readonly Drawing.Icon _warningIcon;
-    private readonly nint _warningHIcon;
     private bool _disposed;
 
     public TrayManager(
@@ -26,9 +24,9 @@ public sealed class TrayManager : IDisposable
         Action onOpenLogsRequested,
         Action onExitRequested)
     {
-        (_idleIcon, _idleHIcon) = CreateProgrammaticIcon(Drawing.Color.FromArgb(59, 130, 246));
-        (_activeIcon, _activeHIcon) = CreateProgrammaticIcon(Drawing.Color.FromArgb(16, 185, 129));
-        (_warningIcon, _warningHIcon) = CreateProgrammaticIcon(Drawing.Color.FromArgb(245, 158, 11));
+        _idleIcon = CreateProgrammaticIcon(Drawing.Color.FromArgb(59, 130, 246));
+        _activeIcon = CreateProgrammaticIcon(Drawing.Color.FromArgb(16, 185, 129));
+        _warningIcon = CreateProgrammaticIcon(Drawing.Color.FromArgb(245, 158, 11));
 
         _openMenuItem = new Forms.ToolStripMenuItem("Open ConsoleMode Pro");
         _openMenuItem.Click += (_, _) => onOpenRequested();
@@ -45,18 +43,18 @@ public sealed class TrayManager : IDisposable
         _exitMenuItem = new Forms.ToolStripMenuItem("Exit");
         _exitMenuItem.Click += (_, _) => onExitRequested();
 
-        var contextMenu = new Forms.ContextMenuStrip();
-        contextMenu.Items.Add(_openMenuItem);
-        contextMenu.Items.Add(_deactivateMenuItem);
-        contextMenu.Items.Add(_openLogsMenuItem);
-        contextMenu.Items.Add(new Forms.ToolStripSeparator());
-        contextMenu.Items.Add(_exitMenuItem);
+        _contextMenu = new Forms.ContextMenuStrip();
+        _contextMenu.Items.Add(_openMenuItem);
+        _contextMenu.Items.Add(_deactivateMenuItem);
+        _contextMenu.Items.Add(_openLogsMenuItem);
+        _contextMenu.Items.Add(new Forms.ToolStripSeparator());
+        _contextMenu.Items.Add(_exitMenuItem);
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _idleIcon,
             Text = "ConsoleMode Pro - Ready",
-            ContextMenuStrip = contextMenu,
+            ContextMenuStrip = _contextMenu,
             Visible = true
         };
         _notifyIcon.DoubleClick += (_, _) => onOpenRequested();
@@ -113,26 +111,13 @@ public sealed class TrayManager : IDisposable
         _disposed = true;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
+        _contextMenu.Dispose();
         _idleIcon.Dispose();
         _activeIcon.Dispose();
         _warningIcon.Dispose();
-        if (_idleHIcon != 0)
-        {
-            DestroyIcon(_idleHIcon);
-        }
-
-        if (_activeHIcon != 0)
-        {
-            DestroyIcon(_activeHIcon);
-        }
-
-        if (_warningHIcon != 0)
-        {
-            DestroyIcon(_warningHIcon);
-        }
     }
 
-    private static (Drawing.Icon Icon, nint Handle) CreateProgrammaticIcon(Drawing.Color ringColor)
+    private static Drawing.Icon CreateProgrammaticIcon(Drawing.Color ringColor)
     {
         using var bitmap = new Drawing.Bitmap(32, 32);
         using var g = Drawing.Graphics.FromImage(bitmap);
@@ -144,18 +129,24 @@ public sealed class TrayManager : IDisposable
         g.FillEllipse(bgBrush, 2, 2, 28, 28);
         g.DrawEllipse(accentPen, 2, 2, 28, 28);
 
-        using var font = new Drawing.Font("Segoe UI", 10.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Point);
+        using var font = new Drawing.Font("Segoe UI", 8.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Point);
         using var textBrush = new Drawing.SolidBrush(Drawing.Color.White);
         using var format = new Drawing.StringFormat
         {
             Alignment = Drawing.StringAlignment.Center,
             LineAlignment = Drawing.StringAlignment.Center
         };
-        g.DrawString("40", font, textBrush, new Drawing.RectangleF(0, 1, 32, 31), format);
+        g.DrawString("CM", font, textBrush, new Drawing.RectangleF(0, 1, 32, 31), format);
 
         nint hIcon = bitmap.GetHicon();
-        Drawing.Icon icon = (Drawing.Icon)Drawing.Icon.FromHandle(hIcon).Clone();
-        return (icon, hIcon);
+        try
+        {
+            return (Drawing.Icon)Drawing.Icon.FromHandle(hIcon).Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
     }
 
     [DllImport("user32.dll", SetLastError = true)]

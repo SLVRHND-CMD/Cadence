@@ -61,7 +61,6 @@ $publishArgs = @(
     "--self-contained", "true",
     "-p:PublishSingleFile=true",
     "-p:IncludeNativeLibrariesForSelfExtract=true",
-    "-p:EnableCompressionInSingleFile=true",
     "-p:PublishReadyToRun=true",
     "-p:DebugType=none",
     "-p:DebugSymbols=false",

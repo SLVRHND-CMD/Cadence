@@ -79,7 +79,6 @@ jobs:
             --self-contained true `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
             -p:PublishReadyToRun=true `
             -p:DebugType=none `
             -p:DebugSymbols=false `
@@ -138,14 +137,20 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $zipPath = "dist\ConsoleModePro-$tag-win-x64.zip"
           $sumsPath = "dist\SHA256SUMS.txt"
+          $notesPath = "docs\release-notes\$tag.md"
 
           $releaseArgs = @(
             "release", "create", $tag,
             $zipPath,
             $sumsPath,
-            "--title", "ConsoleMode Pro $tag",
-            "--generate-notes"
+            "--title", "ConsoleMode Pro $tag"
           )
+
+          if (Test-Path -LiteralPath $notesPath) {
+            $releaseArgs += @("--notes-file", $notesPath)
+          } else {
+            $releaseArgs += "--generate-notes"
+          }
 
           if ($tag.Contains("-")) {
             $releaseArgs += "--prerelease"

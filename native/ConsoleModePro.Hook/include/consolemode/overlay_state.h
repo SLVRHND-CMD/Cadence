@@ -17,7 +17,7 @@ struct StabilityOverlaySnapshot {
 
 class OverlayState {
 public:
-    static constexpr size_t kHistoryCapacity = 90;
+    static constexpr size_t kHistoryCapacity = 240;
 
     void PushFrameTimeMs(float ms);
     size_t CopyHistoryOrdered(float* out, size_t max_count) const;

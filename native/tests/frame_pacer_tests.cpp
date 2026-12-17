@@ -194,19 +194,28 @@ void TestOverlayState() {
 
     OverlayState state;
 
-    // 1. Ring buffer wrap-around and ordering (push 100 values: 1..100, expect last 90: 11..100)
-    for (int i = 1; i <= 100; ++i) {
+    // 1. Ring buffer wrap-around and ordering (push 250 values: 1..250, expect last 240: 11..250)
+    for (int i = 1; i <= 250; ++i) {
         state.PushFrameTimeMs(static_cast<float>(i));
     }
 
     std::array<float, OverlayState::kHistoryCapacity> out{};
     const size_t count = state.CopyHistoryOrdered(out.data(), out.size());
-    Expect(count == OverlayState::kHistoryCapacity, "Ring buffer filled to 90");
+    Expect(count == OverlayState::kHistoryCapacity, "Ring buffer filled to 240");
     Expect(std::abs(out[0] - 11.0f) < 0.01f, "Oldest sample is 11 after wrap");
-    Expect(std::abs(out[89] - 100.0f) < 0.01f, "Newest sample is 100 after wrap");
-    Expect(std::abs(state.AvgMs() - 55.5f) < 0.01f, "Average is 55.5ms");
-    Expect(std::abs(state.MaxMs() - 100.0f) < 0.01f, "Max is 100ms");
-    Expect(state.P99Ms() >= 99.0f && state.P99Ms() <= 100.0f, "P99 is 99-100ms");
+    Expect(std::abs(out[239] - 250.0f) < 0.01f, "Newest sample is 250 after wrap");
+    Expect(std::abs(state.AvgMs() - 130.5f) < 0.01f, "Average is 130.5ms");
+    Expect(std::abs(state.MaxMs() - 250.0f) < 0.01f, "Max is 250ms");
+    Expect(state.P99Ms() >= 247.0f && state.P99Ms() <= 249.0f, "P99 is 247-249ms");
+
+    // 1b. P99 is distinct from a single worst outlier Max across 240 frames
+    OverlayState p99_state;
+    for (int i = 0; i < 239; ++i) {
+        p99_state.PushFrameTimeMs(16.6f);
+    }
+    p99_state.PushFrameTimeMs(95.0f);
+    Expect(p99_state.MaxMs() > 90.0f, "Max captures single 95ms spike");
+    Expect(p99_state.P99Ms() < 20.0f, "P99 ignores single 1-in-240 outlier");
 
     // 2. Rising-edge toggle debounce
     Expect(!state.IsMenuOpen(), "Menu starts closed");

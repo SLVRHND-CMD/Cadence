@@ -32,18 +32,17 @@ if(WIN32)
     FetchContent_Declare(
         minhook
         GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
-        GIT_TAG v1.3.4
+        GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
     )
     FetchContent_Declare(
         imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
-        GIT_TAG v1.91.9b
+        GIT_TAG f5befd2d29e66809cd1110a152e375a7f1981f06 # v1.91.9b
     )
     FetchContent_Declare(
         vulkan_headers
         GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
-        GIT_TAG v1.3.296
-        GIT_SHALLOW TRUE
+        GIT_TAG 29f979ee5aa58b7b005f805ea8df7a855c39ff37 # v1.3.296
     )
     FetchContent_Declare(
         nvapi
@@ -53,8 +52,7 @@ if(WIN32)
     FetchContent_Declare(
         adlx
         GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/ADLX.git
-        GIT_TAG v2.0
-        GIT_SHALLOW TRUE
+        GIT_TAG 1ca2dd42f1df8cbd045489b7a20013a07692a446 # v2.0
     )
     FetchContent_MakeAvailable(minhook imgui vulkan_headers nvapi adlx)
 
@@ -103,6 +101,7 @@ if(WIN32)
         native/ConsoleModePro.Hook/src/opengl_hook.cpp
         native/ConsoleModePro.Hook/src/vulkan_hook.cpp
         native/ConsoleModePro.Hook/src/overlay_renderer.cpp
+        native/ConsoleModePro.Hook/version.rc
     )
     set_target_properties(ConsoleModeProHook PROPERTIES
         OUTPUT_NAME "ConsoleModePro.Hook.x64"
@@ -135,6 +134,7 @@ if(WIN32)
         native/ConsoleModePro.Drivers/src/nvapi_vrr_backend.cpp
         native/ConsoleModePro.Drivers/src/adlx_vrr_backend.cpp
         native/ConsoleModePro.Drivers/src/drivers_exports.cpp
+        native/ConsoleModePro.Drivers/version.rc
     )
     set_target_properties(ConsoleModeProDrivers PROPERTIES
         OUTPUT_NAME "ConsoleModePro.Drivers.x64"
