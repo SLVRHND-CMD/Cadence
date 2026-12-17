@@ -768,13 +768,13 @@ public sealed class SessionOrchestratorTests
         Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
         Assert.Equal(SessionState.ActiveManual, orchestrator.State);
         Assert.Contains("manual_game.exe", watcher.Watched, StringComparer.OrdinalIgnoreCase);
-        Assert.Equal(120, display.CurrentHz);
+        Assert.Equal(120, display.Caps.CurrentRefreshRateHz);
         Assert.False(vrr.Enabled);
 
         watcher.TriggerExit("manual_game.exe");
 
         Assert.Equal(SessionState.Idle, orchestrator.State);
-        Assert.Equal(144, display.CurrentHz);
+        Assert.Equal(144, display.Caps.CurrentRefreshRateHz);
         Assert.True(vrr.Enabled);
         Assert.Null(store.Recovery);
         Assert.DoesNotContain("manual_game.exe", watcher.Watched, StringComparer.OrdinalIgnoreCase);
@@ -845,7 +845,7 @@ public sealed class SessionOrchestratorTests
             IpcInitialized: true,
             HookedPid: 1234,
             DetectedApi: NativeGraphicsApi.DirectX12,
-            AverageFps: 30,
+            LiveFps: 30,
             LastFrameTimeMs: 33.3,
             IsReceivingTelemetry: true,
             ActiveFlags: NativeFeatureFlags.EnableOverlay,
