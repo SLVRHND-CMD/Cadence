@@ -32,7 +32,7 @@ std::atomic<uint32_t> g_current_pacing_mode{static_cast<uint32_t>(ipc::PacingMod
 std::atomic<bool> g_want_allow_tearing{false};
 
 void SyncConfigLocked(const HookConfigSnapshot& cfg) {
-    if (cfg.config_sequence == g_last_config_seq) {
+    if (cfg.config_sequence == 0 || cfg.config_sequence == g_last_config_seq) {
         return;
     }
 

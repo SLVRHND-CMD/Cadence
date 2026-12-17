@@ -907,8 +907,8 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             FileName = tool.Value.exePath,
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardOutput = false,
+            RedirectStandardError = false
         };
 
         if (tool.Value.isTar)
@@ -932,7 +932,27 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             return false;
         }
 
-        await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // Best-effort child cleanup on cancellation.
+            }
+
+            throw;
+        }
+
         return proc.ExitCode == 0;
     }
 

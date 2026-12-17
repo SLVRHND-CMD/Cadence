@@ -1,5 +1,7 @@
 #include "ipc_client.h"
 
+#include <atomic>
+
 namespace consolemode {
 
 IpcClient::~IpcClient() {
@@ -77,15 +79,39 @@ HookConfigSnapshot IpcClient::ReadConfig() {
         return snapshot;
     }
 
-    const uint32_t target_pid = block_->target_pid;
-    snapshot.applies_to_this_process = (target_pid == 0 || target_pid == current_pid_);
-    snapshot.config_sequence = block_->config_sequence;
-    if (snapshot.applies_to_this_process) {
-        snapshot.target_fps_num = block_->target_fps_num;
-        snapshot.target_fps_den = block_->target_fps_den == 0 ? 1u : block_->target_fps_den;
-        snapshot.pacing_mode = static_cast<ipc::PacingMode>(block_->pacing_mode);
-        snapshot.flags = block_->flags;
+    auto* raw = const_cast<ipc::IpcBlock*>(block_);
+    std::atomic_ref<uint32_t> seq_ref(raw->config_sequence);
+
+    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31 and
+    // publishes an even sequence afterward. Retry briefly if a host write is in flight.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint32_t seq1 = seq_ref.load(std::memory_order_acquire);
+        if ((seq1 & 1u) != 0u) {
+            continue;
+        }
+
+        const uint32_t target_pid = block_->target_pid;
+        const uint32_t fps_num = block_->target_fps_num;
+        const uint32_t fps_den = block_->target_fps_den;
+        const uint32_t pacing_mode = block_->pacing_mode;
+        const uint32_t flags = block_->flags;
+
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint32_t seq2 = seq_ref.load(std::memory_order_acquire);
+        if (seq1 == seq2) {
+            snapshot.applies_to_this_process = (target_pid == 0 || target_pid == current_pid_);
+            snapshot.config_sequence = seq1;
+            if (snapshot.applies_to_this_process) {
+                snapshot.target_fps_num = fps_num;
+                snapshot.target_fps_den = fps_den == 0 ? 1u : fps_den;
+                snapshot.pacing_mode = static_cast<ipc::PacingMode>(pacing_mode);
+                snapshot.flags = flags;
+            }
+            return snapshot;
+        }
     }
+
+    // Host write remained in flight; leave config_sequence == 0 so hook_runtime retries next Present.
     return snapshot;
 }
 
@@ -132,6 +158,7 @@ void IpcClient::WriteTelemetry(
     block_->budget_overrun_count = telemetry.budget_overrun_count;
     block_->headroom_percent_x10 = telemetry.headroom_percent_x10;
     block_->frametime_jitter_us = telemetry.frametime_jitter_us;
+    std::atomic_thread_fence(std::memory_order_release);
     block_->heartbeat_ms = GetTickCount64();
 }
 
@@ -151,7 +178,9 @@ void IpcClient::WriteOverlayOverride(
     block_->overlay_pacing_mode = static_cast<uint32_t>(mode);
     block_->overlay_hud_mode = static_cast<uint32_t>(hud_mode);
     block_->overlay_visible = visible ? 1u : 0u;
-    block_->overlay_command_sequence = seq;
+
+    auto* raw = const_cast<ipc::IpcBlock*>(block_);
+    std::atomic_ref<uint32_t>(raw->overlay_command_sequence).store(seq, std::memory_order_release);
 }
 
 } // namespace consolemode

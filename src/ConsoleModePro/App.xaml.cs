@@ -11,7 +11,9 @@ using ConsoleModePro.Services.Interfaces;
 using ConsoleModePro.UI;
 using Microsoft.Win32;
 using Application = System.Windows.Application;
+using Brush = System.Windows.Media.Brush;
 using MessageBox = System.Windows.MessageBox;
+using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace ConsoleModePro;
 

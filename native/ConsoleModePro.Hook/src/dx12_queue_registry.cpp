@@ -27,7 +27,25 @@ void Dx12QueueRegistry::ObserveExecuteCommandLists(
 
     std::lock_guard<std::mutex> lock(mutex_);
     thread_fallback_queues_[DeviceThreadKey{ device, thread_id }] = queue;
-    device_fallback_queues_[device] = queue;
+
+    auto& stats_map = device_queue_stats_[device];
+    auto& entry = stats_map[queue];
+    ++entry.count;
+    entry.last_seen_seq = ++observe_seq_;
+
+    // Pick the queue with the highest submission count (tie-breaking by most recently observed)
+    // so a one-off secondary DIRECT queue cannot permanently displace the main render queue.
+    uintptr_t best_queue = queue;
+    uint64_t best_count = entry.count;
+    uint64_t best_seq = entry.last_seen_seq;
+    for (const auto& [candidate_q, st] : stats_map) {
+        if (st.count > best_count || (st.count == best_count && st.last_seen_seq > best_seq)) {
+            best_queue = candidate_q;
+            best_count = st.count;
+            best_seq = st.last_seen_seq;
+        }
+    }
+    device_fallback_queues_[device] = best_queue;
 }
 
 uintptr_t Dx12QueueRegistry::ResolveQueue(
@@ -84,12 +102,68 @@ void Dx12QueueRegistry::UnregisterSwapChain(uintptr_t swap_chain) {
     swapchain_queues_.erase(swap_chain);
 }
 
+void Dx12QueueRegistry::UnregisterCommandQueue(uintptr_t queue) {
+    if (queue == 0) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    for (auto it = swapchain_queues_.begin(); it != swapchain_queues_.end();) {
+        if (it->second == queue) {
+            it = swapchain_queues_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = authoritative_device_queues_.begin(); it != authoritative_device_queues_.end();) {
+        if (it->second == queue) {
+            it = authoritative_device_queues_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = thread_fallback_queues_.begin(); it != thread_fallback_queues_.end();) {
+        if (it->second == queue) {
+            it = thread_fallback_queues_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto dev_it = device_queue_stats_.begin(); dev_it != device_queue_stats_.end();) {
+        dev_it->second.erase(queue);
+        if (dev_it->second.empty()) {
+            device_fallback_queues_.erase(dev_it->first);
+            dev_it = device_queue_stats_.erase(dev_it);
+        } else {
+            uintptr_t best_queue = 0;
+            uint64_t best_count = 0;
+            uint64_t best_seq = 0;
+            for (const auto& [candidate_q, st] : dev_it->second) {
+                if (best_queue == 0 || st.count > best_count ||
+                    (st.count == best_count && st.last_seen_seq > best_seq)) {
+                    best_queue = candidate_q;
+                    best_count = st.count;
+                    best_seq = st.last_seen_seq;
+                }
+            }
+            device_fallback_queues_[dev_it->first] = best_queue;
+            ++dev_it;
+        }
+    }
+}
+
 void Dx12QueueRegistry::Clear() {
     std::lock_guard<std::mutex> lock(mutex_);
+    observe_seq_ = 0;
     swapchain_queues_.clear();
     authoritative_device_queues_.clear();
     thread_fallback_queues_.clear();
     device_fallback_queues_.clear();
+    device_queue_stats_.clear();
 }
 
 Dx12QueueRegistry& GlobalDx12QueueRegistry() {

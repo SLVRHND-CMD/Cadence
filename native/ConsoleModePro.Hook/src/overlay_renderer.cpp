@@ -115,7 +115,8 @@ std::mutex g_imgui_ctx_mutex;
 BackendKind g_backend = BackendKind::None;
 bool g_imgui_ctx_ready = false;
 HWND g_hwnd = nullptr;
-WNDPROC g_orig_wndproc = nullptr;
+std::atomic<WNDPROC> g_orig_wndproc{nullptr};
+std::atomic<bool> g_wndproc_is_unicode{true};
 
 // Lock-free flags read by HookedWndProc
 std::atomic<bool> g_menu_open_atomic{false};
@@ -323,33 +324,94 @@ LRESULT CALLBACK HookedWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam
         }
     }
 
-    return CallWindowProcW(g_orig_wndproc, hWnd, msg, wParam, lParam);
+    WNDPROC orig = g_orig_wndproc.load(std::memory_order_acquire);
+    const bool is_unicode = g_wndproc_is_unicode.load(std::memory_order_relaxed);
+    if (orig == nullptr || orig == &HookedWndProc) {
+        return is_unicode
+            ? DefWindowProcW(hWnd, msg, wParam, lParam)
+            : DefWindowProcA(hWnd, msg, wParam, lParam);
+    }
+
+    return is_unicode
+        ? CallWindowProcW(orig, hWnd, msg, wParam, lParam)
+        : CallWindowProcA(orig, hWnd, msg, wParam, lParam);
 }
 
 void InstallWndProcIfNeeded(HWND hwnd) {
-    if (hwnd == nullptr || hwnd == g_hwnd) {
+    if (hwnd == nullptr || !IsWindow(hwnd) || hwnd == g_hwnd) {
         return;
     }
 
-    if (g_hwnd != nullptr && g_orig_wndproc != nullptr && IsWindow(g_hwnd)) {
-        if (GetWindowLongPtrW(g_hwnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(&HookedWndProc)) {
-            SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_orig_wndproc));
+    if (g_hwnd != nullptr && IsWindow(g_hwnd)) {
+        WNDPROC prev_orig = g_orig_wndproc.load(std::memory_order_acquire);
+        const bool prev_unicode = g_wndproc_is_unicode.load(std::memory_order_relaxed);
+        const LONG_PTR current_proc = prev_unicode
+            ? GetWindowLongPtrW(g_hwnd, GWLP_WNDPROC)
+            : GetWindowLongPtrA(g_hwnd, GWLP_WNDPROC);
+        if (prev_orig != nullptr && current_proc == reinterpret_cast<LONG_PTR>(&HookedWndProc)) {
+            if (prev_unicode) {
+                SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev_orig));
+            } else {
+                SetWindowLongPtrA(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev_orig));
+            }
         }
     }
 
+    const bool is_unicode = IsWindowUnicode(hwnd) != FALSE;
+    const LONG_PTR existing_proc = is_unicode
+        ? GetWindowLongPtrW(hwnd, GWLP_WNDPROC)
+        : GetWindowLongPtrA(hwnd, GWLP_WNDPROC);
+
+    // If HookedWndProc is already at the head of this HWND's chain, avoid re-subclassing.
+    if (existing_proc == reinterpret_cast<LONG_PTR>(&HookedWndProc)) {
+        g_hwnd = hwnd;
+        g_wndproc_is_unicode.store(is_unicode, std::memory_order_relaxed);
+        return;
+    }
+
+    // Publish existing WndProc atomically BEFORE installing HookedWndProc so the UI thread
+    // can never observe a null g_orig_wndproc during the SetWindowLongPtr transition.
+    g_wndproc_is_unicode.store(is_unicode, std::memory_order_relaxed);
+    g_orig_wndproc.store(reinterpret_cast<WNDPROC>(existing_proc), std::memory_order_release);
     g_hwnd = hwnd;
-    g_orig_wndproc = reinterpret_cast<WNDPROC>(
-        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HookedWndProc)));
+
+    const LONG_PTR previous = is_unicode
+        ? SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HookedWndProc))
+        : SetWindowLongPtrA(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HookedWndProc));
+    if (previous != 0 && previous != reinterpret_cast<LONG_PTR>(&HookedWndProc)) {
+        g_orig_wndproc.store(reinterpret_cast<WNDPROC>(previous), std::memory_order_release);
+    }
 }
 
 void RemoveWndProcIfInstalled() {
-    if (g_hwnd != nullptr && g_orig_wndproc != nullptr && IsWindow(g_hwnd)) {
-        if (GetWindowLongPtrW(g_hwnd, GWLP_WNDPROC) == reinterpret_cast<LONG_PTR>(&HookedWndProc)) {
-            SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_orig_wndproc));
-        }
+    if (g_hwnd == nullptr) {
+        return;
     }
+
+    WNDPROC orig = g_orig_wndproc.load(std::memory_order_acquire);
+    const bool is_unicode = g_wndproc_is_unicode.load(std::memory_order_relaxed);
+    if (orig != nullptr && IsWindow(g_hwnd)) {
+        const LONG_PTR current_proc = is_unicode
+            ? GetWindowLongPtrW(g_hwnd, GWLP_WNDPROC)
+            : GetWindowLongPtrA(g_hwnd, GWLP_WNDPROC);
+        if (current_proc == reinterpret_cast<LONG_PTR>(&HookedWndProc)) {
+            if (is_unicode) {
+                SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig));
+            } else {
+                SetWindowLongPtrA(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig));
+            }
+            g_hwnd = nullptr;
+            g_orig_wndproc.store(nullptr, std::memory_order_release);
+            return;
+        }
+        // Another overlay (Steam/Discord/ReShade/OptiScaler) sits ahead of HookedWndProc
+        // in the WndProc chain. Keep g_hwnd and g_orig_wndproc intact so HookedWndProc
+        // remains a safe pass-through and never re-installs a recursive loop.
+        return;
+    }
+
     g_hwnd = nullptr;
-    g_orig_wndproc = nullptr;
+    g_orig_wndproc.store(nullptr, std::memory_order_release);
 }
 
 void ApplyConsoleModeDarkStyle() {
@@ -530,7 +592,7 @@ bool LoadVulkanDispatch(const VulkanOverlayFrameContext& ctx, VulkanDispatch& ou
            out.QueueSubmit != nullptr;
 }
 
-void CleanupBackendLocked() {
+void CleanupBackendLocked(bool remove_wndproc = false) {
     if (g_backend == BackendKind::Vulkan &&
         g_vk_device != VK_NULL_HANDLE &&
         g_vk_dispatch.DeviceWaitIdle != nullptr) {
@@ -545,8 +607,19 @@ void CleanupBackendLocked() {
             } else if (g_backend == BackendKind::Dx12) {
                 ImGui_ImplDX12_Shutdown();
             } else if (g_backend == BackendKind::OpenGL) {
-                if (DynamicWglGetCurrentContext() != nullptr) {
+                const HGLRC current_ctx = DynamicWglGetCurrentContext();
+                if (current_ctx != nullptr && current_ctx == g_gl_context) {
                     ImGui_ImplOpenGL3_Shutdown();
+                } else {
+                    // Never issue glDelete* calls against a foreign OpenGL context, and clear
+                    // BackendRendererUserData so ImGui::DestroyContext() does not leak or assert.
+                    ImGuiIO& io = ImGui::GetIO();
+                    if (io.BackendRendererUserData != nullptr) {
+                        IM_FREE(io.BackendRendererUserData);
+                        io.BackendRendererUserData = nullptr;
+                    }
+                    io.BackendRendererName = nullptr;
+                    io.BackendFlags &= ~ImGuiBackendFlags_RendererHasVtxOffset;
                 }
             } else if (g_backend == BackendKind::Vulkan) {
                 ImGui_ImplVulkan_Shutdown();
@@ -557,7 +630,9 @@ void CleanupBackendLocked() {
         }
     }
 
-    RemoveWndProcIfInstalled();
+    if (remove_wndproc) {
+        RemoveWndProcIfInstalled();
+    }
     g_menu_open_atomic.store(false, std::memory_order_relaxed);
     g_want_capture_mouse.store(false, std::memory_order_relaxed);
     g_want_capture_keyboard.store(false, std::memory_order_relaxed);
@@ -734,7 +809,11 @@ bool EnsureDx12Ready(IDXGISwapChain* swap_chain) {
         return false;
     }
 
-    if (g_backend != BackendKind::None && (g_backend != BackendKind::Dx12 || g_dx12_device != dev)) {
+    if (g_backend != BackendKind::None &&
+        (g_backend != BackendKind::Dx12 || g_dx12_device != dev || g_dx12_active_queue != queue)) {
+        if (g_backend == BackendKind::Dx12) {
+            WaitForDx12Fence(g_dx12_fence_last_value);
+        }
         dev->Release();
         CleanupBackendLocked();
         if (FAILED(swap_chain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
@@ -1839,7 +1918,7 @@ VkSemaphore RenderVulkanFrame(
 void Shutdown() {
     {
         std::lock_guard<std::mutex> lock(g_overlay_mutex);
-        CleanupBackendLocked();
+        CleanupBackendLocked(/*remove_wndproc=*/true);
         g_gl_failed_context = nullptr;
         g_vk_failed_swapchain = VK_NULL_HANDLE;
     }

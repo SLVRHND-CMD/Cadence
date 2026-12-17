@@ -78,6 +78,19 @@ public unsafe struct NativeStabilityIpcPayload
 }
 
 /// <summary>
+/// Host-written target configuration payload slice starting at byte offset 12 inside NativeIpcBlock.
+/// </summary>
+[StructLayout(LayoutKind.Explicit, Size = 20, Pack = 4)]
+public struct NativeHostConfigPayload
+{
+    [FieldOffset(0)] public uint TargetPid;
+    [FieldOffset(4)] public uint TargetFpsNum;
+    [FieldOffset(8)] public uint TargetFpsDen;
+    [FieldOffset(12)] public uint PacingMode;
+    [FieldOffset(16)] public uint Flags;
+}
+
+/// <summary>
 /// Binary-compatible C# mirror of consolemode::ipc::IpcBlock in native/ConsoleModePro.Hook/include/consolemode/ipc_protocol.h.
 /// Must remain exactly 256 bytes with matching field offsets.
 /// </summary>
@@ -87,6 +100,10 @@ public unsafe struct NativeIpcBlock
     public const uint IpcMagic = 0x434D5031u; // "CMP1"
     public const uint IpcVersion = 1u;
     public const string SharedMemoryName = @"Local\ConsoleModePro_IPC_v1";
+    public const int ConfigSequenceOffset = 8;
+    public const int HostConfigPayloadOffset = 12;
+    public const int OverlayCommandSequenceOffset = 72;
+    public const int OverlayVisibleOffset = 92;
     public const int StabilityPayloadOffset = 140;
 
     [FieldOffset(0)] public uint Magic;
@@ -128,6 +145,23 @@ public unsafe struct NativeIpcBlock
     [FieldOffset(152)] public fixed byte StabilityCulprit[32];
 
     [FieldOffset(184)] public fixed byte Reserved[72];
+
+    public void ApplyHostConfigPayload(uint configSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
+    {
+        Magic = IpcMagic;
+        Version = IpcVersion;
+        ConfigSequence = configSequence;
+        TargetPid = payload.TargetPid;
+        TargetFpsNum = payload.TargetFpsNum;
+        TargetFpsDen = payload.TargetFpsDen;
+        PacingMode = payload.PacingMode;
+        Flags = payload.Flags;
+        if (resetOverlayOverrides)
+        {
+            OverlayCommandSequence = 0;
+            OverlayVisible = 0;
+        }
+    }
 
     public void ApplyStabilityPayload(in NativeStabilityIpcPayload payload)
     {

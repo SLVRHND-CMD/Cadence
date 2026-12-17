@@ -54,12 +54,14 @@ public sealed class StabilityGuardTests
     {
         public event EventHandler<string>? ProfileProcessStarted;
         public event EventHandler<string>? ProfileProcessExited;
+        public event EventHandler<string>? ProfileProcessInstanceChanged;
         public void UpdateWatchedExecutables(IEnumerable<string> exeNames) { }
         public void Start() { }
         public void Stop() { }
         public IReadOnlyList<RunningAppInfo> GetRunningWindowedApps() => [];
         public void TriggerExit(string exe) => ProfileProcessExited?.Invoke(this, exe);
         public void TriggerStart(string exe) => ProfileProcessStarted?.Invoke(this, exe);
+        public void TriggerInstanceChanged(string exe) => ProfileProcessInstanceChanged?.Invoke(this, exe);
         public void Dispose() { }
     }
 

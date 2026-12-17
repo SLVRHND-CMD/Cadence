@@ -110,6 +110,8 @@ if (Test-Path -LiteralPath $latestDriversDll) {
 Move-Item -LiteralPath $stagedExe -Destination $latestExe -Force
 Move-Item -LiteralPath $stagedHookDll -Destination $latestHookDll -Force
 Move-Item -LiteralPath $stagedDriversDll -Destination $latestDriversDll -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "LICENSE") -Destination (Join-Path $releasesDir "LICENSE") -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "NOTICE.md") -Destination (Join-Path $releasesDir "NOTICE.md") -Force
 
 if (Test-Path -LiteralPath $stagingDir) {
     Remove-Item -LiteralPath $stagingDir -Recurse -Force

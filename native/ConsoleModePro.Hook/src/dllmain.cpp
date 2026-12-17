@@ -58,11 +58,19 @@ DWORD WINAPI HookInitThread(LPVOID) {
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
     switch (reason) {
-        case DLL_PROCESS_ATTACH:
+        case DLL_PROCESS_ATTACH: {
             DisableThreadLibraryCalls(module);
+            // Pin the hook module for process lifetime so external FreeLibrary calls cannot
+            // unmap executable pages while game threads are inside MinHook detours or FramePacer::Pace.
+            HMODULE pinned_module = nullptr;
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                reinterpret_cast<LPCWSTR>(&DllMain),
+                &pinned_module);
             g_shutdown_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             g_init_thread = CreateThread(nullptr, 0, HookInitThread, nullptr, 0, nullptr);
             break;
+        }
 
         case DLL_PROCESS_DETACH:
             if (g_shutdown_event != nullptr) {
@@ -70,12 +78,10 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
             }
 
             if (lpvReserved != nullptr) {
-                // Process is terminating (ExitProcess): OS holds the Loader Lock and other
-                // threads may already be terminated. Avoid waiting on g_init_thread or running
-                // MinHook/ImGui/DXGI/OpenGL/Vulkan teardown that can deadlock or crash.
-                if (g_timer_boosted.exchange(false, std::memory_order_acq_rel)) {
-                    timeEndPeriod(1);
-                }
+                // Process is terminating (ExitProcess): OS holds the Loader Lock, other threads
+                // may already be terminated, and winmm.dll may already be detached. Windows
+                // automatically cleans up process timer resolution on exit.
+                g_timer_boosted.store(false, std::memory_order_relaxed);
                 return TRUE;
             }
 
