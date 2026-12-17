@@ -112,7 +112,7 @@ See [NOTICE.md](./NOTICE.md) for full third-party license details (including Dea
 ### Prerequisites
 - **Windows 10 / 11 (x64)**
 - **Visual Studio 2022** (Desktop development with C++ + CMake)
-- **.NET 8 SDK (x64)**
+- **.NET 10 SDK (x64)**
 
 ### 1. Build & Test the Native C++20 Hook & Driver DLLs
 ```powershell
