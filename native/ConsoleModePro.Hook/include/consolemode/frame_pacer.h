@@ -64,7 +64,7 @@ private:
     uint32_t budget_overrun_count_ = 0;
 
     static constexpr size_t kWindowSize = 32;
-    static constexpr size_t kP99WindowSize = 120;
+    static constexpr size_t kP99WindowSize = 300;
 
     std::array<int64_t, kWindowSize> frametime_window_ns_{};
     size_t window_index_ = 0;

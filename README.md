@@ -32,7 +32,7 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 You don't need to install any coding tools or extra frame-limiter apps:
 
-1. **Download:** Grab **`ConsoleModePro-v1.0.1-win-x64.zip`** from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) *(you can also download `SHA256SUMS.txt` if you want to verify the download)*.
+1. **Download:** Grab **`ConsoleModePro-v1.1.0-win-x64.zip`** from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) *(see what's new in [CHANGELOG.md](./CHANGELOG.md), and you can also download `SHA256SUMS.txt` if you want to verify the download)*.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
    - `ConsoleModePro.exe`
    - `ConsoleModePro.Hook.x64.dll`
@@ -52,7 +52,7 @@ You don't need to install any coding tools or extra frame-limiter apps:
 - **Steam Library Auto-Discovery:** Scans your Steam games automatically and launches them cleanly via `steam://rungameid/`.
 
 ### Simple In-Game Menu & FPS Bar
-- **Open Quick Menu:** Press **`Alt + Insert`** on your keyboard, or **`Guide + A`** / **`LB + RB + View`** on your controller, to change FPS targets or timing modes without leaving your game.
+- **Open Quick Menu:** Press **`Alt + Insert`** on your keyboard, or **`Guide + A`** / **`LB + RB + View`** on your controller, to change FPS targets or timing modes without leaving your game *(if the Guide button opens Xbox Game Bar on your PC, use **`LB + RB + View`** instead)*.
 - **Hide or Show Anytime:** Press **`Alt + O`** to toggle the FPS bar on or off in-game.
 - **Choose Your Style:** Pick **Compact Bar**, **Live Frame-Time Graph**, or **Hidden** per game under **Advanced Settings → Display & Sync**, or turn off the overlay globally under **Advanced Settings → App Settings**.
 
@@ -92,6 +92,8 @@ Automatically shown on AMD graphics cards (or toggleable for any GPU under **Adv
   Usually **no**. Only right-click and choose *Run as administrator* if a specific game itself runs as Administrator.
 - **Does it switch refresh rates on a second monitor?**
   Automatic refresh-rate switching currently targets your **Windows primary monitor**.
+- **Why did Windows SmartScreen or Defender show a warning?**
+  Because ConsoleMode Pro is an independent free tool without a paid software-signing certificate, Windows can show an *"Unrecognized app"* pop-up on a brand-new release. As long as you downloaded the `.zip` from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) (and optionally verified it against `SHA256SUMS.txt`), click **More info → Run anyway** — and keep all extracted files together in a normal folder.
 
 ---
 

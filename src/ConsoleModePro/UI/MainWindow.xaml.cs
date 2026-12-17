@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -100,6 +101,11 @@ public partial class MainWindow : Window
         StabilityGuardService? stabilityGuard = null)
     {
         InitializeComponent();
+        Version? ver = Assembly.GetExecutingAssembly().GetName().Version;
+        if (ver is not null)
+        {
+            AppSubtitleText.Text = $"Console Frame Pacing  •  v{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
+        }
 
         _displayService = displayService;
         _nativeEngine = nativeEngine;
