@@ -5,6 +5,19 @@
 #include <cmath>
 #include <thread>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+#endif
+
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include <immintrin.h>
 #define CM_CPU_PAUSE() _mm_pause()
@@ -226,17 +239,75 @@ PacerTelemetry FramePacer::Telemetry() const {
     return t;
 }
 
+namespace {
+#if defined(_WIN32)
+struct ThreadWaitableTimer {
+    HANDLE handle = nullptr;
+
+    ThreadWaitableTimer() {
+        handle = CreateWaitableTimerExW(
+            nullptr,
+            nullptr,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_ALL_ACCESS);
+        if (handle == nullptr) {
+            handle = CreateWaitableTimerW(nullptr, TRUE, nullptr);
+        }
+    }
+
+    ~ThreadWaitableTimer() {
+        if (handle != nullptr) {
+            CloseHandle(handle);
+            handle = nullptr;
+        }
+    }
+};
+#endif
+} // namespace
+
 int64_t FramePacer::DefaultClockNs() {
+#if defined(_WIN32)
+    static const int64_t freq = []() {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart > 0 ? f.QuadPart : 1'000'000LL;
+    }();
+
+    LARGE_INTEGER counter{};
+    QueryPerformanceCounter(&counter);
+    const int64_t seconds = counter.QuadPart / freq;
+    const int64_t remainder = counter.QuadPart % freq;
+    return seconds * 1'000'000'000LL + (remainder * 1'000'000'000LL) / freq;
+#else
     using Clock = std::chrono::steady_clock;
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
                Clock::now().time_since_epoch())
         .count();
+#endif
 }
 
 void FramePacer::DefaultSleepNs(int64_t ns) {
-    if (ns > 0) {
-        std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
+    if (ns <= 0) {
+        return;
     }
+
+#if defined(_WIN32)
+    thread_local ThreadWaitableTimer timer;
+    if (timer.handle != nullptr) {
+        // Negative value in 100-nanosecond intervals = relative due time.
+        const int64_t intervals_100ns = ns / 100LL;
+        if (intervals_100ns > 0) {
+            LARGE_INTEGER due{};
+            due.QuadPart = -intervals_100ns;
+            if (SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) != FALSE) {
+                WaitForSingleObject(timer.handle, INFINITE);
+                return;
+            }
+        }
+    }
+#endif
+
+    std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
 }
 
 } // namespace consolemode

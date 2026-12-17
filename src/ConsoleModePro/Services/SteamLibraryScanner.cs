@@ -169,8 +169,20 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
                         continue;
                     }
 
-                    string gameDir = Path.Combine(steamAppsDir, "common", installDir);
-                    if (!Directory.Exists(gameDir))
+                    if (string.IsNullOrWhiteSpace(installDir) ||
+                        installDir.IndexOfAny(['\\', '/', ':']) >= 0 ||
+                        installDir.Contains("..", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string commonRoot = Path.GetFullPath(Path.Combine(steamAppsDir, "common"));
+                    string commonPrefix = commonRoot.EndsWith(Path.DirectorySeparatorChar)
+                        ? commonRoot
+                        : commonRoot + Path.DirectorySeparatorChar;
+                    string gameDir = Path.GetFullPath(Path.Combine(commonRoot, installDir));
+                    if (!gameDir.StartsWith(commonPrefix, StringComparison.OrdinalIgnoreCase) ||
+                        !Directory.Exists(gameDir))
                     {
                         continue;
                     }
@@ -315,7 +327,7 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
 
             string stem = Path.GetFileNameWithoutExtension(fileName);
             string normalizedStem = NormalizeIdentifier(stem);
-            string relPath = Path.GetRelativePath(gameDir, exePath);
+            string relPath = Path.GetRelativePath(gameDir, exePath).Replace('/', '\\');
 
             int score = 0;
 

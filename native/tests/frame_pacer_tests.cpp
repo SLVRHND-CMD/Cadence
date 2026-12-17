@@ -176,6 +176,15 @@ void TestSwapChainPolicy() {
     Expect(!ShouldInjectPresentTearing(0, kDxgiPresentTest, true, false, true), "No tearing on DXGI_PRESENT_TEST");
     Expect(!ShouldInjectPresentTearing(0, kDxgiPresentAllowTearing, true, false, true), "No redundant tearing flag");
     Expect(!ShouldInjectPresentTearing(0, 0, false, false, true), "No tearing if swapchain lacks flag");
+
+    // 8. Disabling want_flip_model prevents silent Blt->Flip upgrade even if tearing/waitable requested
+    auto no_flip_req = req;
+    no_flip_req.current_swap_effect_is_flip = false;
+    no_flip_req.want_flip_model = false;
+    no_flip_req.want_allow_tearing = true;
+    no_flip_req.want_waitable_object = true;
+    Expect(!EvaluateSwapChainUpgrade(no_flip_req).should_upgrade,
+           "Respects want_flip_model=false for legacy Blt swapchains");
 }
 
 void TestOverlayState() {

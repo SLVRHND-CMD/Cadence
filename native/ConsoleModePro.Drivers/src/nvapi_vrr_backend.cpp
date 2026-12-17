@@ -47,10 +47,15 @@ void NvapiVrrBackend::Shutdown() {
         initialized_ = false;
         has_display_id_ = false;
         display_id_ = 0;
+        has_saved_drs_vrr_mode_ = false;
+        saved_drs_vrr_mode_ = 0;
     }
 }
 
-bool NvapiVrrBackend::ResolvePrimaryDisplayId() {
+bool NvapiVrrBackend::ResolvePrimaryDisplayId() const {
+    has_display_id_ = false;
+    display_id_ = 0;
+
     DISPLAY_DEVICEA dev{};
     dev.cb = sizeof(dev);
     for (DWORD i = 0; EnumDisplayDevicesA(nullptr, i, &dev, 0); ++i) {
@@ -59,30 +64,22 @@ bool NvapiVrrBackend::ResolvePrimaryDisplayId() {
             NvU32 id = 0;
             if (NvAPI_DISP_GetDisplayIdByDisplayName(dev.DeviceName, &id) == NVAPI_OK) {
                 display_id_ = id;
+                has_display_id_ = true;
                 return true;
             }
+            // Primary display is driven by another GPU (e.g., AMD/Intel iGPU on Optimus laptop).
+            // Do not fall back to a secondary NVIDIA display.
+            return false;
         }
         std::memset(&dev, 0, sizeof(dev));
         dev.cb = sizeof(dev);
-    }
-
-    NvDisplayHandle h_disp = nullptr;
-    if (NvAPI_EnumNvidiaDisplayHandle(0, &h_disp) == NVAPI_OK && h_disp != nullptr) {
-        NvAPI_ShortString disp_name{};
-        if (NvAPI_GetAssociatedNvidiaDisplayName(h_disp, disp_name) == NVAPI_OK) {
-            NvU32 id = 0;
-            if (NvAPI_DISP_GetDisplayIdByDisplayName(disp_name, &id) == NVAPI_OK) {
-                display_id_ = id;
-                return true;
-            }
-        }
     }
 
     return false;
 }
 
 bool NvapiVrrBackend::TryQueryAdaptiveSync(bool& out_enabled) const {
-    if (!initialized_ || !has_display_id_) {
+    if (!initialized_ || !ResolvePrimaryDisplayId()) {
         return false;
     }
 
@@ -97,7 +94,7 @@ bool NvapiVrrBackend::TryQueryAdaptiveSync(bool& out_enabled) const {
 }
 
 bool NvapiVrrBackend::TrySetAdaptiveSync(bool enabled) {
-    if (!initialized_ || !has_display_id_) {
+    if (!initialized_ || !ResolvePrimaryDisplayId()) {
         return false;
     }
 
@@ -109,7 +106,7 @@ bool NvapiVrrBackend::TrySetAdaptiveSync(bool enabled) {
 }
 
 bool NvapiVrrBackend::TryQueryDrsVrrMode(bool& out_enabled) const {
-    if (!initialized_) {
+    if (!initialized_ || !has_display_id_) {
         return false;
     }
 
@@ -142,7 +139,7 @@ bool NvapiVrrBackend::TryQueryDrsVrrMode(bool& out_enabled) const {
 }
 
 bool NvapiVrrBackend::TrySetDrsVrrMode(bool enabled) {
-    if (!initialized_) {
+    if (!initialized_ || !has_display_id_) {
         return false;
     }
 
@@ -159,11 +156,23 @@ bool NvapiVrrBackend::TrySetDrsVrrMode(bool enabled) {
         return false;
     }
 
+    if (!has_saved_drs_vrr_mode_) {
+        NVDRS_SETTING existing{};
+        existing.version = NVDRS_SETTING_VER;
+        if (NvAPI_DRS_GetSetting(session.handle, base_profile, VRR_MODE_ID, &existing) == NVAPI_OK &&
+            existing.u32CurrentValue != VRR_MODE_DISABLED) {
+            saved_drs_vrr_mode_ = existing.u32CurrentValue;
+            has_saved_drs_vrr_mode_ = true;
+        }
+    }
+
     NVDRS_SETTING setting{};
     setting.version = NVDRS_SETTING_VER;
     setting.settingId = VRR_MODE_ID;
     setting.settingType = NVDRS_DWORD_TYPE;
-    setting.u32CurrentValue = enabled ? VRR_MODE_FULLSCREEN_AND_WINDOWED : VRR_MODE_DISABLED;
+    setting.u32CurrentValue = enabled
+        ? (has_saved_drs_vrr_mode_ ? saved_drs_vrr_mode_ : VRR_MODE_FULLSCREEN_ONLY)
+        : VRR_MODE_DISABLED;
 
     if (NvAPI_DRS_SetSetting(session.handle, base_profile, &setting) != NVAPI_OK) {
         return false;
@@ -177,8 +186,11 @@ bool NvapiVrrBackend::IsSupported() const {
         return false;
     }
 
+    // Require hardware Adaptive Sync / G-Sync support on the Windows primary display
+    // rather than falling back to the software DRS profile (which returns true even on non-VRR monitors
+    // or Optimus laptops where the primary panel is driven by AMD/Intel iGPU).
     bool dummy = false;
-    return TryQueryAdaptiveSync(dummy) || TryQueryDrsVrrMode(dummy);
+    return TryQueryAdaptiveSync(dummy);
 }
 
 bool NvapiVrrBackend::IsEnabled() const {
@@ -190,9 +202,6 @@ bool NvapiVrrBackend::IsEnabled() const {
     if (TryQueryAdaptiveSync(enabled)) {
         return enabled;
     }
-    if (TryQueryDrsVrrMode(enabled)) {
-        return enabled;
-    }
     return false;
 }
 
@@ -201,9 +210,11 @@ bool NvapiVrrBackend::SetEnabled(bool enabled) {
         return false;
     }
 
-    const bool adaptive_ok = TrySetAdaptiveSync(enabled);
-    const bool drs_ok = TrySetDrsVrrMode(enabled);
-    return adaptive_ok || drs_ok;
+    if (TrySetAdaptiveSync(enabled)) {
+        return true;
+    }
+
+    return TrySetDrsVrrMode(enabled);
 }
 
 } // namespace consolemode::vrr

@@ -375,6 +375,7 @@ HRESULT ExecuteDxgiPresentPipeline(
 
     HANDLE owned_waitable = nullptr;
     bool has_allow_tearing = false;
+    bool flip_upgraded = false;
     if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
@@ -383,6 +384,7 @@ HRESULT ExecuteDxgiPresentPipeline(
                 owned_waitable = it->second.waitable_handle;
             }
             has_allow_tearing = it->second.has_allow_tearing;
+            flip_upgraded = it->second.flip_upgraded;
         }
     }
 
@@ -403,6 +405,39 @@ HRESULT ExecuteDxgiPresentPipeline(
     hook_runtime::ProcessPresentBoundary(api, depth_before, &DxgiOverlayCallback, &cb_ctx);
 
     const UINT final_flags = ComputePresentFlagsForSync(self, sync_interval, flags, has_allow_tearing);
+
+    // DXGI_SWAP_EFFECT_FLIP_DISCARD unbinds the backbuffer RTV on Present().
+    // Save and re-bind OM render targets for legacy Blt-model DX11 games we upgraded to Flip Model.
+    if (flip_upgraded && api == ipc::GraphicsApi::DirectX11 && self != nullptr) {
+        ID3D11Device* d3d11_dev = nullptr;
+        if (SUCCEEDED(self->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&d3d11_dev))) &&
+            d3d11_dev != nullptr) {
+            ID3D11DeviceContext* ctx = nullptr;
+            d3d11_dev->GetImmediateContext(&ctx);
+            if (ctx != nullptr) {
+                ID3D11RenderTargetView* saved_rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+                ID3D11DepthStencilView* saved_dsv = nullptr;
+                ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, &saved_dsv);
+
+                const HRESULT hr = call_original_present(sync_interval, final_flags);
+
+                ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, saved_dsv);
+                for (auto* rtv : saved_rtvs) {
+                    if (rtv != nullptr) {
+                        rtv->Release();
+                    }
+                }
+                if (saved_dsv != nullptr) {
+                    saved_dsv->Release();
+                }
+                ctx->Release();
+                d3d11_dev->Release();
+                return hr;
+            }
+            d3d11_dev->Release();
+        }
+    }
+
     return call_original_present(sync_interval, final_flags);
 }
 
@@ -497,16 +532,23 @@ HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
     overlay::OnBeforeResizeBuffers(self);
 
     uint32_t injected_flags = 0;
+    bool flip_upgraded = false;
     if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
         if (it != g_tracked_swapchains.end()) {
             injected_flags = it->second.injected_flags;
+            flip_upgraded = it->second.flip_upgraded;
         }
     }
 
+    UINT effective_buffer_count = buffer_count;
+    if (flip_upgraded && effective_buffer_count == 1u) {
+        effective_buffer_count = 2u;
+    }
+
     const UINT merged_flags = policy::ComputeResizeBuffersFlags(swap_chain_flags, injected_flags);
-    return g_orig_resize_buffers(self, buffer_count, width, height, new_format, merged_flags);
+    return g_orig_resize_buffers(self, effective_buffer_count, width, height, new_format, merged_flags);
 }
 
 HRESULT STDMETHODCALLTYPE HookedCreateSwapChain(

@@ -20,6 +20,11 @@ SwapChainUpgradeDecision EvaluateSwapChainUpgrade(const SwapChainUpgradeRequest&
         return decision;
     }
 
+    // Do not silently force a Blt->Flip model upgrade if the user explicitly turned off ForceFlipModel.
+    if (!req.current_swap_effect_is_flip && !req.want_flip_model) {
+        return decision;
+    }
+
     decision.use_flip_discard = !req.current_swap_effect_is_flip;
     decision.target_buffer_count = req.buffer_count < 2u ? 2u : req.buffer_count;
 

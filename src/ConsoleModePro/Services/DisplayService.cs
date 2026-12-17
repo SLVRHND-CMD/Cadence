@@ -117,6 +117,7 @@ public sealed class DisplayService : IDisplayService
             return true;
         }
 
+        mode.dmDriverExtra = 0;
         mode.dmFields = DM_DISPLAYFREQUENCY | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
         mode.dmDisplayFrequency = (uint)refreshRateHz;
         mode.dmDisplayFlags &= ~DM_INTERLACED;
@@ -139,14 +140,14 @@ public sealed class DisplayService : IDisplayService
         if (EnumDisplaySettingsW(targetDevice, ENUM_CURRENT_SETTINGS, ref verifiedMode))
         {
             int verifiedHz = (int)verifiedMode.dmDisplayFrequency;
-            if (verifiedHz != refreshRateHz)
+            if (!IsMatchingOrNtscAliasHz(refreshRateHz, verifiedHz))
             {
                 _logger.Warn("Display", $"Requested {refreshRateHz}Hz, Win32 returned SUCCESS, but live display reports {verifiedHz}Hz.");
                 return false;
             }
             else
             {
-                _logger.Info("Display", $"Switched display refresh rate from {previousHz}Hz to {verifiedHz}Hz.");
+                _logger.Info("Display", $"Switched display refresh rate from {previousHz}Hz to {verifiedHz}Hz (requested {refreshRateHz}Hz).");
             }
         }
         else
@@ -155,6 +156,19 @@ public sealed class DisplayService : IDisplayService
         }
 
         return true;
+    }
+
+    internal static bool IsMatchingOrNtscAliasHz(int requestedHz, int verifiedHz)
+    {
+        if (requestedHz == verifiedHz)
+        {
+            return true;
+        }
+
+        return (requestedHz, verifiedHz) is
+            (60, 59) or (59, 60) or
+            (120, 119) or (119, 120) or
+            (240, 239) or (239, 240);
     }
 
     private double? TryGetExactRefreshRateHz(string deviceName)
@@ -270,7 +284,7 @@ public sealed class DisplayService : IDisplayService
             };
         }
 
-        return @"\\.\DISPLAY1";
+        return string.Empty;
     }
 
     private static DEVMODEW CreateDevMode() => new()

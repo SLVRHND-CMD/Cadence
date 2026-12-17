@@ -333,11 +333,16 @@ public sealed class StabilityGuardService : IDisposable
         lock (_sync)
         {
             _latestSystemSample = null;
+            _sessionGeneration++;
+            _lastBackgroundSampleUtc = DateTime.MinValue;
         }
 
         _telemetryProvider.Reset();
         _nativeEngine.UpdateStabilityStatus(StabilityVerdict.Unknown, StabilityOptimizationFlags.None, 0, null);
     }
+
+    private int _sessionGeneration;
+    private DateTime _lastBackgroundSampleUtc = DateTime.MinValue;
 
     private SystemTelemetrySample? AcquireSystemSample(uint pid)
     {
@@ -359,7 +364,21 @@ public sealed class StabilityGuardService : IDisposable
             }
         }
 
-        if (_backgroundSampleTask is null || _backgroundSampleTask.IsCompleted)
+        DateTime nowUtc = DateTime.UtcNow;
+        bool shouldLaunch = false;
+        int capturedGen;
+        lock (_sync)
+        {
+            capturedGen = _sessionGeneration;
+            if ((_backgroundSampleTask is null || _backgroundSampleTask.IsCompleted) &&
+                (nowUtc - _lastBackgroundSampleUtc) >= TimeSpan.FromSeconds(2))
+            {
+                _lastBackgroundSampleUtc = nowUtc;
+                shouldLaunch = true;
+            }
+        }
+
+        if (shouldLaunch)
         {
             _backgroundSampleTask = Task.Run(() =>
             {
@@ -370,7 +389,10 @@ public sealed class StabilityGuardService : IDisposable
                     {
                         lock (_sync)
                         {
-                            _latestSystemSample = sampled;
+                            if (_sessionGeneration == capturedGen)
+                            {
+                                _latestSystemSample = sampled;
+                            }
                         }
                     }
                 }

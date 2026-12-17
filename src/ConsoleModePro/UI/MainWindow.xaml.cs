@@ -130,10 +130,24 @@ public partial class MainWindow : Window
 
         _orchestrator.StateChanged += OnOrchestratorStateChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        IsVisibleChanged += Window_IsVisibleChanged;
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _telemetryTimer.Tick += (_, _) =>
         {
+            if (!IsVisible)
+            {
+                // Avoid 24/7 Win32 display/driver/preflight polling while idle in the system tray.
+                // Still pump lightweight IPC overlay sync and Stability Guard while a game session is active.
+                if (_orchestrator.State != SessionState.Idle)
+                {
+                    NativeEngineStatus status = _nativeEngine.GetStatus();
+                    _orchestrator.SyncFromOverlayIfChanged(status);
+                    _stabilityGuard?.ProcessTick(status);
+                }
+                return;
+            }
+
             RefreshEngineStatus();
             if (++_timerTicks % PreflightRefreshEveryTicks == 0)
             {
@@ -147,6 +161,17 @@ public partial class MainWindow : Window
         LoadGlobalSettingsUi();
         ReloadProfilesList(selectIndex: 0);
         UpdateSessionBanner(_orchestrator.State, _orchestrator.StatusMessage);
+    }
+
+    private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && !Dispatcher.HasShutdownStarted)
+        {
+            UpdateSessionBanner(_orchestrator.State, _orchestrator.StatusMessage);
+            RefreshDisplayCapabilities();
+            RefreshEngineStatus();
+            RefreshPreflight();
+        }
     }
 
     public void AllowRealClose() => _allowRealClose = true;
@@ -164,7 +189,9 @@ public partial class MainWindow : Window
     {
         try { _launchCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _downloadCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _upscalerVerifyCts?.Cancel(); } catch (ObjectDisposedException) { }
         _telemetryTimer.Stop();
+        IsVisibleChanged -= Window_IsVisibleChanged;
         _orchestrator.StateChanged -= OnOrchestratorStateChanged;
         _logger.EntryLogged -= OnLogEntryLogged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -1187,8 +1214,14 @@ public partial class MainWindow : Window
             : $"FSR 4 overrides folder: {_config.Global.Fsr4OverrideLibraryDirectory}";
     }
 
-    private void RefreshUpscalerInspection()
+    private CancellationTokenSource? _upscalerVerifyCts;
+
+    private async void RefreshUpscalerInspection()
     {
+        try { _upscalerVerifyCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _upscalerVerifyCts?.Dispose();
+        _upscalerVerifyCts = null;
+
         GameProfile? profile = SelectedProfile;
         if (profile is null)
         {
@@ -1202,8 +1235,45 @@ public partial class MainWindow : Window
             return;
         }
 
-        GameUpscalerInspection inspection = _upscalerManager.InspectGame(profile);
-        UpscalerVerificationReport verify = _upscalerManager.VerifyGame(profile, _config.Global);
+        var cts = new CancellationTokenSource();
+        _upscalerVerifyCts = cts;
+        CancellationToken ct = cts.Token;
+        GameProfile profileSnapshot = profile.Clone();
+        GlobalSettings globalSnapshot = _config.Global;
+        string expectedExe = profile.ExeName;
+
+        GameUpscalerInspection inspection;
+        UpscalerVerificationReport verify;
+        try
+        {
+            (inspection, verify) = await Task.Run(() =>
+            {
+                GameUpscalerInspection insp = _upscalerManager.InspectGame(profileSnapshot);
+                UpscalerVerificationReport ver = _upscalerManager.VerifyGame(profileSnapshot, globalSnapshot);
+                return (insp, ver);
+            }, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Upscaler", $"Background upscaler inspection failed for '{expectedExe}': {ex.Message}");
+            return;
+        }
+
+        if (ct.IsCancellationRequested || Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        GameProfile? current = SelectedProfile;
+        if (current is null || !string.Equals(current.ExeName, expectedExe, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         UpscalerStatusText.Text = inspection.Summary;
 
         if (verify.HasManagedDeployment || verify.Health != UpscalerVerificationHealth.NotConfigured)

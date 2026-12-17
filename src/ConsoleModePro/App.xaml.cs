@@ -67,6 +67,8 @@ public partial class App : Application
         string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0";
         _logger.Info("App", $"ConsoleMode Pro v{version} starting on {Environment.OSVersion}. Log file: '{_logger.CurrentLogFilePath}'.");
 
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         SystemEvents.SessionEnding += OnSystemSessionEnding;
 
         _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
@@ -250,6 +252,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
         SystemEvents.SessionEnding -= OnSystemSessionEnding;
         _shutdownCts?.Cancel();
         _showWindowEvent?.Set();
@@ -276,6 +280,32 @@ public partial class App : Application
 
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        _logger?.Error("App", "Unhandled UI exception.", e.Exception);
+        TryEmergencyHardwareAndTrayCleanup();
+    }
+
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+        {
+            _logger?.Error("App", "Unhandled AppDomain exception.", ex);
+        }
+        else
+        {
+            _logger?.Error("App", $"Unhandled non-Exception crash object: {e.ExceptionObject}");
+        }
+
+        TryEmergencyHardwareAndTrayCleanup();
+    }
+
+    private void TryEmergencyHardwareAndTrayCleanup()
+    {
+        try { _orchestrator?.Deactivate(); } catch { }
+        try { _trayManager?.Dispose(); } catch { }
     }
 
     private void SafeBeginInvoke(Action action)
