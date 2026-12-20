@@ -1,168 +1,284 @@
 <Window x:Class="ConsoleModePro.UI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ConsoleMode Pro"
-        Width="960"
-        Height="760"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Cadence"
+        Icon="pack://application:,,,/Assets/Cadence.png"
+        Width="980"
+        Height="780"
         MinWidth="880"
         MinHeight="640"
         WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
         Background="{StaticResource BgWindowBrush}"
+        StateChanged="Window_StateChanged"
         Closing="Window_Closing"
         Closed="Window_Closed">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="32"
+                            ResizeBorderThickness="6"
+                            CornerRadius="0"
+                            GlassFrameThickness="0" />
+    </shell:WindowChrome.WindowChrome>
 
-    <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="270" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
-
-        <!-- Left Sidebar -->
-        <Border Grid.Column="0"
-                Background="{StaticResource BgSidebarBrush}"
-                BorderBrush="{StaticResource BorderSubtleBrush}"
-                BorderThickness="0,0,1,0"
-                Padding="14">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <!-- Brand Header -->
-                <StackPanel Grid.Row="0" Margin="2,2,2,14">
-                    <TextBlock Text="ConsoleMode Pro"
-                               FontSize="20"
-                               FontWeight="Bold"
-                               Foreground="{StaticResource TextPrimaryBrush}" />
-                    <TextBlock x:Name="AppSubtitleText"
-                               Text="Console Frame Pacing"
-                               FontSize="12"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
-                </StackPanel>
-
-                <!-- Add / Remove Profile Actions -->
-                <Grid Grid.Row="1" Margin="0,0,0,10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button Grid.Column="0"
-                            Content="+ Add Game"
-                            Style="{StaticResource PrimaryButtonStyle}"
-                            Click="AddGameButton_Click" />
-                    <Button x:Name="RemoveGameButton"
-                            Grid.Column="1"
-                            Content="Remove"
-                            Style="{StaticResource DangerButtonStyle}"
-                            Margin="8,0,0,0"
-                            Padding="10,8"
-                            IsEnabled="False"
-                            Click="RemoveGameButton_Click" />
-                </Grid>
-
-                <!-- Game Profiles List -->
-                <ListBox x:Name="ProfilesListBox"
-                         Grid.Row="2"
-                         Style="{StaticResource SidebarListBoxStyle}"
-                         SelectionChanged="ProfilesListBox_SelectionChanged">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <TextBlock Text="{Binding DisplayName}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextPrimaryBrush}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Subtitle}"
-                                               FontSize="11"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <Border Grid.Column="1"
-                                        Background="#262D3A"
-                                        CornerRadius="5"
-                                        Padding="7,3"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding ModeLabel}"
-                                               FontSize="11"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextSecondaryBrush}" />
-                                </Border>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-
-                <!-- Combined Monitor & Engine Status Card -->
-                <Border Grid.Row="3"
-                        Background="{StaticResource BgCardBrush}"
-                        BorderBrush="{StaticResource BorderSubtleBrush}"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="11"
-                        Margin="0,10,0,0">
-                    <StackPanel>
-                        <TextBlock x:Name="MonitorSummaryText"
-                                   Text="Monitor: Checking..."
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextPrimaryBrush}" />
-                        <TextBlock x:Name="MonitorCapabilityText"
-                                   Text=""
-                                   FontSize="11"
-                                   Foreground="{StaticResource TextSecondaryBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,2,0,8" />
-                        <Border BorderBrush="{StaticResource BorderSubtleBrush}"
-                                BorderThickness="0,1,0,0"
-                                Padding="0,8,0,0">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse x:Name="EngineStatusDot"
-                                             Width="9"
-                                             Height="9"
-                                             Fill="{StaticResource SuccessBrush}"
-                                             VerticalAlignment="Center"
-                                             Margin="0,0,7,0" />
-                                    <TextBlock x:Name="EngineStatusDetail"
-                                               Text="Checking frame smoother..."
-                                               FontSize="11.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextPrimaryBrush}"
-                                               TextWrapping="Wrap" />
-                                </StackPanel>
-                                <TextBlock x:Name="EngineTelemetryText"
-                                           Text="Live FPS: Idle"
-                                           FontSize="11"
-                                           Foreground="{StaticResource TextMutedBrush}"
-                                           Margin="16,3,0,0" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Border>
-            </Grid>
-        </Border>
-
-        <!-- Right Settings Area -->
-        <Grid Grid.Column="1" Margin="22,18,22,18">
+    <Border x:Name="WindowRootBorder"
+            BorderBrush="{StaticResource BorderSubtleBrush}"
+            BorderThickness="1"
+            Background="{StaticResource BgWindowBrush}">
+        <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
+                <RowDefinition Height="32" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
+
+            <!-- Blended Retro Dark Slate-Teal Title Bar -->
+            <Border Grid.Row="0"
+                    Background="{StaticResource TitleBarBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Image Source="pack://application:,,,/Assets/Cadence.png"
+                               Width="16"
+                               Height="16"
+                               Margin="0,0,8,0"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                        <TextBlock Text="Cadence"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock x:Name="TitleVersionText"
+                                   Text=""
+                                   FontSize="11"
+                                   FontFamily="Consolas"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="8,1,0,0" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Stretch">
+                        <Button Content="&#xE921;"
+                                Style="{StaticResource WindowControlButtonStyle}"
+                                ToolTip="Minimize"
+                                Click="MinimizeButton_Click" />
+                        <Button x:Name="MaximizeRestoreButton"
+                                Content="&#xE922;"
+                                Style="{StaticResource WindowControlButtonStyle}"
+                                ToolTip="Maximize"
+                                Click="MaximizeRestoreButton_Click" />
+                        <Button Content="&#xE8BB;"
+                                Style="{StaticResource WindowCloseButtonStyle}"
+                                ToolTip="Close to tray"
+                                Click="CloseButton_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Main Two-Column Content -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="270" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Sidebar -->
+                <Border Grid.Column="0"
+                        Background="{StaticResource BgSidebarBrush}"
+                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                        BorderThickness="0,0,1,0"
+                        Padding="14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Brand Header with Win2000-style crisp cyan underline -->
+                        <StackPanel Grid.Row="0" Margin="2,2,2,12">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                <TextBlock Text="Cadence"
+                                           FontSize="20"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                            </StackPanel>
+                            <TextBlock x:Name="AppSubtitleText"
+                                       Text="Console Frame Pacing"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                            <Rectangle Height="2"
+                                       Fill="{StaticResource AccentBrush}"
+                                       Margin="0,8,0,0" />
+                        </StackPanel>
+
+                        <!-- Add / Remove Profile Actions -->
+                        <Grid Grid.Row="1" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0"
+                                    Content="+ Add Game"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Click="AddGameButton_Click" />
+                            <Button x:Name="RemoveGameButton"
+                                    Grid.Column="1"
+                                    Content="Remove"
+                                    Style="{StaticResource DangerButtonStyle}"
+                                    Margin="8,0,0,0"
+                                    Padding="10,8"
+                                    IsEnabled="False"
+                                    Click="RemoveGameButton_Click" />
+                        </Grid>
+
+                        <!-- Game Profiles List -->
+                        <ListBox x:Name="ProfilesListBox"
+                                 Grid.Row="2"
+                                 Style="{StaticResource SidebarListBoxStyle}"
+                                 SelectionChanged="ProfilesListBox_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding DisplayName}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextMutedBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1"
+                                                Background="#2C3540"
+                                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="2"
+                                                Padding="6,2"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding ModeLabel}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <!-- Auto-Update Banner (shown when a newer GitHub release is available) -->
+                        <Border x:Name="UpdateBannerBorder"
+                                Grid.Row="3"
+                                Background="#1B303A"
+                                BorderBrush="{StaticResource AccentBrush}"
+                                BorderThickness="1"
+                                CornerRadius="2"
+                                Padding="10"
+                                Margin="0,10,0,0"
+                                Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="UpdateBannerText"
+                                           Text="Update available"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                                <ProgressBar x:Name="UpdateProgressBar"
+                                             Height="5"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Margin="0,6,0,0"
+                                             Visibility="Collapsed"
+                                             Foreground="{StaticResource AccentBrush}"
+                                             Background="{StaticResource BgInputBrush}"
+                                             BorderThickness="0" />
+                                <TextBlock x:Name="UpdateBannerNoteText"
+                                           Text=""
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0"
+                                           Visibility="Collapsed" />
+                                <Button x:Name="InstallUpdateButton"
+                                        Content="Install &amp; Restart"
+                                        Style="{StaticResource PrimaryButtonStyle}"
+                                        Padding="8,5"
+                                        FontSize="11.5"
+                                        Margin="0,8,0,0"
+                                        Click="InstallUpdateButton_Click" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Combined Monitor & Engine Status Card -->
+                        <Border Grid.Row="4"
+                                Background="{StaticResource BgCardBrush}"
+                                BorderBrush="{StaticResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="2"
+                                Padding="11"
+                                Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="MonitorSummaryText"
+                                           Text="Monitor: Checking..."
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}" />
+                                <TextBlock x:Name="MonitorCapabilityText"
+                                           Text=""
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,8" />
+                                <Border BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,8,0,0">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse x:Name="EngineStatusDot"
+                                                     Width="8"
+                                                     Height="8"
+                                                     Fill="{StaticResource SuccessBrush}"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,7,0" />
+                                            <TextBlock x:Name="EngineStatusDetail"
+                                                       Text="Checking frame smoother..."
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="EngineTelemetryText"
+                                                   Text="Live FPS: Idle"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   Margin="15,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- Right Settings Area -->
+                <Grid Grid.Column="1" Margin="20,16,20,16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
 
             <!-- Session Status Bar -->
             <Border Grid.Row="0"
                     Background="{StaticResource BgCardBrush}"
                     BorderBrush="{StaticResource BorderSubtleBrush}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="2"
                     Padding="16,12"
                     Margin="0,0,0,14">
                 <Grid>
@@ -387,7 +503,7 @@
                                 <Border Background="{StaticResource BgInputBrush}"
                                         BorderBrush="{StaticResource BorderSubtleBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="6"
+                                        CornerRadius="2"
                                         Padding="12"
                                         Margin="0,6,0,10">
                                     <StackPanel>
@@ -590,7 +706,7 @@
                                           Margin="0,0,0,6"
                                           Click="ProfileOptionChanged" />
                                 <CheckBox x:Name="ForceFlipModelCheck"
-                                          Content="Modernize older DirectX 11 display mode (only applies if launched from ConsoleMode Pro)"
+                                          Content="Modernize older DirectX 11 display mode (only applies if launched from Cadence)"
                                           Foreground="{StaticResource TextPrimaryBrush}"
                                           Margin="0,0,0,4"
                                           Click="ProfileOptionChanged" />
@@ -624,11 +740,21 @@
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}"
                                            Margin="0,0,0,8" />
-                                <CheckBox x:Name="StartWithWindowsCheck" Content="Start ConsoleMode Pro with Windows (minimized to tray)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
+                                <CheckBox x:Name="StartWithWindowsCheck" Content="Start Cadence with Windows (minimized to tray)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="RestoreRefreshCheck" Content="Return monitor refresh rate to normal when a game closes" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="GlobalOverlayEnableCheck" Content="Enable in-game overlay for all games (uncheck to turn off completely)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
-                                <CheckBox x:Name="ShowAmdUpscalerToolsCheck" Content="Show AMD FSR 4 &amp; OptiScaler tools (even on non-AMD GPUs)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" Click="GlobalOptionChanged" />
-                                <Button Content="Open Logs Folder" Style="{StaticResource BaseButtonStyle}" HorizontalAlignment="Left" Margin="0,0,0,14" Click="OpenLogsButton_Click" />
+                                <CheckBox x:Name="ShowAmdUpscalerToolsCheck" Content="Show AMD FSR 4 &amp; OptiScaler tools (even on non-AMD GPUs)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
+                                <CheckBox x:Name="CheckForUpdatesOnStartupCheck" Content="Check for Cadence updates automatically on startup" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" Click="GlobalOptionChanged" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                    <Button Content="Open Logs Folder" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="OpenLogsButton_Click" />
+                                    <Button x:Name="CheckForUpdatesButton" Content="Check for Updates" Style="{StaticResource BaseButtonStyle}" Click="CheckForUpdatesButton_Click" />
+                                    <TextBlock x:Name="UpdateStatusText"
+                                               Text=""
+                                               FontSize="11.5"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="10,0,0,0" />
+                                </StackPanel>
 
                                 <!-- Nested Recent Activity Console -->
                                 <Expander x:Name="ActivityExpander"
@@ -686,6 +812,8 @@
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
+                </Grid>
+            </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </Window>

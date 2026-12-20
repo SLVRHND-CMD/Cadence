@@ -1,26 +1,35 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework">
 
-    <!-- Palette -->
-    <Color x:Key="BgWindowColor">#121417</Color>
-    <Color x:Key="BgSidebarColor">#181B20</Color>
-    <Color x:Key="BgCardColor">#1E2229</Color>
-    <Color x:Key="BgInputColor">#15181E</Color>
-    <Color x:Key="BorderSubtleColor">#2A303B</Color>
-    <Color x:Key="AccentColor">#3B82F6</Color>
-    <Color x:Key="AccentHoverColor">#2563EB</Color>
-    <Color x:Key="SuccessColor">#10B981</Color>
-    <Color x:Key="WarningColor">#F59E0B</Color>
-    <Color x:Key="DangerColor">#EF4444</Color>
-    <Color x:Key="TextPrimaryColor">#F3F4F6</Color>
-    <Color x:Key="TextSecondaryColor">#9CA3AF</Color>
-    <Color x:Key="TextMutedColor">#6B7280</Color>
+    <!-- Palette (Win2000 Dark Edition / Cadence) -->
+    <Color x:Key="BgWindowColor">#1A1E24</Color>
+    <Color x:Key="BgSidebarColor">#20252C</Color>
+    <Color x:Key="BgCardColor">#242A32</Color>
+    <Color x:Key="BgInputColor">#14181E</Color>
+    <Color x:Key="BorderSubtleColor">#3A434F</Color>
+    <Color x:Key="BorderHighlightColor">#4B5666</Color>
+    <Color x:Key="TitleBarStartColor">#264654</Color>
+    <Color x:Key="TitleBarEndColor">#1B2D36</Color>
+    <Color x:Key="AccentColor">#4CC9D8</Color>
+    <Color x:Key="AccentHoverColor">#38B2C2</Color>
+    <Color x:Key="SuccessColor">#22C58B</Color>
+    <Color x:Key="WarningColor">#EAB308</Color>
+    <Color x:Key="DangerColor">#E05252</Color>
+    <Color x:Key="TextPrimaryColor">#EDF1F5</Color>
+    <Color x:Key="TextSecondaryColor">#A2AEBC</Color>
+    <Color x:Key="TextMutedColor">#73808F</Color>
 
     <SolidColorBrush x:Key="BgWindowBrush" Color="{StaticResource BgWindowColor}" />
     <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebarColor}" />
     <SolidColorBrush x:Key="BgCardBrush" Color="{StaticResource BgCardColor}" />
     <SolidColorBrush x:Key="BgInputBrush" Color="{StaticResource BgInputColor}" />
     <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}" />
+    <SolidColorBrush x:Key="BorderHighlightBrush" Color="{StaticResource BorderHighlightColor}" />
+    <LinearGradientBrush x:Key="TitleBarBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="{StaticResource TitleBarStartColor}" Offset="0" />
+        <GradientStop Color="{StaticResource TitleBarEndColor}" Offset="1" />
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}" />
     <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHoverColor}" />
     <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}" />
@@ -41,9 +50,9 @@
         <Setter Property="Background" Value="{StaticResource BgCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Padding" Value="16" />
-        <Setter Property="Margin" Value="0,0,0,12" />
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Padding" Value="14" />
+        <Setter Property="Margin" Value="0,0,0,10" />
     </Style>
 
     <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
@@ -73,7 +82,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="6"
+                            CornerRadius="2"
                             Padding="{TemplateBinding Padding}">
                         <ScrollViewer x:Name="PART_ContentHost" />
                     </Border>
@@ -102,7 +111,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="7"
+                            CornerRadius="2"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -125,7 +134,7 @@
     <Style x:Key="PrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
         <Setter Property="Background" Value="{StaticResource AccentBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="Foreground" Value="#0E171D" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -133,7 +142,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="7"
+                            CornerRadius="2"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -142,7 +151,7 @@
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentHoverBrush}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="#93C5FD" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="#9BE7F0" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45" />
@@ -164,7 +173,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="7"
+                            CornerRadius="2"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -196,7 +205,7 @@
                             Background="{StaticResource BgInputBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="2"
                             Padding="12,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -223,7 +232,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#475569" />
+                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#526072" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="PillBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -239,7 +248,7 @@
                                 <Condition Property="IsChecked" Value="True" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#93C5FD" />
+                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#9BE7F0" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="PillBorder" Property="Opacity" Value="0.42" />
@@ -268,7 +277,7 @@
                                 Grid.Column="1"
                                 Width="40"
                                 Height="22"
-                                CornerRadius="11"
+                                CornerRadius="2"
                                 Background="#2D3340"
                                 BorderBrush="{StaticResource BorderSubtleBrush}"
                                 BorderThickness="1"
@@ -295,7 +304,7 @@
                                 <Condition Property="IsChecked" Value="True" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="Track" Property="BorderBrush" Value="#93C5FD" />
+                            <Setter TargetName="Track" Property="BorderBrush" Value="#9BE7F0" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45" />
@@ -325,7 +334,7 @@
                                         Background="Transparent"
                                         BorderBrush="Transparent"
                                         BorderThickness="1"
-                                        CornerRadius="8"
+                                        CornerRadius="2"
                                         Padding="{TemplateBinding Padding}">
                                     <ContentPresenter />
                                 </Border>
@@ -345,7 +354,7 @@
                                             <Condition Property="IsSelected" Value="True" />
                                             <Condition Property="IsKeyboardFocused" Value="True" />
                                         </MultiTrigger.Conditions>
-                                        <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#93C5FD" />
+                                        <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#9BE7F0" />
                                     </MultiTrigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -369,13 +378,13 @@
                             Background="{StaticResource BgInputBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="2"
                             Padding="14,9">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#475569" />
+                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#526072" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="PillBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -389,7 +398,7 @@
                                 <Condition Property="IsChecked" Value="True" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#93C5FD" />
+                            <Setter TargetName="PillBorder" Property="BorderBrush" Value="#9BE7F0" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="PillBorder" Property="Opacity" Value="0.42" />
@@ -413,13 +422,13 @@
                             Background="{StaticResource BgInputBrush}"
                             BorderBrush="{StaticResource BorderSubtleBrush}"
                             BorderThickness="1"
-                            CornerRadius="7"
+                            CornerRadius="2"
                             Padding="12,6">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="#475569" />
+                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="#526072" />
                             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
@@ -435,7 +444,7 @@
                                 <Condition Property="IsChecked" Value="True" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="#93C5FD" />
+                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="#9BE7F0" />
                         </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -456,7 +465,7 @@
                     <Border Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="10">
+                            CornerRadius="2">
                         <StackPanel>
                             <ToggleButton x:Name="HeaderToggle"
                                           IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
@@ -471,7 +480,7 @@
                                                 Background="{TemplateBinding Background}"
                                                 BorderBrush="Transparent"
                                                 BorderThickness="1"
-                                                CornerRadius="10"
+                                                CornerRadius="2"
                                                 Padding="{TemplateBinding Padding}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -532,7 +541,7 @@
                     <Border x:Name="Bd"
                             Background="{TemplateBinding Background}"
                             Padding="{TemplateBinding Padding}"
-                            CornerRadius="4"
+                            CornerRadius="2"
                             Margin="3,1">
                         <ContentPresenter VerticalAlignment="Center" />
                     </Border>
@@ -570,7 +579,7 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="6" />
+                                CornerRadius="2" />
                         <ToggleButton x:Name="ToggleButton"
                                       Focusable="False"
                                       ClickMode="Press"
@@ -615,7 +624,7 @@
                                     Background="{StaticResource BgCardBrush}"
                                     BorderBrush="{StaticResource BorderSubtleBrush}"
                                     BorderThickness="1"
-                                    CornerRadius="6"
+                                    CornerRadius="2"
                                     Margin="0,4,0,0"
                                     MinWidth="{TemplateBinding ActualWidth}"
                                     MaxHeight="{TemplateBinding MaxDropDownHeight}">
@@ -628,7 +637,7 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="ComboBorder" Property="BorderBrush" Value="#475569" />
+                            <Setter TargetName="ComboBorder" Property="BorderBrush" Value="#526072" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -641,6 +650,60 @@
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+
+    <!-- Blended Custom Title Bar Window Controls -->
+    <Style x:Key="WindowControlButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="38" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#345867" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#213A45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="WindowCloseButtonStyle" TargetType="Button" BasedOn="{StaticResource WindowControlButtonStyle}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#C43B3B" />
+                            <Setter Property="Foreground" Value="#FFFFFF" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#9E2D2D" />
+                            <Setter Property="Foreground" Value="#FFFFFF" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

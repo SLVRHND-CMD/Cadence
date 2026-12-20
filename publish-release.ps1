@@ -12,19 +12,19 @@ $projectPath = Join-Path $PSScriptRoot "src\ConsoleModePro\ConsoleModePro.csproj
 $releasesDir = Join-Path $PSScriptRoot "releases"
 $previousDir = Join-Path $releasesDir "previous"
 $stagingDir = Join-Path $releasesDir ".staging"
-$latestExe = Join-Path $releasesDir "ConsoleModePro.exe"
+$latestExe = Join-Path $releasesDir "Cadence.exe"
 $latestHookDll = Join-Path $releasesDir "ConsoleModePro.Hook.x64.dll"
 $latestDriversDll = Join-Path $releasesDir "ConsoleModePro.Drivers.x64.dll"
-$previousExe = Join-Path $previousDir "ConsoleModePro.exe"
+$previousExe = Join-Path $previousDir "Cadence.exe"
 $previousHookDll = Join-Path $previousDir "ConsoleModePro.Hook.x64.dll"
 $previousDriversDll = Join-Path $previousDir "ConsoleModePro.Drivers.x64.dll"
 
 # Guard against replacing a running release executable.
-$running = Get-Process -Name "ConsoleModePro" -ErrorAction SilentlyContinue
+$running = Get-Process -Name "Cadence" -ErrorAction SilentlyContinue
 foreach ($proc in $running) {
     try {
         if ($proc.Path -and [string]::Equals($proc.Path, $latestExe, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "ConsoleMode Pro is currently running from '$latestExe'. Please exit it from the system tray first."
+            throw "Cadence is currently running from '$latestExe'. Please exit it from the system tray first."
         }
     }
     catch [System.ComponentModel.Win32Exception] {
@@ -78,7 +78,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
 
-$stagedExe = Join-Path $stagingDir "ConsoleModePro.exe"
+$stagedExe = Join-Path $stagingDir "Cadence.exe"
 $stagedHookDll = Join-Path $stagingDir "ConsoleModePro.Hook.x64.dll"
 $stagedDriversDll = Join-Path $stagingDir "ConsoleModePro.Drivers.x64.dll"
 if (-not (Test-Path -LiteralPath $stagedExe)) {
@@ -119,7 +119,7 @@ if (Test-Path -LiteralPath $stagingDir) {
 $exeMb = [Math]::Round((Get-Item -LiteralPath $latestExe).Length / 1MB, 2)
 $hookKb = [Math]::Round((Get-Item -LiteralPath $latestHookDll).Length / 1KB, 1)
 $drvKb = [Math]::Round((Get-Item -LiteralPath $latestDriversDll).Length / 1KB, 1)
-Write-Host "Published ConsoleMode Pro release: $latestExe ($exeMb MB) + Hook ($hookKb KB) + Drivers ($drvKb KB)"
+Write-Host "Published Cadence release: $latestExe ($exeMb MB) + Hook ($hookKb KB) + Drivers ($drvKb KB)"
 if ($savedPrevious) {
     Write-Host "Backed up previous release to: $previousDir"
 }

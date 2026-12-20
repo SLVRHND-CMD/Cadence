@@ -70,6 +70,7 @@ public partial class MainWindow : Window
     private readonly IUpscalerDownloader _upscalerDownloader;
     private readonly IGameLibraryScanner? _gameLibraryScanner;
     private readonly StabilityGuardService? _stabilityGuard;
+    private readonly IUpdateService? _updateService;
     private readonly PrerequisiteChecker _preflight;
     private readonly ObservableCollection<PreflightItemViewModel> _preflightItems = [];
     private readonly ObservableCollection<ActivityItemViewModel> _activityItems = [];
@@ -79,6 +80,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _launchCts;
     private bool _downloadInProgress;
     private CancellationTokenSource? _downloadCts;
+    private UpdateCheckResult? _availableUpdate;
+    private bool _updateBusy;
+    private CancellationTokenSource? _updateCts;
 
     private AppConfig _config;
     private bool _suppressUiEvents;
@@ -98,13 +102,16 @@ public partial class MainWindow : Window
         IUpscalerDownloader upscalerDownloader,
         Action openLogsAction,
         IGameLibraryScanner? gameLibraryScanner = null,
-        StabilityGuardService? stabilityGuard = null)
+        StabilityGuardService? stabilityGuard = null,
+        IUpdateService? updateService = null)
     {
         InitializeComponent();
         Version? ver = Assembly.GetExecutingAssembly().GetName().Version;
         if (ver is not null)
         {
-            AppSubtitleText.Text = $"Console Frame Pacing  •  v{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
+            string verText = $"v{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
+            TitleVersionText.Text = verText;
+            AppSubtitleText.Text = $"Console Frame Pacing  •  {verText}";
         }
 
         _displayService = displayService;
@@ -121,6 +128,7 @@ public partial class MainWindow : Window
         _upscalerDownloader = upscalerDownloader;
         _gameLibraryScanner = gameLibraryScanner;
         _stabilityGuard = stabilityGuard;
+        _updateService = updateService;
         _preflight = new PrerequisiteChecker(_nativeEngine, _displayService, _vrrProvider, _gameLauncher);
 
         _config = _configStore.LoadConfig();
@@ -137,6 +145,7 @@ public partial class MainWindow : Window
         _orchestrator.StateChanged += OnOrchestratorStateChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         IsVisibleChanged += Window_IsVisibleChanged;
+        Loaded += Window_Loaded;
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _telemetryTimer.Tick += (_, _) =>
@@ -169,6 +178,39 @@ public partial class MainWindow : Window
         UpdateSessionBanner(_orchestrator.State, _orchestrator.StatusMessage);
     }
 
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_config.Global.CheckForUpdatesOnStartup && _updateService is not null)
+        {
+            _ = CheckForUpdatesAsync(manual: false);
+        }
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+        {
+            WindowRootBorder.Padding = new Thickness(7);
+            MaximizeRestoreButton.Content = "\uE923";
+            MaximizeRestoreButton.ToolTip = "Restore";
+        }
+        else
+        {
+            WindowRootBorder.Padding = new Thickness(0);
+            MaximizeRestoreButton.Content = "\uE922";
+            MaximizeRestoreButton.ToolTip = "Maximize";
+        }
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (IsVisible && !Dispatcher.HasShutdownStarted)
@@ -196,7 +238,9 @@ public partial class MainWindow : Window
         try { _launchCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _downloadCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _upscalerVerifyCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _updateCts?.Cancel(); } catch (ObjectDisposedException) { }
         _telemetryTimer.Stop();
+        Loaded -= Window_Loaded;
         IsVisibleChanged -= Window_IsVisibleChanged;
         _orchestrator.StateChanged -= OnOrchestratorStateChanged;
         _logger.EntryLogged -= OnLogEntryLogged;
@@ -350,7 +394,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 $"'{chosenExe}' is a protected Windows or system executable and cannot be hooked.",
-                "ConsoleMode Pro",
+                "Cadence",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return;
@@ -360,7 +404,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 $"The selected file '{chosenExe}' does not match this profile's executable '{profile.ExeName}'.",
-                "ConsoleMode Pro",
+                "Cadence",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
             return;
@@ -544,7 +588,7 @@ public partial class MainWindow : Window
         if (!status.IpcInitialized)
         {
             return (
-                "IPC link unavailable — restart ConsoleMode Pro if this persists.",
+                "IPC link unavailable — restart Cadence if this persists.",
                 "Live FPS: Unavailable",
                 string.Empty);
         }
@@ -736,6 +780,7 @@ public partial class MainWindow : Window
         RestoreRefreshCheck.IsChecked = _config.Global.RestoreRefreshRateOnExit;
         GlobalOverlayEnableCheck.IsChecked = _config.Global.EnableInGameOverlay;
         ShowAmdUpscalerToolsCheck.IsChecked = _config.Global.ShowAmdUpscalerTools;
+        CheckForUpdatesOnStartupCheck.IsChecked = _config.Global.CheckForUpdatesOnStartup;
         Fsr4GpuTierCombo.SelectedIndex = Math.Clamp((int)_config.Global.PreferredFsr4GpuTier, 0, 3);
         _suppressUiEvents = false;
         LoadLibraryStatusUi();
@@ -857,7 +902,7 @@ public partial class MainWindow : Window
         string exe = NativeEngineService.NormalizeExeName(dialog.SelectedExeName);
         if (_config.Profiles.Any(p => string.Equals(p.ExeName, exe, StringComparison.OrdinalIgnoreCase)))
         {
-            MessageBox.Show($"'{exe}' is already in your game list.", "ConsoleMode Pro", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show($"'{exe}' is already in your game list.", "Cadence", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1008,6 +1053,7 @@ public partial class MainWindow : Window
         _config.Global.RestoreRefreshRateOnExit = RestoreRefreshCheck.IsChecked == true;
         _config.Global.EnableInGameOverlay = GlobalOverlayEnableCheck.IsChecked == true;
         _config.Global.ShowAmdUpscalerTools = ShowAmdUpscalerToolsCheck.IsChecked == true;
+        _config.Global.CheckForUpdatesOnStartup = CheckForUpdatesOnStartupCheck.IsChecked == true;
         _configStore.SaveConfig(_config);
         _orchestrator.RefreshActiveGlobalSettings();
         UpdateUpscalerCardVisibility(SelectedProfile);
@@ -1024,7 +1070,7 @@ public partial class MainWindow : Window
         GameProfile? profile = SelectedProfile;
         if (profile is null)
         {
-            MessageBox.Show("Select a game profile first.", "ConsoleMode Pro", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Select a game profile first.", "Cadence", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
@@ -1033,12 +1079,176 @@ public partial class MainWindow : Window
 
     private void OpenLogsButton_Click(object sender, RoutedEventArgs e) => _openLogsAction();
 
+    private void CheckForUpdatesButton_Click(object sender, RoutedEventArgs e)
+    {
+        _ = CheckForUpdatesAsync(manual: true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_updateService is null || _updateBusy)
+        {
+            return;
+        }
+
+        _updateBusy = true;
+        CheckForUpdatesButton.IsEnabled = false;
+        if (manual)
+        {
+            UpdateStatusText.Text = "Checking GitHub...";
+        }
+
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+
+        try
+        {
+            UpdateCheckResult result = await _updateService.CheckForUpdateAsync(_updateCts.Token);
+            if (Dispatcher.HasShutdownStarted)
+            {
+                return;
+            }
+
+            if (result.UpdateAvailable)
+            {
+                _availableUpdate = result;
+                UpdateStatusText.Text = $"Update {result.LatestVersion} available";
+                RefreshUpdateBannerState();
+            }
+            else if (manual)
+            {
+                UpdateStatusText.Text = result.Message;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore shutdown cancellation.
+        }
+        finally
+        {
+            _updateBusy = false;
+            if (!Dispatcher.HasShutdownStarted)
+            {
+                CheckForUpdatesButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private void RefreshUpdateBannerState()
+    {
+        if (_availableUpdate is null || !_availableUpdate.UpdateAvailable)
+        {
+            UpdateBannerBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        UpdateBannerBorder.Visibility = Visibility.Visible;
+        if (_updateBusy)
+        {
+            InstallUpdateButton.IsEnabled = false;
+            return;
+        }
+
+        UpdateBannerText.Text = $"Update {_availableUpdate.LatestVersion} Ready";
+        bool gameActive = _orchestrator.State != SessionState.Idle;
+        InstallUpdateButton.IsEnabled = !gameActive;
+        if (gameActive)
+        {
+            UpdateBannerNoteText.Text = "Close your active game session to install this update.";
+            UpdateBannerNoteText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpdateBannerNoteText.Text = "Downloads, verifies SHA-256, swaps files, and restarts.";
+            UpdateBannerNoteText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void InstallUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateService is null || _availableUpdate is null || _updateBusy)
+        {
+            return;
+        }
+
+        if (_orchestrator.State != SessionState.Idle)
+        {
+            RefreshUpdateBannerState();
+            return;
+        }
+
+        _updateBusy = true;
+        InstallUpdateButton.IsEnabled = false;
+        CheckForUpdatesButton.IsEnabled = false;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateProgressBar.Value = 5;
+        UpdateBannerNoteText.Text = $"Downloading {_availableUpdate.LatestVersion}...";
+        UpdateBannerNoteText.Visibility = Visibility.Visible;
+
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+
+        var progress = new Progress<UpdateDownloadProgress>(p =>
+        {
+            UpdateProgressBar.Value = p.Percent;
+            UpdateBannerNoteText.Text = p.StatusText;
+        });
+
+        try
+        {
+            UpdateApplyResult staged = await _updateService.DownloadAndStageUpdateAsync(
+                _availableUpdate,
+                progress,
+                _updateCts.Token);
+
+            if (!staged.Succeeded)
+            {
+                UpdateProgressBar.Visibility = Visibility.Collapsed;
+                UpdateBannerNoteText.Text = staged.Message;
+                _updateBusy = false;
+                RefreshUpdateBannerState();
+                CheckForUpdatesButton.IsEnabled = true;
+                return;
+            }
+
+            string installDir = AppContext.BaseDirectory;
+            bool started = _updateService.LaunchStagedUpdateAndRequestExit(
+                staged.StagedDirectory,
+                installDir,
+                Environment.ProcessId,
+                restartMinimizedToTray: false,
+                out string launchError);
+
+            if (!started)
+            {
+                UpdateProgressBar.Visibility = Visibility.Collapsed;
+                UpdateBannerNoteText.Text = launchError;
+                _updateBusy = false;
+                RefreshUpdateBannerState();
+                CheckForUpdatesButton.IsEnabled = true;
+                return;
+            }
+
+            AllowRealClose();
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            UpdateProgressBar.Visibility = Visibility.Collapsed;
+            UpdateBannerNoteText.Text = $"Update failed: {ex.Message}";
+            _updateBusy = false;
+            RefreshUpdateBannerState();
+            CheckForUpdatesButton.IsEnabled = true;
+        }
+    }
+
     private void UpdateSessionBanner(SessionState state, string message)
     {
         SessionHeadlineText.Text = state == SessionState.Idle ? "Ready" : "Active";
         SessionDetailText.Text = message;
         ActivateToggleButton.Content = state == SessionState.Idle ? "Apply Now" : "Stop Session";
         RefreshPreflight();
+        RefreshUpdateBannerState();
     }
 
     private void OverlayHudModeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)

@@ -72,7 +72,7 @@ jobs:
             $numVer = "1.0.0.0"
           }
 
-          $bundleDir = "dist\ConsoleModePro-win-x64"
+          $bundleDir = "dist\Cadence-win-x64"
           dotnet publish src/ConsoleModePro/ConsoleModePro.csproj `
             -c Release `
             -r win-x64 `
@@ -100,7 +100,7 @@ jobs:
           Copy-Item -LiteralPath "LICENSE" -Destination (Join-Path $bundleDir "LICENSE") -Force
           Copy-Item -LiteralPath "NOTICE.md" -Destination (Join-Path $bundleDir "NOTICE.md") -Force
 
-          foreach ($file in @("ConsoleModePro.exe", "ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll", "LICENSE", "NOTICE.md")) {
+          foreach ($file in @("Cadence.exe", "ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll", "LICENSE", "NOTICE.md")) {
             $path = Join-Path $bundleDir $file
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Missing release bundle file: $path"
@@ -109,13 +109,13 @@ jobs:
             Write-Host "Bundled $file ($sizeKb KB)"
           }
 
-          $zipName = "ConsoleModePro-$tag-win-x64.zip"
+          $zipName = "Cadence-$tag-win-x64.zip"
           $zipPath = Join-Path "dist" $zipName
           Compress-Archive -Path "$bundleDir\*" -DestinationPath $zipPath -Force
 
           $hashTargets = @(
             @{ Path = $zipPath; Name = $zipName },
-            @{ Path = (Join-Path $bundleDir "ConsoleModePro.exe"); Name = "ConsoleModePro.exe" },
+            @{ Path = (Join-Path $bundleDir "Cadence.exe"); Name = "Cadence.exe" },
             @{ Path = (Join-Path $bundleDir "ConsoleModePro.Hook.x64.dll"); Name = "ConsoleModePro.Hook.x64.dll" },
             @{ Path = (Join-Path $bundleDir "ConsoleModePro.Drivers.x64.dll"); Name = "ConsoleModePro.Drivers.x64.dll" }
           )
@@ -135,7 +135,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $zipPath = "dist\ConsoleModePro-$tag-win-x64.zip"
+          $zipPath = "dist\Cadence-$tag-win-x64.zip"
           $sumsPath = "dist\SHA256SUMS.txt"
           $notesPath = "docs\release-notes\$tag.md"
 
@@ -143,7 +143,7 @@ jobs:
             "release", "create", $tag,
             $zipPath,
             $sumsPath,
-            "--title", "ConsoleMode Pro $tag"
+            "--title", "Cadence $tag"
           )
 
           if (Test-Path -LiteralPath $notesPath) {

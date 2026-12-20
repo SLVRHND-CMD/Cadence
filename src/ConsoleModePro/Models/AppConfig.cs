@@ -13,6 +13,7 @@ public sealed class GlobalSettings
     public Fsr4GpuTier PreferredFsr4GpuTier { get; set; } = Fsr4GpuTier.Rx6000;
     public SyncStrategy DefaultSyncStrategy { get; set; } = SyncStrategy.FixedIntegerRefresh;
     public int QuickActivateDelaySeconds { get; set; } = 5;
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
 }
 
 public sealed class AppConfig

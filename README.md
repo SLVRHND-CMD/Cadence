@@ -1,30 +1,34 @@
 <div align="center">
 
-# ConsoleMode Pro
+<img src="./src/ConsoleModePro/Assets/Cadence.png" alt="Cadence Icon" width="84" />
+
+# Cadence
+
+*(formerly ConsoleMode Pro)*
 
 **Give your Windows PC games smooth, console-like frame pacing — no extra apps or complicated setup required.**
 
 [![Platform](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square&logo=windows)](https://dotnet.microsoft.com/)
 [![Engine](https://img.shields.io/badge/Works%20With-DX11%20%7C%20DX12%20%7C%20Vulkan%20%7C%20OpenGL-00599C?style=flat-square)](./native/ConsoleModePro.Hook)
-[![Overlay](https://img.shields.io/badge/In--Game%20Menu-Controller%20%2B%20Keyboard-8B5CF6?style=flat-square)](./native/ConsoleModePro.Hook)
-[![VRR](https://img.shields.io/badge/VRR-G--Sync%20%2B%20FreeSync-10B981?style=flat-square)](./native/ConsoleModePro.Drivers)
-[![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](./LICENSE)
+[![Overlay](https://img.shields.io/badge/In--Game%20Menu-Controller%20%2B%20Keyboard-4CC9D8?style=flat-square)](./native/ConsoleModePro.Hook)
+[![VRR](https://img.shields.io/badge/VRR-G--Sync%20%2B%20FreeSync-22C58B?style=flat-square)](./native/ConsoleModePro.Drivers)
+[![License](https://img.shields.io/badge/License-MIT-22C58B?style=flat-square)](./LICENSE)
 
 </div>
 
 ---
 
-## What Does ConsoleMode Pro Do?
+## What Does Cadence Do?
 
 On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or micro-stutters. On PC, built-in frame limiters often stutter or feel uneven, and setting up third-party tools like RTSS takes work.
 
-**ConsoleMode Pro** handles everything in one standalone app:
+**Cadence** handles everything in one standalone, retro-minimalist dark utility:
 - Picks the best refresh rate (or turns on **FreeSync / G-Sync**) on your main monitor while you play, then puts it back when you quit.
 - Locks your game to **60 FPS**, **40 FPS** (the sweet spot on 120Hz+ screens), **30 FPS**, or a **Custom FPS** with even, steady frame delivery.
 - Gives you a clean **in-game quick menu** (`Alt + Insert` or `Guide + A` / `LB + RB + View`) so you can change FPS targets from your couch.
-- Keeps an eye on performance with **Stability Guard** and can optionally manage **AMD FSR 4 & OptiScaler** with automatic backups and file checks.
+- Keeps an eye on performance with **Stability Guard**, checks GitHub for **built-in 1-click updates**, and can optionally manage **AMD FSR 4 & OptiScaler** with automatic backups and file checks.
 
-> **Important Note for Online Games:** ConsoleMode Pro is built for **single-player and offline games**. Because it attaches directly to a game to pace frames, **do not use it with online multiplayer games that use anti-cheat** (like Vanguard, Easy Anti-Cheat, BattlEye, or Ricochet). For multiplayer/anti-cheat games, use [**ConsoleMode Lite**](https://github.com/SLVRHND-CMD/ConsoleMode) instead.
+> **Important Note for Online Games:** Cadence is built for **single-player and offline games**. Because it attaches directly to a game to pace frames, **do not use it with online multiplayer games that use anti-cheat** (like Vanguard, Easy Anti-Cheat, BattlEye, or Ricochet). For multiplayer/anti-cheat games, use [**ConsoleMode Lite**](https://github.com/SLVRHND-CMD/ConsoleMode) instead.
 
 ---
 
@@ -32,14 +36,16 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 You don't need to install any coding tools or extra frame-limiter apps:
 
-1. **Download:** Grab **`ConsoleModePro-v1.1.0-win-x64.zip`** from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) *(see what's new in [CHANGELOG.md](./CHANGELOG.md), and you can also download `SHA256SUMS.txt` if you want to verify the download)*.
+1. **Download:** Grab **`Cadence-v1.2.0-win-x64.zip`** from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) *(see what's new in [CHANGELOG.md](./CHANGELOG.md), and you can also download `SHA256SUMS.txt` if you want to verify the download)*.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
-   - `ConsoleModePro.exe`
+   - `Cadence.exe`
    - `ConsoleModePro.Hook.x64.dll`
    - `ConsoleModePro.Drivers.x64.dll`
-3. **Play:** Open `ConsoleModePro.exe`, click **+ Add Game** (it automatically finds your installed Steam games!), pick **60**, **40**, **30**, or **Custom FPS**, and hit **▶ Launch Game** (or **Apply Now** if the game is already running).
+3. **Play:** Open `Cadence.exe`, click **+ Add Game** (it automatically finds your installed Steam games!), pick **60**, **40**, **30**, or **Custom FPS**, and hit **▶ Launch Game** (or **Apply Now** if the game is already running).
 
-*Want early test builds before a release? Check the latest green run in [**GitHub Actions CI**](https://github.com/SLVRHND-CMD/ConsoleModePro/actions) and download the **`ConsoleModePro-win-x64`** artifact.*
+*Upgrading from ConsoleMode Pro v1.1.0? Just run `Cadence.exe` — all your saved game profiles, settings, and downloaded OptiScaler / FSR 4 files carry over automatically from `%AppData%\ConsoleModePro`, and future updates install right inside the app!*
+
+*Want early test builds before a release? Check the latest green run in [**GitHub Actions CI**](https://github.com/SLVRHND-CMD/ConsoleModePro/actions) and download the **`Cadence-win-x64`** artifact.*
 
 ---
 

@@ -117,7 +117,7 @@ public partial class AddGameDialog : Window
 
         if (isProtectedExecutable(normalizedExe))
         {
-            return (false, null, $"'{normalizedExe}' is protected and cannot be hooked by ConsoleMode Pro.");
+            return (false, null, $"'{normalizedExe}' is protected and cannot be hooked by Cadence.");
         }
 
         return (true, normalizedExe, null);

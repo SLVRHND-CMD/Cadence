@@ -1,3 +1,5 @@
+using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using ConsoleModePro.Services;
 using Drawing = System.Drawing;
@@ -24,11 +26,11 @@ public sealed class TrayManager : IDisposable
         Action onOpenLogsRequested,
         Action onExitRequested)
     {
-        _idleIcon = CreateProgrammaticIcon(Drawing.Color.FromArgb(59, 130, 246));
-        _activeIcon = CreateProgrammaticIcon(Drawing.Color.FromArgb(16, 185, 129));
-        _warningIcon = CreateProgrammaticIcon(Drawing.Color.FromArgb(245, 158, 11));
+        _idleIcon = CreateTrayIcon(Drawing.Color.FromArgb(76, 201, 216));
+        _activeIcon = CreateTrayIcon(Drawing.Color.FromArgb(34, 197, 139));
+        _warningIcon = CreateTrayIcon(Drawing.Color.FromArgb(234, 179, 8));
 
-        _openMenuItem = new Forms.ToolStripMenuItem("Open ConsoleMode Pro");
+        _openMenuItem = new Forms.ToolStripMenuItem("Open Cadence");
         _openMenuItem.Click += (_, _) => onOpenRequested();
 
         _deactivateMenuItem = new Forms.ToolStripMenuItem("Stop Session")
@@ -53,7 +55,7 @@ public sealed class TrayManager : IDisposable
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _idleIcon,
-            Text = "ConsoleMode Pro - Ready",
+            Text = "Cadence - Ready",
             ContextMenuStrip = _contextMenu,
             Visible = true
         };
@@ -78,7 +80,7 @@ public sealed class TrayManager : IDisposable
             ? _warningIcon
             : (state != SessionState.Idle ? _activeIcon : _idleIcon);
 
-        string tooltip = $"ConsoleMode Pro - {statusText}";
+        string tooltip = $"Cadence - {statusText}";
         if (tooltip.Length > 63)
         {
             tooltip = tooltip[..60] + "...";
@@ -117,26 +119,43 @@ public sealed class TrayManager : IDisposable
         _warningIcon.Dispose();
     }
 
-    private static Drawing.Icon CreateProgrammaticIcon(Drawing.Color ringColor)
+    private static Drawing.Icon CreateTrayIcon(Drawing.Color dotColor)
     {
         using var bitmap = new Drawing.Bitmap(32, 32);
         using var g = Drawing.Graphics.FromImage(bitmap);
         g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
         g.Clear(Drawing.Color.Transparent);
 
-        using var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(24, 27, 32));
-        using var accentPen = new Drawing.Pen(ringColor, 2.5f);
-        g.FillEllipse(bgBrush, 2, 2, 28, 28);
-        g.DrawEllipse(accentPen, 2, 2, 28, 28);
-
-        using var font = new Drawing.Font("Segoe UI", 8.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Point);
-        using var textBrush = new Drawing.SolidBrush(Drawing.Color.White);
-        using var format = new Drawing.StringFormat
+        bool drewEmbedded = false;
+        try
         {
-            Alignment = Drawing.StringAlignment.Center,
-            LineAlignment = Drawing.StringAlignment.Center
-        };
-        g.DrawString("CM", font, textBrush, new Drawing.RectangleF(0, 1, 32, 31), format);
+            using Stream? iconStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Cadence.ico");
+            if (iconStream is not null)
+            {
+                using var baseIcon = new Drawing.Icon(iconStream, new Drawing.Size(32, 32));
+                g.DrawIcon(baseIcon, new Drawing.Rectangle(0, 0, 32, 32));
+                drewEmbedded = true;
+            }
+        }
+        catch
+        {
+            drewEmbedded = false;
+        }
+
+        if (!drewEmbedded)
+        {
+            using var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(26, 30, 36));
+            using var borderPen = new Drawing.Pen(Drawing.Color.FromArgb(76, 201, 216), 2f);
+            g.FillRectangle(bgBrush, 2, 2, 28, 28);
+            g.DrawRectangle(borderPen, 2, 2, 28, 28);
+        }
+
+        // Small crisp status dot in bottom-right corner
+        using var outlineBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(16, 20, 26));
+        using var dotBrush = new Drawing.SolidBrush(dotColor);
+        g.FillEllipse(outlineBrush, 20, 20, 11, 11);
+        g.FillEllipse(dotBrush, 21.5f, 21.5f, 8, 8);
 
         nint hIcon = bitmap.GetHicon();
         try
