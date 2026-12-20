@@ -54,6 +54,9 @@ public sealed class GameProfile
     public string CustomFsr4DllPath { get; set; } = string.Empty;
     public bool OptimizeCpuScheduling { get; set; } = false;
     public bool EnableSmartAutoTier { get; set; } = false;
+    public bool EnableGpuFencePacing { get; set; } = true;
+    public bool EnableVrrSafeCap { get; set; } = false;
+    public bool EnableFrameGenCoordination { get; set; } = false;
 
     public GameProfile Clone() => new()
     {
@@ -75,6 +78,9 @@ public sealed class GameProfile
         Fsr4OverrideVariant = Fsr4OverrideVariant,
         CustomFsr4DllPath = CustomFsr4DllPath,
         OptimizeCpuScheduling = OptimizeCpuScheduling,
-        EnableSmartAutoTier = EnableSmartAutoTier
+        EnableSmartAutoTier = EnableSmartAutoTier,
+        EnableGpuFencePacing = EnableGpuFencePacing,
+        EnableVrrSafeCap = EnableVrrSafeCap,
+        EnableFrameGenCoordination = EnableFrameGenCoordination
     };
 }

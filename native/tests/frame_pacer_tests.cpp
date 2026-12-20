@@ -607,6 +607,20 @@ void TestOverlayStabilitySnapshot() {
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::PacingJitter)) == "Pacing Jitter", "PacingJitter verdict label");
 }
 
+void TestIpcVrrExtensions() {
+    static_assert(sizeof(consolemode::ipc::IpcBlock) == 256);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, target_sync_interval) == 184);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, scanout_judder_count) == 188);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, scanout_jitter_us) == 192);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, gpu_wait_time_us) == 196);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, active_sync_interval) == 200);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, reserved) == 204);
+    Expect(consolemode::ipc::FlagGpuFencePacing == (1u << 3), "FlagGpuFencePacing bit 3");
+    Expect(consolemode::ipc::FlagVrrMode == (1u << 4), "FlagVrrMode bit 4");
+    Expect(consolemode::ipc::FlagFrameGenAware == (1u << 7), "FlagFrameGenAware bit 7");
+    Expect(static_cast<uint32_t>(consolemode::ipc::StabilityVerdictCode::ScanoutCadenceDrift) == 7u, "ScanoutCadenceDrift == 7");
+}
+
 } // namespace
 
 int main() {
@@ -616,6 +630,7 @@ int main() {
     TestBusyWaitAndReset();
     TestStabilityTelemetryMetrics();
     TestOverlayStabilitySnapshot();
+    TestIpcVrrExtensions();
     TestSwapChainPolicy();
     TestOverlayState();
     TestVrrController();

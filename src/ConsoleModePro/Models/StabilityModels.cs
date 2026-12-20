@@ -10,7 +10,8 @@ public enum StabilityVerdict : uint
     CpuBound = 3,
     BackgroundInterference = 4,
     MemoryOrPagingHitch = 5,
-    PacingJitter = 6
+    PacingJitter = 6,
+    ScanoutCadenceDrift = 7
 }
 
 [Flags]
@@ -32,7 +33,11 @@ public sealed record FrameStabilitySnapshot(
     uint HitchCount,
     uint BudgetOverrunCount,
     double HeadroomPercent,
-    double JitterMs);
+    double JitterMs,
+    uint ScanoutJudderCount = 0,
+    double ScanoutJitterMs = 0.0,
+    double GpuWaitTimeMs = 0.0,
+    uint ActiveSyncInterval = 0);
 
 public sealed record SystemTelemetrySample(
     double TargetProcessCpuPercent,
