@@ -35,7 +35,8 @@ public interface INativeEngineService : IDisposable
         string exeName,
         RationalFps targetFps,
         NativePacingMode pacingMode,
-        NativeFeatureFlags flags);
+        NativeFeatureFlags flags,
+        string? expectedExePath = null);
     bool UpdateActiveConfig(
         RationalFps targetFps,
         NativePacingMode pacingMode,

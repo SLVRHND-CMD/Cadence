@@ -209,6 +209,12 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                                     $"Downloaded '{assetName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                             }
                         }
+                        else
+                        {
+                            _logger.Warn(
+                                "Upscaler",
+                                $"Official OptiScaler release '{tag}' did not publish a .sha256 checksum asset for '{assetName}'; proceeding with HTTPS-only GitHub origin verification.");
+                        }
 
                         progress?.Report(new UpscalerDownloadProgress("OptiScaler", 85, $"Extracting {assetName}..."));
                         ResetDirectory(stagingDir);
@@ -337,6 +343,15 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         "tuncer-scout24/OptiScaler-BC250",
                         $"Downloaded '{fallbackName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                 }
+            }
+            else
+            {
+                return new UpscalerDownloadResult(
+                    false,
+                    string.Empty,
+                    fallbackTag ?? string.Empty,
+                    "tuncer-scout24/OptiScaler-BC250",
+                    $"Release '{fallbackTag}' did not publish a SHA-256 checksum for '{fallbackName}'. Temporary files were cleaned up.");
             }
 
             progress?.Report(new UpscalerDownloadProgress("OptiScaler", 90, $"Extracting {fallbackName}..."));
@@ -500,6 +515,15 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         "zgauthier2000/fsr4-shader-performance-overrides",
                         $"Downloaded '{zipName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                 }
+            }
+            else
+            {
+                return new UpscalerDownloadResult(
+                    false,
+                    string.Empty,
+                    tag,
+                    "zgauthier2000/fsr4-shader-performance-overrides",
+                    $"Release '{tag}' did not publish a SHA256SUMS file for '{zipName}'. Temporary files were cleaned up.");
             }
 
             progress?.Report(new UpscalerDownloadProgress("FSR 4 Overrides", 90, $"Extracting {zipName}..."));
@@ -968,19 +992,6 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             if (File.Exists(p))
             {
                 return (p, false);
-            }
-        }
-
-        string pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (string dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            foreach (string exe in new[] { "7z.exe", "7za.exe", "7z" })
-            {
-                string full = Path.Combine(dir, exe);
-                if (File.Exists(full))
-                {
-                    return (full, false);
-                }
             }
         }
 

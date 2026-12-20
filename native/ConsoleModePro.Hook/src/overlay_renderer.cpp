@@ -226,7 +226,7 @@ void EnsureXInputLoaded() {
 
     const wchar_t* candidates[] = { L"xinput1_4.dll", L"xinput9_1_0.dll", L"xinput1_3.dll" };
     for (const wchar_t* dll : candidates) {
-        g_xinput_module = LoadLibraryW(dll);
+        g_xinput_module = LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (g_xinput_module != nullptr) {
             break;
         }
@@ -1061,7 +1061,9 @@ void FormatStabilityBoostSummary(uint32_t stability_flags, char* out_buf, size_t
             offset > 0 ? " " : "",
             tag);
         if (written > 0) {
-            offset += static_cast<size_t>(written);
+            const size_t remaining = out_size - offset;
+            const size_t step = static_cast<size_t>(written);
+            offset += (step < remaining) ? step : remaining;
         }
     };
 

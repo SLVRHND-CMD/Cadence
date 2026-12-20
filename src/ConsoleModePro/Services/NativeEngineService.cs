@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using ConsoleModePro.Models;
 using ConsoleModePro.Services.Interfaces;
@@ -23,6 +25,13 @@ internal delegate bool InjectDllDelegate(uint pid, string fullDllPath, out strin
 public sealed class NativeEngineService : INativeEngineService
 {
     public const string HookDllFileName = "ConsoleModePro.Hook.x64.dll";
+
+    private const NativeFeatureFlags KnownFeatureFlagsMask =
+        NativeFeatureFlags.ForceFlipModel |
+        NativeFeatureFlags.AllowTearing |
+        NativeFeatureFlags.EnableOverlay |
+        NativeFeatureFlags.OverlayStartHidden |
+        NativeFeatureFlags.OverlayGraphMode;
 
     private static readonly HashSet<string> ProtectedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -58,12 +67,16 @@ public sealed class NativeEngineService : INativeEngineService
     private readonly string _hookDllPath;
     private readonly INativeIpcStore _ipcStore;
     private readonly Func<string, bool> _fileExists;
-    private readonly Func<string, (uint Pid, long StartTimeUtcTicks)?> _findProcessIdentity;
+    private readonly Func<string, string?, (uint Pid, long StartTimeUtcTicks)?> _findProcessIdentity;
     private readonly InjectDllDelegate _injectDll;
     private readonly Func<uint, long, bool> _isProcessAlive;
+    private readonly Func<string, bool> _isReparsePoint;
+    private readonly Func<string, string?> _computeFileSha256;
+    private readonly bool _requireHookHash;
     private readonly HashSet<(uint Pid, long StartTimeUtcTicks)> _injectedProcesses = [];
     private readonly object _sync = new();
 
+    private string? _verifiedHookDllSha256;
     private uint _configSequence;
     private bool _disposed;
 
@@ -75,7 +88,10 @@ public sealed class NativeEngineService : INativeEngineService
             fileExists: null,
             findProcessIdentity: null,
             injectDll: null,
-            isProcessAlive: null)
+            isProcessAlive: null,
+            isReparsePoint: null,
+            computeFileSha256: null,
+            findProcessIdentityWithPath: null)
     {
     }
 
@@ -86,15 +102,34 @@ public sealed class NativeEngineService : INativeEngineService
         Func<string, bool>? fileExists = null,
         Func<string, (uint Pid, long StartTimeUtcTicks)?>? findProcessIdentity = null,
         InjectDllDelegate? injectDll = null,
-        Func<uint, long, bool>? isProcessAlive = null)
+        Func<uint, long, bool>? isProcessAlive = null,
+        Func<string, bool>? isReparsePoint = null,
+        Func<string, string?>? computeFileSha256 = null,
+        Func<string, string?, (uint Pid, long StartTimeUtcTicks)?>? findProcessIdentityWithPath = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
-        _hookDllPath = hookDllPath ?? Path.Combine(AppContext.BaseDirectory, HookDllFileName);
+        string rawHookPath = hookDllPath ?? Path.Combine(AppContext.BaseDirectory, HookDllFileName);
+        _hookDllPath = CanonicalizeIfRooted(rawHookPath);
         _ipcStore = ipcStore ?? new MemoryMappedIpcStore();
         _fileExists = fileExists ?? File.Exists;
-        _findProcessIdentity = findProcessIdentity ?? FindRunningProcessIdentity;
+        if (findProcessIdentityWithPath is not null)
+        {
+            _findProcessIdentity = findProcessIdentityWithPath;
+        }
+        else if (findProcessIdentity is not null)
+        {
+            _findProcessIdentity = (exe, _) => findProcessIdentity(exe);
+        }
+        else
+        {
+            _findProcessIdentity = FindRunningProcessIdentity;
+        }
+
         _injectDll = injectDll ?? TryInjectDll;
         _isProcessAlive = isProcessAlive ?? IsProcessAlive;
+        _isReparsePoint = isReparsePoint ?? IsReparsePointPath;
+        _requireHookHash = computeFileSha256 is not null;
+        _computeFileSha256 = computeFileSha256 ?? ComputeFileSha256;
         TryInitializeIpc();
     }
 
@@ -151,17 +186,42 @@ public sealed class NativeEngineService : INativeEngineService
 
             NativeIpcBlock block = _ipcStore.Read();
             ulong nowMs = unchecked((ulong)Environment.TickCount64);
-            bool receiving = block.HookedPid != 0 &&
-                             block.HeartbeatMs != 0 &&
+            bool isKnownHookedPid = block.HookedPid != 0 && _injectedProcesses.Any(p => p.Pid == block.HookedPid);
+            if (!isKnownHookedPid)
+            {
+                return new NativeEngineStatus(
+                    dllPresent,
+                    _hookDllPath,
+                    true,
+                    0,
+                    NativeGraphicsApi.Unknown,
+                    0,
+                    0,
+                    false,
+                    NativeFeatureFlags.None);
+            }
+
+            bool receiving = block.HeartbeatMs != 0 &&
                              nowMs >= block.HeartbeatMs &&
                              (nowMs - block.HeartbeatMs) < 5000;
+
+            NativePacingMode overlayPacingMode = Enum.IsDefined(typeof(NativePacingMode), block.OverlayPacingMode)
+                ? (NativePacingMode)block.OverlayPacingMode
+                : NativePacingMode.HybridWait;
+            NativeOverlayHudMode overlayHudMode = Enum.IsDefined(typeof(NativeOverlayHudMode), block.OverlayHudMode)
+                ? (NativeOverlayHudMode)block.OverlayHudMode
+                : NativeOverlayHudMode.Mini;
+            NativeGraphicsApi graphicsApi = Enum.IsDefined(typeof(NativeGraphicsApi), block.GraphicsApi)
+                ? (NativeGraphicsApi)block.GraphicsApi
+                : NativeGraphicsApi.Unknown;
+            NativeFeatureFlags activeFlags = (NativeFeatureFlags)block.ActiveFlags & KnownFeatureFlagsMask;
 
             OverlayOverrideSnapshot? overlayOverride = block.OverlayCommandSequence > 0
                 ? new OverlayOverrideSnapshot(
                     block.OverlayCommandSequence,
                     new RationalFps(block.OverlayTargetFpsNum, block.OverlayTargetFpsDen == 0 ? 1u : block.OverlayTargetFpsDen),
-                    (NativePacingMode)block.OverlayPacingMode,
-                    (NativeOverlayHudMode)block.OverlayHudMode,
+                    overlayPacingMode,
+                    overlayHudMode,
                     block.OverlayVisible != 0)
                 : null;
 
@@ -183,11 +243,11 @@ public sealed class NativeEngineService : INativeEngineService
                 _hookDllPath,
                 true,
                 block.HookedPid,
-                (NativeGraphicsApi)block.GraphicsApi,
+                graphicsApi,
                 block.AvgFpsX100 / 100.0,
                 block.LastFrameTimeUs / 1000.0,
                 receiving,
-                (NativeFeatureFlags)block.ActiveFlags,
+                activeFlags,
                 overlayOverride,
                 stabilityTelemetry);
         }
@@ -197,7 +257,8 @@ public sealed class NativeEngineService : INativeEngineService
         string exeName,
         RationalFps targetFps,
         NativePacingMode pacingMode,
-        NativeFeatureFlags flags)
+        NativeFeatureFlags flags,
+        string? expectedExePath = null)
     {
         string normalized = NormalizeExeName(exeName);
         if (IsProtectedExecutable(normalized))
@@ -214,7 +275,7 @@ public sealed class NativeEngineService : INativeEngineService
                 return new NativeAttachResult(false, 0, "Failed to initialize shared-memory IPC.");
             }
 
-            (uint Pid, long StartTimeUtcTicks)? procIdentity = _findProcessIdentity(normalized);
+            (uint Pid, long StartTimeUtcTicks)? procIdentity = _findProcessIdentity(normalized, expectedExePath);
             if (!procIdentity.HasValue)
             {
                 return new NativeAttachResult(false, 0, $"Process '{normalized}' is not currently running.");
@@ -228,6 +289,40 @@ public sealed class NativeEngineService : INativeEngineService
                     false,
                     pid,
                     $"Native hook DLL not found at '{_hookDllPath}'. Build ConsoleModePro.Hook first.");
+            }
+
+            if (_isReparsePoint(_hookDllPath))
+            {
+                _logger.Warn("NativeEngine", $"Refusing to inject hook DLL through symlink or reparse point: '{_hookDllPath}'.");
+                return new NativeAttachResult(
+                    false,
+                    pid,
+                    "Refusing to inject hook DLL through a symlink or reparse point.");
+            }
+
+            string? currentHash = _computeFileSha256(_hookDllPath);
+            if (_requireHookHash && string.IsNullOrWhiteSpace(currentHash))
+            {
+                return new NativeAttachResult(
+                    false,
+                    pid,
+                    "Could not verify hook DLL integrity hash before injection.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(currentHash))
+            {
+                if (_verifiedHookDllSha256 is null)
+                {
+                    _verifiedHookDllSha256 = currentHash;
+                }
+                else if (!string.Equals(_verifiedHookDllSha256, currentHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.Error("NativeEngine", $"Hook DLL hash changed on disk since startup for '{_hookDllPath}'; refusing to inject.");
+                    return new NativeAttachResult(
+                        false,
+                        pid,
+                        "Hook DLL hash changed on disk since startup; refusing to inject.");
+                }
             }
 
             WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true);
@@ -393,10 +488,106 @@ public sealed class NativeEngineService : INativeEngineService
         }
     }
 
-    private static (uint Pid, long StartTimeUtcTicks)? FindRunningProcessIdentity(string normalizedExe)
+    private static string CanonicalizeIfRooted(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return path;
+        }
+
+        try
+        {
+            return Path.IsPathRooted(path) ? Path.GetFullPath(path) : path;
+        }
+        catch
+        {
+            return path;
+        }
+    }
+
+    internal static bool IsReparsePointPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(path);
+            return (attrs & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? ComputeFileSha256(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] hash = SHA256.HashData(stream);
+            return Convert.ToHexString(hash);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? TryGetProcessImagePath(uint pid)
+    {
+        if (!OperatingSystem.IsWindows() || pid == 0)
+        {
+            return null;
+        }
+
+        nint hProcess = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (hProcess == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            var sb = new StringBuilder(1024);
+            uint size = (uint)sb.Capacity;
+            if (QueryFullProcessImageNameW(hProcess, 0, sb, ref size) && size > 0)
+            {
+                return CanonicalizeIfRooted(sb.ToString(0, (int)Math.Min(size, (uint)sb.Length)));
+            }
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseHandle(hProcess);
+        }
+    }
+
+    private static (uint Pid, long StartTimeUtcTicks)? FindRunningProcessIdentity(string normalizedExe, string? expectedExePath)
     {
         string targetNoExt = Path.GetFileNameWithoutExtension(normalizedExe);
+        string? canonicalExpected = null;
+        if (!string.IsNullOrWhiteSpace(expectedExePath) && Path.IsPathRooted(expectedExePath))
+        {
+            canonicalExpected = CanonicalizeIfRooted(expectedExePath);
+        }
+
+        (uint Pid, long StartTimeUtcTicks)? exactFallback = null;
         (uint Pid, long StartTimeUtcTicks)? fallback = null;
+        (uint Pid, long StartTimeUtcTicks)? fallbackWithWindow = null;
 
         try
         {
@@ -409,8 +600,42 @@ public sealed class NativeEngineService : INativeEngineService
                         continue;
                     }
 
-                    var identity = ((uint)proc.Id, TryGetStartTimeUtcTicks(proc));
-                    if (proc.MainWindowHandle != 0)
+                    uint pid = (uint)proc.Id;
+                    var identity = (pid, TryGetStartTimeUtcTicks(proc));
+                    bool hasWindow = proc.MainWindowHandle != 0;
+
+                    if (canonicalExpected is not null)
+                    {
+                        string? actualImagePath = TryGetProcessImagePath(pid);
+                        if (!string.IsNullOrWhiteSpace(actualImagePath))
+                        {
+                            if (!string.Equals(actualImagePath, canonicalExpected, StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+
+                            if (hasWindow)
+                            {
+                                return identity;
+                            }
+
+                            exactFallback ??= identity;
+                            continue;
+                        }
+
+                        if (hasWindow)
+                        {
+                            fallbackWithWindow ??= identity;
+                        }
+                        else
+                        {
+                            fallback ??= identity;
+                        }
+
+                        continue;
+                    }
+
+                    if (hasWindow)
                     {
                         return identity;
                     }
@@ -432,7 +657,7 @@ public sealed class NativeEngineService : INativeEngineService
             // Ignore enumeration failure
         }
 
-        return fallback;
+        return exactFallback ?? fallbackWithWindow ?? fallback;
     }
 
     private static bool IsProcessAlive(uint pid, long startTimeUtcTicks)
@@ -664,11 +889,6 @@ public sealed class NativeEngineService : INativeEngineService
 
     private sealed unsafe class MemoryMappedIpcStore : INativeIpcStore
     {
-        // Grant full mapping access to SYSTEM, Administrators, and Interactive User, with a
-        // Medium Mandatory Integrity Label so standard-user (Medium IL) games can open and write
-        // telemetry/overlay commands even when ConsoleMode Pro runs elevated (High IL).
-        private const string SharedMemorySddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)S:(ML;;NW;;;ME)";
-
         private nint _mappingHandle;
         private byte* _viewPtr;
 
@@ -689,44 +909,58 @@ public sealed class NativeEngineService : INativeEngineService
             nint securityDescriptor = 0;
             try
             {
-                uint size = (uint)sizeof(NativeIpcBlock);
-                nint hMap = 0;
+                string? userSid = null;
+                using (WindowsIdentity current = WindowsIdentity.GetCurrent())
+                {
+                    userSid = current.User?.Value;
+                }
 
-                if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                        SharedMemorySddl,
+                if (string.IsNullOrWhiteSpace(userSid))
+                {
+                    logger.Error("NativeEngine", "Could not resolve current Windows user SID for shared-memory IPC ACL; failing closed.");
+                    return false;
+                }
+
+                // Grant full mapping access strictly to SYSTEM, Administrators, and the current user SID,
+                // with a Medium Mandatory Integrity Label so standard-user (Medium IL) games owned by this
+                // user can connect even when ConsoleMode Pro runs elevated (High IL).
+                string sddl = $"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{userSid})S:(ML;;NW;;;ME)";
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        sddl,
                         SddlRevision1,
                         out securityDescriptor,
                         out _))
                 {
-                    var sa = new SecurityAttributes
-                    {
-                        nLength = (uint)Marshal.SizeOf<SecurityAttributes>(),
-                        lpSecurityDescriptor = securityDescriptor,
-                        bInheritHandle = false
-                    };
-                    hMap = CreateFileMappingW(
-                        InvalidHandleValue,
-                        ref sa,
-                        PageReadWrite,
-                        0,
-                        size,
-                        NativeIpcBlock.SharedMemoryName);
+                    logger.Error("NativeEngine", $"Failed to build shared-memory IPC security descriptor (Win32 error {Marshal.GetLastWin32Error()}); failing closed.");
+                    return false;
                 }
+
+                uint size = (uint)sizeof(NativeIpcBlock);
+                var sa = new SecurityAttributes
+                {
+                    nLength = (uint)Marshal.SizeOf<SecurityAttributes>(),
+                    lpSecurityDescriptor = securityDescriptor,
+                    bInheritHandle = false
+                };
+                nint hMap = CreateFileMappingW(
+                    InvalidHandleValue,
+                    ref sa,
+                    PageReadWrite,
+                    0,
+                    size,
+                    NativeIpcBlock.SharedMemoryName);
+                int createErr = Marshal.GetLastWin32Error();
 
                 if (hMap == 0)
                 {
-                    hMap = CreateFileMappingW(
-                        InvalidHandleValue,
-                        IntPtr.Zero,
-                        PageReadWrite,
-                        0,
-                        size,
-                        NativeIpcBlock.SharedMemoryName);
+                    logger.Error("NativeEngine", $"CreateFileMappingW failed (Win32 error {createErr}).");
+                    return false;
                 }
 
-                if (hMap == 0)
+                if (createErr == ErrorAlreadyExists)
                 {
-                    logger.Error("NativeEngine", $"CreateFileMappingW failed (Win32 error {Marshal.GetLastWin32Error()}).");
+                    CloseHandle(hMap);
+                    logger.Error("NativeEngine", "Shared-memory IPC section already exists (possible squatting or another instance); refusing to attach.");
                     return false;
                 }
 
@@ -765,7 +999,10 @@ public sealed class NativeEngineService : INativeEngineService
                 return default;
             }
 
-            return *(NativeIpcBlock*)_viewPtr;
+            Thread.MemoryBarrier();
+            NativeIpcBlock snapshot = *(NativeIpcBlock*)_viewPtr;
+            Thread.MemoryBarrier();
+            return snapshot;
         }
 
         public void Write(in NativeIpcBlock block)
@@ -835,12 +1072,14 @@ public sealed class NativeEngineService : INativeEngineService
     private const uint ProcessVmOperation = 0x0008;
     private const uint ProcessVmWrite = 0x0020;
     private const uint ProcessQueryInformation = 0x0400;
+    private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint MemCommit = 0x1000;
     private const uint MemReserve = 0x2000;
     private const uint MemRelease = 0x8000;
     private const uint PageReadWrite = 0x04;
     private const uint FileMapAllAccess = 0x000F001F;
     private const uint SddlRevision1 = 1;
+    private const int ErrorAlreadyExists = 183;
     private const uint WaitObject0 = 0x00000000;
     private const uint Th32csSnapModule = 0x00000008;
     private const ushort ImageFileMachineUnknown = 0x0000;
@@ -876,6 +1115,10 @@ public sealed class NativeEngineService : INativeEngineService
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(nint hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -927,15 +1170,6 @@ public sealed class NativeEngineService : INativeEngineService
     private static extern nint CreateFileMappingW(
         nint hFile,
         ref SecurityAttributes lpFileMappingAttributes,
-        uint flProtect,
-        uint dwMaximumSizeHigh,
-        uint dwMaximumSizeLow,
-        string lpName);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern nint CreateFileMappingW(
-        nint hFile,
-        nint lpFileMappingAttributes,
         uint flProtect,
         uint dwMaximumSizeHigh,
         uint dwMaximumSizeLow,

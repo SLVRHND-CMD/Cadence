@@ -368,12 +368,15 @@ public sealed class UpscalerDownloaderTests : IDisposable
         Directory.CreateDirectory(existingOptiDir);
         File.WriteAllText(Path.Combine(existingOptiDir, "OptiScaler.dll"), "EXISTING-GOOD-OPTISCALER");
 
+        byte[] corruptBytes = Encoding.UTF8.GetBytes("NOT-A-VALID-ZIP-ARCHIVE");
+        string corruptSha = $"{Sha256Hex(corruptBytes)}  OptiScaler_BC250_v1.0.0-beta.1.zip\n";
         const string bc250Json = """
         [
           {
             "tag_name": "v1.0.0-beta.1",
             "assets": [
-              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip" }
+              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip" },
+              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip.sha256", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip.sha256" }
             ]
           }
         ]
@@ -390,9 +393,13 @@ public sealed class UpscalerDownloaderTests : IDisposable
             {
                 return JsonResponse(bc250Json);
             }
+            if (url.EndsWith(".zip.sha256"))
+            {
+                return BytesResponse(Encoding.UTF8.GetBytes(corruptSha));
+            }
             if (url.EndsWith(".zip"))
             {
-                return BytesResponse(Encoding.UTF8.GetBytes("NOT-A-VALID-ZIP-ARCHIVE"));
+                return BytesResponse(corruptBytes);
             }
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
@@ -415,6 +422,53 @@ public sealed class UpscalerDownloaderTests : IDisposable
         Assert.Contains("canceled", canceledRes.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("EXISTING-GOOD-OPTISCALER", File.ReadAllText(Path.Combine(existingOptiDir, "OptiScaler.dll")));
         AssertNoTempOrStagingLeftovers(upscalersRoot);
+    }
+
+    [Fact]
+    public async Task DownloadMissingChecksumAssets_FailClosedForFsr4AndBc250()
+    {
+        byte[] dummyZip = CreateZipBytes(("exact/" + UpscalerManager.FidelityFxUpscalerDllName, "EXACT"));
+        const string fsr4NoSumsJson = """
+        {
+          "tag_name": "dll-2026-11-22",
+          "assets": [
+            { "name": "fsr4.1.2-cyboman-rx6000-2026-11-22.zip", "browser_download_url": "https://github.com/zgauthier2000/fsr4-shader-performance-overrides/releases/download/dll-2026-11-22/fsr4.1.2-cyboman-rx6000-2026-11-22.zip" }
+          ]
+        }
+        """;
+        const string bc250NoShaJson = """
+        [
+          {
+            "tag_name": "v1.0.0-beta.1",
+            "assets": [
+              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip" }
+            ]
+          }
+        ]
+        """;
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("zgauthier2000/fsr4-shader-performance-overrides/releases/latest")) return JsonResponse(fsr4NoSumsJson);
+            if (url.Contains("optiscaler/OptiScaler/releases/latest")) return new HttpResponseMessage(HttpStatusCode.NotFound);
+            if (url.Contains("tuncer-scout24/OptiScaler-BC250/releases")) return JsonResponse(bc250NoShaJson);
+            if (url.EndsWith(".zip")) return BytesResponse(dummyZip);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var downloader = new UpscalerDownloader(httpClient: http, canExtractSevenZip: () => false);
+
+        UpscalerDownloadResult fsr4Res = await downloader.DownloadFsr4OverridesAsync(_tempRoot, Fsr4GpuTier.Rx6000);
+        Assert.False(fsr4Res.Succeeded);
+        Assert.Contains("SHA256SUMS", fsr4Res.Message, StringComparison.OrdinalIgnoreCase);
+
+        UpscalerDownloadResult bc250Res = await downloader.DownloadOptiScalerAsync(_tempRoot);
+        Assert.False(bc250Res.Succeeded);
+        Assert.Contains("SHA-256", bc250Res.Message, StringComparison.OrdinalIgnoreCase);
+
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
     }
 
     private static void AssertNoTempOrStagingLeftovers(string upscalersRoot)
