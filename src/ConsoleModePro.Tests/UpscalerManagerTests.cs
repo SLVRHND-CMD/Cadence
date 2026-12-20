@@ -722,4 +722,65 @@ public sealed class UpscalerManagerTests : IDisposable
         Assert.True(report.HasManagedDeployment);
         Assert.True(report.NeedsRepair);
     }
+
+    [Fact]
+    public void InspectGame_NativeDlssgWithoutManifest_DoesNotFlagManagedFrameGen()
+    {
+        string gameDir = CreateSubDir("fg_native_only");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(gameDir, "nvngx_dlssg.dll"), "native");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Native FG" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.False(inspection.HasManagedFrameGenDll);
+    }
+
+    [Fact]
+    public void InspectGame_ManifestWithoutOptiScaler_DoesNotFlagManagedFrameGen()
+    {
+        string gameDir = CreateSubDir("fg_no_opti");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(
+            Path.Combine(gameDir, UpscalerManager.ManifestFileName),
+            """
+            {
+              "Version": 1,
+              "OptiScalerDeployed": false,
+              "Files": [{ "RelativePath": "nvngx_dlssg.dll" }]
+            }
+            """);
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "No Opti" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.False(inspection.HasManagedFrameGenDll);
+    }
+
+    [Fact]
+    public void InspectGame_ManifestWithOptiScalerAndFgDll_FlagsManagedFrameGen()
+    {
+        string gameDir = CreateSubDir("fg_managed");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(
+            Path.Combine(gameDir, UpscalerManager.ManifestFileName),
+            """
+            {
+              "Version": 1,
+              "OptiScalerDeployed": true,
+              "Files": [{ "RelativePath": "dlssg_to_fsr3_amd_is_better.dll" }]
+            }
+            """);
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Managed FG" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.True(inspection.HasManagedFrameGenDll);
+    }
 }

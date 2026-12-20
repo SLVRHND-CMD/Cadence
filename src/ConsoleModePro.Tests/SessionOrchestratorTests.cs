@@ -879,4 +879,59 @@ public sealed class SessionOrchestratorTests
     {
         Assert.Equal(expected, DisplayService.IsMatchingOrNtscAliasHz(requestedHz, verifiedHz));
     }
+
+    [Theory]
+    [InlineData(60, 59)]
+    [InlineData(120, 116)]
+    [InlineData(144, 138)]
+    [InlineData(165, 158)]
+    [InlineData(240, 225)]
+    public void DisplayCapabilities_ComputeVrrSafeCapFps_MatchesFormula(int activeHz, int expectedCap)
+    {
+        Assert.Equal(expectedCap, DisplayCapabilities.ComputeVrrSafeCapFps(activeHz));
+    }
+
+    [Theory]
+    [InlineData(TargetFpsMode.Cinematic30, 60, 2u)]
+    [InlineData(TargetFpsMode.Cinematic30, 120, 4u)]
+    [InlineData(TargetFpsMode.Balanced40, 120, 3u)]
+    [InlineData(TargetFpsMode.Performance60, 60, 1u)]
+    [InlineData(TargetFpsMode.Performance60, 120, 2u)]
+    [InlineData(TargetFpsMode.Performance60, 240, 4u)]
+    [InlineData(TargetFpsMode.Balanced40, 144, 0u)]
+    public void DisplayCapabilities_ComputeFixedSyncInterval_ReturnsExactDivisor(
+        TargetFpsMode mode,
+        int activeHz,
+        uint expected)
+    {
+        Assert.Equal(expected, DisplayCapabilities.ComputeFixedSyncInterval(mode, activeHz));
+    }
+
+    [Fact]
+    public void DisplayCapabilities_GetBestVrrCeilingHz_PrefersCleanMultipleForSub48Fps()
+    {
+        var caps144With120 = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        Assert.Equal(120, caps144With120.GetBestVrrCeilingHz(TargetFpsMode.Cinematic30));
+        Assert.Equal(120, caps144With120.GetBestVrrCeilingHz(TargetFpsMode.Balanced40));
+        Assert.Null(caps144With120.GetBestVrrCeilingHz(TargetFpsMode.Performance60));
+
+        var capsWith240 = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144, 240]
+        };
+        Assert.Equal(240, capsWith240.GetBestVrrCeilingHz(TargetFpsMode.Cinematic30));
+
+        var alreadyClean = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 120,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        Assert.Null(alreadyClean.GetBestVrrCeilingHz(TargetFpsMode.Cinematic30));
+        Assert.Null(alreadyClean.GetBestVrrCeilingHz(TargetFpsMode.Balanced40));
+    }
 }
