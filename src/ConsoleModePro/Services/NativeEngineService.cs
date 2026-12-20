@@ -16,7 +16,7 @@ internal interface INativeIpcStore : IDisposable
     bool TryInitialize(IAppLogger logger);
     NativeIpcBlock Read();
     void Write(in NativeIpcBlock block);
-    void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides);
+    void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0);
     void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload);
 }
 
@@ -30,8 +30,11 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags.ForceFlipModel |
         NativeFeatureFlags.AllowTearing |
         NativeFeatureFlags.EnableOverlay |
+        NativeFeatureFlags.FlagGpuFencePacing |
+        NativeFeatureFlags.FlagVrrMode |
         NativeFeatureFlags.OverlayStartHidden |
-        NativeFeatureFlags.OverlayGraphMode;
+        NativeFeatureFlags.OverlayGraphMode |
+        NativeFeatureFlags.FlagFrameGenAware;
 
     private static readonly HashSet<string> ProtectedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -237,7 +240,11 @@ public sealed class NativeEngineService : INativeEngineService
                     block.HitchCount,
                     block.BudgetOverrunCount,
                     block.HeadroomPercentX10 / 10.0,
-                    block.FrametimeJitterUs / 1000.0)
+                    block.FrametimeJitterUs / 1000.0,
+                    block.ScanoutJudderCount,
+                    block.ScanoutJitterUs / 1000.0,
+                    block.GpuWaitTimeUs / 1000.0,
+                    block.ActiveSyncInterval)
                 : null;
 
             return new NativeEngineStatus(
@@ -260,7 +267,8 @@ public sealed class NativeEngineService : INativeEngineService
         RationalFps targetFps,
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
-        string? expectedExePath = null)
+        string? expectedExePath = null,
+        uint targetSyncInterval = 0)
     {
         string normalized = NormalizeExeName(exeName);
         if (IsProtectedExecutable(normalized))
@@ -327,7 +335,7 @@ public sealed class NativeEngineService : INativeEngineService
                 }
             }
 
-            WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true);
+            WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true, targetSyncInterval: targetSyncInterval);
 
             if (!_injectedProcesses.Contains((pid, startTicks)))
             {
@@ -351,13 +359,14 @@ public sealed class NativeEngineService : INativeEngineService
                             new RationalFps(0, 1),
                             NativePacingMode.HybridWait,
                             NativeFeatureFlags.None,
-                            resetOverlayOverrides: true);
+                            resetOverlayOverrides: true,
+                            targetSyncInterval: 0);
                     }
                 }
             }
 
             _logger.Info("NativeEngine",
-                $"Attached to '{normalized}' (PID {pid}) -> {targetFps.Numerator}/{targetFps.Denominator} FPS, mode={pacingMode}, flags={flags}.");
+                $"Attached to '{normalized}' (PID {pid}) -> {targetFps.Numerator}/{targetFps.Denominator} FPS, mode={pacingMode}, sync={targetSyncInterval}, flags={flags}.");
             return new NativeAttachResult(true, pid, $"Hook active on {normalized} (PID {pid}).");
         }
     }
@@ -365,7 +374,8 @@ public sealed class NativeEngineService : INativeEngineService
     public bool UpdateActiveConfig(
         RationalFps targetFps,
         NativePacingMode pacingMode,
-        NativeFeatureFlags flags)
+        NativeFeatureFlags flags,
+        uint targetSyncInterval = 0)
     {
         lock (_sync)
         {
@@ -380,9 +390,9 @@ public sealed class NativeEngineService : INativeEngineService
                 return false;
             }
 
-            WriteIpcConfig(block.TargetPid, targetFps, pacingMode, flags, resetOverlayOverrides: false);
+            WriteIpcConfig(block.TargetPid, targetFps, pacingMode, flags, resetOverlayOverrides: false, targetSyncInterval: targetSyncInterval);
             _logger.Info("NativeEngine",
-                $"Updated active config for PID {block.TargetPid} -> {targetFps.Numerator}/{targetFps.Denominator} FPS, mode={pacingMode}, flags={flags}.");
+                $"Updated active config for PID {block.TargetPid} -> {targetFps.Numerator}/{targetFps.Denominator} FPS, mode={pacingMode}, sync={targetSyncInterval}, flags={flags}.");
             return true;
         }
     }
@@ -419,7 +429,7 @@ public sealed class NativeEngineService : INativeEngineService
                 return;
             }
 
-            WriteIpcConfig(0, new RationalFps(0, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None, resetOverlayOverrides: true);
+            WriteIpcConfig(0, new RationalFps(0, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None, resetOverlayOverrides: true, targetSyncInterval: 0);
             _ipcStore.WriteStabilitySnapshot(default);
             PruneExitedProcesses();
         }
@@ -454,7 +464,8 @@ public sealed class NativeEngineService : INativeEngineService
         RationalFps targetFps,
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
-        bool resetOverlayOverrides)
+        bool resetOverlayOverrides,
+        uint targetSyncInterval = 0)
     {
         if (!_ipcStore.IsInitialized)
         {
@@ -475,7 +486,7 @@ public sealed class NativeEngineService : INativeEngineService
             PacingMode = (uint)pacingMode,
             Flags = (uint)flags
         };
-        _ipcStore.WriteHostConfig(_configSequence, in payload, resetOverlayOverrides);
+        _ipcStore.WriteHostConfig(_configSequence, in payload, resetOverlayOverrides, targetSyncInterval);
     }
 
     private static long TryGetStartTimeUtcTicks(Process proc)
@@ -1018,21 +1029,22 @@ public sealed class NativeEngineService : INativeEngineService
             Thread.MemoryBarrier();
         }
 
-        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0)
         {
             if (_viewPtr == null)
             {
                 return;
             }
 
-            // Odd/even seqlock: publish odd sequence before mutating bytes 12..31,
+            // Odd/even seqlock: publish odd sequence before mutating bytes 12..31 and 184..187,
             // then publish even sequence afterward so C++ never latches torn rational FPS pairs
-            // and host writes never overwrite hook-owned telemetry (bytes 32..71, 96..139).
+            // and host writes never overwrite hook-owned telemetry (bytes 32..71, 96..139, 188..203).
             uint oddSeq = publishEvenSequence - 1u;
             Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.ConfigSequenceOffset), oddSeq);
             Thread.MemoryBarrier();
 
             *(NativeHostConfigPayload*)(_viewPtr + NativeIpcBlock.HostConfigPayloadOffset) = payload;
+            Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.TargetSyncIntervalOffset), targetSyncInterval);
             if (resetOverlayOverrides)
             {
                 Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.OverlayCommandSequenceOffset), 0u);

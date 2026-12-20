@@ -42,6 +42,8 @@ public sealed class SessionOrchestratorTests
     {
         public List<(string Exe, RationalFps Fps, NativePacingMode Mode, NativeFeatureFlags Flags)> AttachCalls { get; } = [];
         public List<(RationalFps Fps, NativePacingMode Mode, NativeFeatureFlags Flags)> UpdateCalls { get; } = [];
+        public uint LastAttachSyncInterval { get; private set; }
+        public uint LastUpdateSyncInterval { get; private set; }
         public int ClearCalls { get; private set; }
         public bool ShouldFailAttach { get; set; }
 
@@ -49,9 +51,10 @@ public sealed class SessionOrchestratorTests
 
         public NativeEngineStatus GetStatus() => new(true, "ConsoleModePro.Hook.x64.dll", true, 0, NativeGraphicsApi.DirectX12, 40.0, 25.0, false, NativeFeatureFlags.ForceFlipModel);
 
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0)
         {
             AttachCalls.Add((exeName, targetFps, pacingMode, flags));
+            LastAttachSyncInterval = targetSyncInterval;
             return ShouldFailAttach
                 ? new NativeAttachResult(false, 0, "Simulated attach failure")
                 : new NativeAttachResult(true, 1234, "Attached");
@@ -59,9 +62,10 @@ public sealed class SessionOrchestratorTests
 
         public List<(StabilityVerdict Verdict, StabilityOptimizationFlags Flags, uint RecommendedFps, string? Culprit)> StabilityCalls { get; } = [];
 
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags)
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0)
         {
             UpdateCalls.Add((targetFps, pacingMode, flags));
+            LastUpdateSyncInterval = targetSyncInterval;
             return true;
         }
 
@@ -933,5 +937,114 @@ public sealed class SessionOrchestratorTests
         };
         Assert.Null(alreadyClean.GetBestVrrCeilingHz(TargetFpsMode.Cinematic30));
         Assert.Null(alreadyClean.GetBestVrrCeilingHz(TargetFpsMode.Balanced40));
+    }
+
+    private sealed class FakeUpscalerManager(bool hasManagedFg) : IUpscalerManager
+    {
+        public GameUpscalerInspection InspectGame(GameProfile profile) =>
+            new(true, "C:\\Game", false, string.Empty, false, false, true, [], true, "ok", hasManagedFg);
+        public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global) =>
+            new(UpscalerVerificationHealth.Healthy, true, false, "ok", "ok", []);
+        public string? ResolveOverrideDllPath(GameProfile profile, GlobalSettings global) => null;
+        public UpscalerActionResult ApplyToGame(GameProfile profile, GlobalSettings global) => new(true, "ok");
+        public UpscalerActionResult RestoreGame(GameProfile profile) => new(true, "ok");
+    }
+
+    [Fact]
+    public void ActivateProfile_Vrr30On144Hz_SwitchesTo120HzAndRestoresOnDeactivate()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 144,
+                SupportedRefreshRatesHz = [60, 120, 144]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        var config = new InMemoryConfigStore();
+        using var orchestrator = new SessionOrchestrator(display, engine, new FakeProcessWatcher(), new NoOpVrrProvider(), config);
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Test Game",
+            TargetFpsMode = TargetFpsMode.Cinematic30,
+            SyncStrategy = SyncStrategy.Vrr
+        };
+
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+        Assert.Contains(120, display.SetRefreshCalls);
+        Assert.Equal(0u, engine.LastAttachSyncInterval);
+        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagVrrMode));
+        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagGpuFencePacing));
+        Assert.Equal(144, config.Recovery?.OriginalRefreshRateHz);
+        Assert.Equal(120, config.Recovery?.AppliedRefreshRateHz);
+
+        orchestrator.Deactivate();
+        Assert.Equal(144, display.SetRefreshCalls[^1]);
+    }
+
+    [Fact]
+    public void ActivateProfile_VrrSafeCap_UsesActive120HzInsteadOfMax240Hz()
+    {
+        // Review Focus #4: 240 Hz panel currently at 120 Hz desktop mode with Custom 120 -> clamp to 116 FPS
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120, 240]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        using var orchestrator = new SessionOrchestrator(display, engine, new FakeProcessWatcher(), new NoOpVrrProvider(), new InMemoryConfigStore());
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "VRR Cap Game",
+            TargetFpsMode = TargetFpsMode.Custom,
+            CustomTargetFps = 120,
+            SyncStrategy = SyncStrategy.Vrr,
+            EnableVrrSafeCap = true
+        };
+
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+        Assert.Equal(new RationalFps(116, 1), engine.AttachCalls[^1].Fps);
+    }
+
+    [Fact]
+    public void ActivateProfile_Fixed40At120Hz_PassesSyncInterval3AndClearsVrrFlag()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore(),
+            upscalerManager: new FakeUpscalerManager(hasManagedFg: true));
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Fixed 40 Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        };
+
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+        Assert.Equal(3u, engine.LastAttachSyncInterval);
+        Assert.False(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagVrrMode));
+        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
     }
 }

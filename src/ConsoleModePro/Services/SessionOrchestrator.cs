@@ -20,6 +20,7 @@ public sealed class SessionOrchestrator : IDisposable
     private readonly IAppLogger _logger;
     private readonly Func<DateTime> _bootTimestampProvider;
     private readonly IProcessOptimizer? _processOptimizer;
+    private readonly IUpscalerManager? _upscalerManager;
     private readonly object _sync = new();
 
     private SessionState _state = SessionState.Idle;
@@ -45,7 +46,8 @@ public sealed class SessionOrchestrator : IDisposable
         IConfigStore configStore,
         IAppLogger? logger = null,
         Func<DateTime>? bootTimestampProvider = null,
-        IProcessOptimizer? processOptimizer = null)
+        IProcessOptimizer? processOptimizer = null,
+        IUpscalerManager? upscalerManager = null)
     {
         _displayService = displayService;
         _nativeEngine = nativeEngine;
@@ -55,6 +57,7 @@ public sealed class SessionOrchestrator : IDisposable
         _logger = logger ?? NullAppLogger.Instance;
         _bootTimestampProvider = bootTimestampProvider ?? GetDefaultBootTimestampUtc;
         _processOptimizer = processOptimizer;
+        _upscalerManager = upscalerManager;
 
         _processWatcher.ProfileProcessStarted += OnWatchedProcessStarted;
         _processWatcher.ProfileProcessExited += OnWatchedProcessExited;
@@ -267,11 +270,21 @@ public sealed class SessionOrchestrator : IDisposable
                 return false;
             }
 
-            int? targetHz = caps.GetBestRefreshRateHz(profile.TargetFpsMode, profile.SyncStrategy);
-            RationalFps rationalFps = caps.GetTargetRationalFps(profile.TargetFpsMode, profile.CustomTargetFps, targetHz);
+            int? targetHz = profile.SyncStrategy == SyncStrategy.Vrr
+                ? caps.GetBestVrrCeilingHz(profile.TargetFpsMode)
+                : caps.GetBestRefreshRateHz(profile.TargetFpsMode, profile.SyncStrategy);
+            int activeHz = targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
+            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+                profile,
+                activeHz,
+                caps.GetTargetRationalFps(profile.TargetFpsMode, profile.CustomTargetFps, targetHz));
+            uint targetSyncInterval = profile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                ? DisplayCapabilities.ComputeFixedSyncInterval(profile.TargetFpsMode, activeHz)
+                : 0u;
 
             AppConfig config = _configStore.LoadConfig();
-            NativeFeatureFlags flags = BuildFeatureFlags(profile, config.Global);
+            bool managedFg = _upscalerManager?.InspectGame(profile).HasManagedFrameGenDll == true;
+            NativeFeatureFlags flags = BuildFeatureFlags(profile, config.Global, managedFg);
 
             bool needsHzChange = targetHz.HasValue && targetHz.Value != caps.CurrentRefreshRateHz;
             bool desiredVrr = (profile.SyncStrategy == SyncStrategy.Vrr);
@@ -298,7 +311,8 @@ public sealed class SessionOrchestrator : IDisposable
                 rationalFps,
                 profile.PacingMode,
                 flags,
-                expectedExePath: profile.ExePath);
+                expectedExePath: profile.ExePath,
+                targetSyncInterval: targetSyncInterval);
 
             if (!attachResult.Succeeded)
             {
@@ -322,14 +336,22 @@ public sealed class SessionOrchestrator : IDisposable
                     // Re-query live display timing after switching Hz so NTSC TVs reporting nominal 60/120Hz
                     // but running 59.94/119.88Hz get exact rational pacing (59.94 / 39.96 / 29.97 FPS).
                     DisplayCapabilities postSwitchCaps = _displayService.GetPrimaryDisplayCapabilities();
-                    RationalFps exactPostFps = postSwitchCaps.GetTargetRationalFps(
-                        profile.TargetFpsMode,
-                        profile.CustomTargetFps,
-                        postSwitchCaps.CurrentRefreshRateHz > 0 ? postSwitchCaps.CurrentRefreshRateHz : targetHz);
-                    if (exactPostFps != rationalFps)
+                    int postHz = postSwitchCaps.CurrentRefreshRateHz > 0 ? postSwitchCaps.CurrentRefreshRateHz : targetHz.Value;
+                    RationalFps exactPostFps = ApplyVrrSafeCapIfEnabled(
+                        profile,
+                        postHz,
+                        postSwitchCaps.GetTargetRationalFps(
+                            profile.TargetFpsMode,
+                            profile.CustomTargetFps,
+                            postHz));
+                    uint postSyncInterval = profile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                        ? DisplayCapabilities.ComputeFixedSyncInterval(profile.TargetFpsMode, postHz)
+                        : 0u;
+                    if (exactPostFps != rationalFps || postSyncInterval != targetSyncInterval)
                     {
                         rationalFps = exactPostFps;
-                        _nativeEngine.UpdateActiveConfig(rationalFps, profile.PacingMode, flags);
+                        targetSyncInterval = postSyncInterval;
+                        _nativeEngine.UpdateActiveConfig(rationalFps, profile.PacingMode, flags, targetSyncInterval);
                     }
                 }
             }
@@ -577,18 +599,27 @@ public sealed class SessionOrchestrator : IDisposable
                         ? caps.CurrentRefreshRateHz
                         : caps.GetBestRefreshRateHz(effectiveMode, effectiveProfile.SyncStrategy)));
 
-            RationalFps rationalFps = caps.GetTargetRationalFps(
-                effectiveMode,
-                effectiveProfile.CustomTargetFps,
-                targetHz);
+            int activeHz = targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
+            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+                effectiveProfile,
+                activeHz,
+                caps.GetTargetRationalFps(
+                    effectiveMode,
+                    effectiveProfile.CustomTargetFps,
+                    targetHz));
+            uint targetSyncInterval = effectiveProfile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz)
+                : 0u;
 
             GlobalSettings global = _configStore.LoadConfig().Global;
-            NativeFeatureFlags flags = BuildFeatureFlags(effectiveProfile, global);
+            bool managedFg = _upscalerManager?.InspectGame(effectiveProfile).HasManagedFrameGenDll == true;
+            NativeFeatureFlags flags = BuildFeatureFlags(effectiveProfile, global, managedFg);
 
             if (!_nativeEngine.UpdateActiveConfig(
                     rationalFps,
                     effectiveProfile.PacingMode,
-                    flags))
+                    flags,
+                    targetSyncInterval))
             {
                 return false;
             }
@@ -733,12 +764,20 @@ public sealed class SessionOrchestrator : IDisposable
                 : (DisplayCapabilities.Is30Multiple(caps.CurrentRefreshRateHz) || DisplayCapabilities.Is40Multiple(caps.CurrentRefreshRateHz)
                     ? caps.CurrentRefreshRateHz
                     : null);
+            int resolvedHz = activeHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
 
-            RationalFps rationalFps = caps.GetTargetRationalFps(newTier, _activeProfile.CustomTargetFps, activeHz);
+            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+                _activeProfile,
+                resolvedHz,
+                caps.GetTargetRationalFps(newTier, _activeProfile.CustomTargetFps, activeHz));
+            uint targetSyncInterval = _activeProfile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                ? DisplayCapabilities.ComputeFixedSyncInterval(newTier, resolvedHz)
+                : 0u;
             GlobalSettings global = _configStore.LoadConfig().Global;
-            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
+            bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
+            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
 
-            if (!_nativeEngine.UpdateActiveConfig(rationalFps, _activeProfile.PacingMode, flags))
+            if (!_nativeEngine.UpdateActiveConfig(rationalFps, _activeProfile.PacingMode, flags, targetSyncInterval))
             {
                 return false;
             }
@@ -768,21 +807,51 @@ public sealed class SessionOrchestrator : IDisposable
             GlobalSettings global = _configStore.LoadConfig().Global;
             DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
             TargetFpsMode effectiveMode = _effectiveRuntimeFpsMode ?? _activeProfile.TargetFpsMode;
-            int? targetHz = caps.GetBestRefreshRateHz(effectiveMode, _activeProfile.SyncStrategy);
-            RationalFps rationalFps = caps.GetTargetRationalFps(
-                effectiveMode,
-                _activeProfile.CustomTargetFps,
-                targetHz);
+            int? targetHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
+                ? caps.GetBestVrrCeilingHz(effectiveMode)
+                : caps.GetBestRefreshRateHz(effectiveMode, _activeProfile.SyncStrategy);
+            int activeHz = targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
+            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+                _activeProfile,
+                activeHz,
+                caps.GetTargetRationalFps(
+                    effectiveMode,
+                    _activeProfile.CustomTargetFps,
+                    targetHz));
+            uint targetSyncInterval = _activeProfile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz)
+                : 0u;
 
-            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
+            bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
+            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
             return _nativeEngine.UpdateActiveConfig(
                 rationalFps,
                 _activeProfile.PacingMode,
-                flags);
+                flags,
+                targetSyncInterval);
         }
     }
 
-    public static NativeFeatureFlags BuildFeatureFlags(GameProfile profile, GlobalSettings global)
+    private static RationalFps ApplyVrrSafeCapIfEnabled(GameProfile profile, int activeHz, RationalFps rawFps)
+    {
+        if (!profile.EnableVrrSafeCap || profile.SyncStrategy != SyncStrategy.Vrr || activeHz <= 0 || rawFps.IsUncapped)
+        {
+            return rawFps;
+        }
+
+        int safeCap = DisplayCapabilities.ComputeVrrSafeCapFps(activeHz);
+        if (rawFps.EffectiveFps >= safeCap)
+        {
+            return new RationalFps((uint)safeCap, 1);
+        }
+
+        return rawFps;
+    }
+
+    public static NativeFeatureFlags BuildFeatureFlags(
+        GameProfile profile,
+        GlobalSettings global,
+        bool managedFrameGenDeployed = false)
     {
         NativeFeatureFlags flags = NativeFeatureFlags.None;
         if (profile.ForceFlipModel)
@@ -793,6 +862,21 @@ public sealed class SessionOrchestrator : IDisposable
         if (profile.AllowTearing)
         {
             flags |= NativeFeatureFlags.AllowTearing;
+        }
+
+        if (profile.EnableGpuFencePacing)
+        {
+            flags |= NativeFeatureFlags.FlagGpuFencePacing;
+        }
+
+        if (profile.SyncStrategy == SyncStrategy.Vrr)
+        {
+            flags |= NativeFeatureFlags.FlagVrrMode;
+        }
+
+        if (profile.EnableFrameGenCoordination || managedFrameGenDeployed)
+        {
+            flags |= NativeFeatureFlags.FlagFrameGenAware;
         }
 
         if (global.EnableInGameOverlay && profile.EnableOverlay)

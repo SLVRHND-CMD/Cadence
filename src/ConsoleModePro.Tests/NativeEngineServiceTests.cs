@@ -28,10 +28,11 @@ public sealed class NativeEngineServiceTests
             Writes.Add(block);
         }
 
-        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0)
         {
             NativeIpcBlock updated = Current;
             updated.ApplyHostConfigPayload(publishEvenSequence, in payload, resetOverlayOverrides);
+            updated.TargetSyncInterval = targetSyncInterval;
             Current = updated;
             Writes.Add(updated);
         }
@@ -409,5 +410,45 @@ public sealed class NativeEngineServiceTests
         Assert.Equal(100u, ipcStore.Current.TargetFpsDen);
         Assert.Equal(12345UL, ipcStore.Current.FrameCount);
         Assert.Equal(6000u, ipcStore.Current.AvgFpsX100);
+    }
+
+    [Fact]
+    public void GetStatus_MapsScanoutTelemetryAndNewActiveFlags()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: NullAppLogger.Instance,
+            hookDllPath: "hook.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (7777u, 100L),
+            injectDll: (uint _, string _, out string err) => { err = string.Empty; return true; },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false);
+
+        NativeFeatureFlags expectedFlags = NativeFeatureFlags.FlagGpuFencePacing |
+                                           NativeFeatureFlags.FlagVrrMode |
+                                           NativeFeatureFlags.FlagFrameGenAware;
+        Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(40, 1), NativePacingMode.HybridWait, expectedFlags, targetSyncInterval: 3u).Succeeded);
+        Assert.Equal(3u, ipcStore.Current.TargetSyncInterval);
+
+        NativeIpcBlock telemetry = ipcStore.Current;
+        telemetry.HookedPid = 7777u;
+        telemetry.HeartbeatMs = unchecked((ulong)Environment.TickCount64);
+        telemetry.ActiveFlags = (uint)expectedFlags;
+        telemetry.ScanoutJudderCount = 4u;
+        telemetry.ScanoutJitterUs = 4500u;
+        telemetry.GpuWaitTimeUs = 12300u;
+        telemetry.ActiveSyncInterval = 3u;
+        ipcStore.Write(in telemetry);
+
+        NativeEngineStatus status = service.GetStatus();
+        Assert.True(status.IsReceivingTelemetry);
+        Assert.Equal(expectedFlags, status.ActiveFlags);
+        Assert.NotNull(status.StabilityTelemetry);
+        Assert.Equal(4u, status.StabilityTelemetry!.ScanoutJudderCount);
+        Assert.Equal(4.5, status.StabilityTelemetry.ScanoutJitterMs, 2);
+        Assert.Equal(12.3, status.StabilityTelemetry.GpuWaitTimeMs, 2);
+        Assert.Equal(3u, status.StabilityTelemetry.ActiveSyncInterval);
     }
 }

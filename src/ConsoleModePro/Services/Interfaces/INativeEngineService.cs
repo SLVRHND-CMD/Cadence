@@ -36,11 +36,13 @@ public interface INativeEngineService : IDisposable
         RationalFps targetFps,
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
-        string? expectedExePath = null);
+        string? expectedExePath = null,
+        uint targetSyncInterval = 0);
     bool UpdateActiveConfig(
         RationalFps targetFps,
         NativePacingMode pacingMode,
-        NativeFeatureFlags flags);
+        NativeFeatureFlags flags,
+        uint targetSyncInterval = 0);
     bool UpdateStabilityStatus(
         StabilityVerdict verdict,
         StabilityOptimizationFlags flags,
