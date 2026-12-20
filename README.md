@@ -71,16 +71,16 @@ If a game stutters or can't hold your chosen FPS, **Stability Guard** tells you 
 
 ### Optional AMD FSR 4 & OptiScaler Boost (with Verify Files — New in v1.0.1)
 Automatically shown on AMD graphics cards (or toggleable for any GPU under **Advanced Settings → App Settings**):
-- **One-Click Download:** Pick your AMD GPU tier (**RX 6000**, **RX 7000**, **RDNA 2 iGPU**, or **RDNA 3 iGPU**) and click **Download OptiScaler & FSR 4 Files**. ConsoleMode Pro downloads the official GitHub releases, verifies checksums, and sets them up in `%AppData%\ConsoleModePro\Upscalers\`.
+- **One-Click Download:** Pick your AMD GPU tier (**RX 6000**, **RX 7000**, **RDNA 2 iGPU**, or **RDNA 3 iGPU**) and click **Download OptiScaler & FSR 4 Files**. Cadence downloads the official GitHub releases, verifies checksums, and sets them up in `%AppData%\ConsoleModePro\Upscalers\`.
 - **Safe Backups & Anti-Cheat Guard:** Backs up original game files (`.cmpro.orig`) and blocks installation automatically if anti-cheat files are found in the game folder.
-- **Verify Files & Pre-Launch Check:** Click **Verify Files** anytime to check every installed file (`dxgi.dll`, `OptiScaler.ini`, `amd_fidelityfx_upscaler_dx12.dll`) against its saved fingerprint. If a game update or Steam file check overwrote or removed a file — or if a newer version is in your library — ConsoleMode Pro flags it and offers a one-click **Repair / Re-apply Files** fix (including a quick check before launching the game), while preserving your own `OptiScaler.ini` tweaks.
+- **Verify Files & Pre-Launch Check:** Click **Verify Files** anytime to check every installed file (`dxgi.dll`, `OptiScaler.ini`, `amd_fidelityfx_upscaler_dx12.dll`) against its saved fingerprint. If a game update or Steam file check overwrote or removed a file — or if a newer version is in your library — Cadence flags it and offers a one-click **Repair / Re-apply Files** fix (including a quick check before launching the game), while preserving your own `OptiScaler.ini` tweaks.
 - **One-Click Restore:** Put the game folder back to its exact original state anytime with **Restore Original Files**.
 
 ---
 
-## ConsoleMode Pro vs. ConsoleMode Lite
+## Cadence vs. ConsoleMode Lite
 
-| Feature | **ConsoleMode Pro** *(this app)* | **[ConsoleMode Lite](https://github.com/SLVRHND-CMD/ConsoleMode)** |
+| Feature | **Cadence** *(this app)* | **[ConsoleMode Lite](https://github.com/SLVRHND-CMD/ConsoleMode)** |
 | :--- | :--- | :--- |
 | **Extra Software Needed** | **None** — everything is built in | Needs RTSS (+ optional Lossless Scaling) |
 | **Best For** | **Single-player / offline games** | **Multiplayer / anti-cheat games** (no injection) |
@@ -92,9 +92,9 @@ Automatically shown on AMD graphics cards (or toggleable for any GPU under **Adv
 
 ## Common Questions (FAQ)
 
-- **Do I have to reinstall OptiScaler when I update ConsoleMode Pro?**
-  **No.** Updating `ConsoleModePro.exe` never deletes or touches files inside your game folders, and your settings and downloaded libraries are stored separately in `%AppData%\ConsoleModePro`. If you ever notice OptiScaler stopped loading after playing again, it's usually because a **game update** or **Steam "Verify integrity of game files"** overwrote `dxgi.dll` or `amd_fidelityfx_upscaler_dx12.dll`. Click **Verify Files** in the **AMD FSR 4 & Upscaler Boost** section (or launch the game from ConsoleMode Pro) to check and repair them in one click.
-- **Do I need to run ConsoleMode Pro as Administrator?**
+- **Do I have to reinstall OptiScaler when I update Cadence?**
+  **No.** Updating `Cadence.exe` never deletes or touches files inside your game folders, and your settings and downloaded libraries are stored separately in `%AppData%\ConsoleModePro`. If you ever notice OptiScaler stopped loading after playing again, it's usually because a **game update** or **Steam "Verify integrity of game files"** overwrote `dxgi.dll` or `amd_fidelityfx_upscaler_dx12.dll`. Click **Verify Files** in the **AMD FSR 4 & Upscaler Boost** section (or launch the game from Cadence) to check and repair them in one click.
+- **Do I need to run Cadence as Administrator?**
   Usually **no**. Only right-click and choose *Run as administrator* if a specific game itself runs as Administrator.
 - **Does it switch refresh rates on a second monitor?**
   Automatic refresh-rate switching currently targets your **Windows primary monitor**.
@@ -105,7 +105,7 @@ Automatically shown on AMD graphics cards (or toggleable for any GPU under **Adv
 
 ## Credits & Third-Party Ecosystem
 
-External upscalers and shader overrides are **not included** inside `ConsoleModePro` releases — when you click download, the app fetches them directly from their official GitHub releases and verifies SHA-256 checksums:
+External upscalers and shader overrides are **not included** inside **Cadence** releases — when you click download, the app fetches them directly from their official GitHub releases and verifies SHA-256 checksums:
 
 - [**OptiScaler**](https://github.com/optiscaler/OptiScaler) & [**OptiScaler-BC250**](https://github.com/tuncer-scout24/OptiScaler-BC250) (GPL-3.0)
 - [**zgauthier2000/fsr4-shader-performance-overrides**](https://github.com/zgauthier2000/fsr4-shader-performance-overrides) (`r2` / `4.1.2l` `amd_fidelityfx_upscaler_dx12.dll` overrides)
@@ -134,7 +134,7 @@ ctest --test-dir build-native -C Release --output-on-failure
 dotnet build ConsoleModePro.sln -c Release
 dotnet test ConsoleModePro.sln -c Release
 
-# Optional: publish self-contained ConsoleModePro.exe + DLLs into .\releases\
+# Optional: publish self-contained Cadence.exe + DLLs into .\releases\
 .\publish-release.ps1
 ```
 

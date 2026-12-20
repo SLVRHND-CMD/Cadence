@@ -62,7 +62,7 @@ public sealed class PrerequisiteChecker
         // 1. Frame pacer engine DLL (required for frame rate limits and overlay).
         checks.Add(status.HookDllPresent
             ? new("Frame Pacer Engine", PrerequisiteStatus.Pass, "Ready to lock frame rates cleanly.")
-            : new("Frame Pacer Engine", PrerequisiteStatus.Fail, $"{NativeEngineService.HookDllFileName} is missing next to ConsoleModePro.exe."));
+            : new("Frame Pacer Engine", PrerequisiteStatus.Fail, $"{NativeEngineService.HookDllFileName} is missing next to Cadence.exe."));
 
         // 2. GPU VRR driver helper (optional — only needed to auto-toggle FreeSync/G-Sync).
         checks.Add(_fileExists(_driversDllPath)

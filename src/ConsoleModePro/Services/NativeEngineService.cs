@@ -715,7 +715,7 @@ public sealed class NativeEngineService : INativeEngineService
         if (hProcess == 0)
         {
             int winErr = Marshal.GetLastWin32Error();
-            error = $"OpenProcess failed for PID {pid} (Win32 error {winErr}). Try running ConsoleMode Pro as Administrator if the game is elevated.";
+            error = $"OpenProcess failed for PID {pid} (Win32 error {winErr}). Try running Cadence as Administrator if the game is elevated.";
             return false;
         }
 
@@ -726,7 +726,7 @@ public sealed class NativeEngineService : INativeEngineService
         {
             if (!IsTargetX64Process(hProcess, out string archError))
             {
-                error = $"Target process (PID {pid}) is {archError}. ConsoleMode Pro supports x64 games only.";
+                error = $"Target process (PID {pid}) is {archError}. Cadence supports x64 games only.";
                 return false;
             }
 

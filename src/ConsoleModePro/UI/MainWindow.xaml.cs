@@ -580,7 +580,7 @@ public partial class MainWindow : Window
         if (!status.HookDllPresent)
         {
             return (
-                $"Frame pacer DLL missing — keep {NativeEngineService.HookDllFileName} next to ConsoleModePro.exe.",
+                $"Frame pacer DLL missing — keep {NativeEngineService.HookDllFileName} next to Cadence.exe.",
                 "Live FPS: Unavailable",
                 string.Empty);
         }
@@ -1025,7 +1025,7 @@ public partial class MainWindow : Window
             Title = "Save Stability Guard Diagnostic Report",
             Filter = "Markdown Report (*.md)|*.md|Text Files (*.txt)|*.txt",
             DefaultExt = ".md",
-            FileName = $"ConsoleModePro-Diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.md"
+            FileName = $"Cadence-Diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.md"
         };
 
         if (dlg.ShowDialog(this) == true)

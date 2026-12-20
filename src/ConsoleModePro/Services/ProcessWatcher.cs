@@ -14,6 +14,7 @@ public sealed class ProcessWatcher : IProcessWatcher
 
     private static readonly HashSet<string> ExcludedWindowExes = new(StringComparer.OrdinalIgnoreCase)
     {
+        "Cadence.exe",
         "ConsoleModePro.exe",
         "ConsoleMode.exe",
         "LosslessScaling.exe",

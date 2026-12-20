@@ -187,11 +187,11 @@ public partial class App : Application
             {
                 if (state != SessionState.Idle)
                 {
-                    _trayManager.ShowNotification("ConsoleMode Pro Active", statusMessage, isWarning: false);
+                    _trayManager.ShowNotification("Cadence Active", statusMessage, isWarning: false);
                 }
                 else
                 {
-                    _trayManager.ShowNotification("ConsoleMode Pro", "Restored desktop refresh rate and cleared native frame cap.");
+                    _trayManager.ShowNotification("Cadence", "Restored desktop refresh rate and cleared native frame cap.");
                 }
             }
 

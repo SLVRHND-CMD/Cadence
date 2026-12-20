@@ -179,7 +179,7 @@ public sealed class UpscalerManager : IUpscalerManager
                 false,
                 false,
                 "Locate the game's folder first",
-                "Choose the game's .exe so ConsoleMode Pro can check its upscaler files.",
+                "Choose the game's .exe so Cadence can check its upscaler files.",
                 []);
         }
 
@@ -359,7 +359,7 @@ public sealed class UpscalerManager : IUpscalerManager
                     results.Add(new UpscalerFileCheckResult(
                         entry.RelativePath,
                         UpscalerFileVerificationStatus.Modified,
-                        "Changed on disk since ConsoleMode Pro installed it (likely overwritten by a game update).",
+                        "Changed on disk since Cadence installed it (likely overwritten by a game update).",
                         false));
                 }
             }
@@ -444,7 +444,7 @@ public sealed class UpscalerManager : IUpscalerManager
             true,
             false,
             okHeadline,
-            "Files match ConsoleMode Pro's backup record — no reinstall needed.",
+            "Files match Cadence's backup record — no reinstall needed.",
             results);
     }
 
@@ -707,7 +707,7 @@ public sealed class UpscalerManager : IUpscalerManager
                         $"No backup manifest was found, but {orphanedBackups.Count} backup file(s) ({BackupSuffix}) exist in the game folder. Rename them back manually or verify game files in your launcher.");
                 }
 
-                return new UpscalerActionResult(true, "No ConsoleMode Pro FSR 4 changes found in this game folder.");
+                return new UpscalerActionResult(true, "No Cadence FSR 4 changes found in this game folder.");
             }
 
             UpscalerDeploymentManifest? manifest = TryLoadManifest(manifestPath, out string? manifestError);
