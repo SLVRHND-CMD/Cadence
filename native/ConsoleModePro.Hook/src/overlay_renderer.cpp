@@ -427,27 +427,27 @@ void RemoveWndProcIfInstalled() {
 
 void ApplyConsoleModeDarkStyle() {
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 8.0f;
-    style.ChildRounding = 6.0f;
-    style.FrameRounding = 5.0f;
-    style.GrabRounding = 4.0f;
+    style.WindowRounding = 2.0f;
+    style.ChildRounding = 2.0f;
+    style.FrameRounding = 2.0f;
+    style.GrabRounding = 2.0f;
     style.WindowPadding = ImVec2(12.0f, 10.0f);
     style.FramePadding = ImVec2(10.0f, 6.0f);
     style.ItemSpacing = ImVec2(8.0f, 6.0f);
     style.WindowBorderSize = 1.0f;
 
     ImVec4* colors = style.Colors;
-    colors[ImGuiCol_WindowBg] = ImVec4(0.06f, 0.07f, 0.09f, 0.92f);
-    colors[ImGuiCol_Border] = ImVec4(0.18f, 0.22f, 0.29f, 0.85f);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.11f, 0.13f, 0.17f, 1.00f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.16f, 0.20f, 0.27f, 1.00f);
-    colors[ImGuiCol_Button] = ImVec4(0.14f, 0.17f, 0.22f, 1.00f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.23f, 0.51f, 0.96f, 0.85f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.18f, 0.44f, 0.88f, 1.00f);
-    colors[ImGuiCol_TitleBg] = ImVec4(0.08f, 0.09f, 0.12f, 1.00f);
-    colors[ImGuiCol_TitleBgActive] = ImVec4(0.09f, 0.11f, 0.15f, 1.00f);
-    colors[ImGuiCol_PlotLines] = ImVec4(0.06f, 0.73f, 0.51f, 1.00f);
-    colors[ImGuiCol_Text] = ImVec4(0.95f, 0.96f, 0.98f, 1.00f);
+    colors[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.12f, 0.14f, 0.94f);
+    colors[ImGuiCol_Border] = ImVec4(0.23f, 0.26f, 0.31f, 0.95f);
+    colors[ImGuiCol_FrameBg] = ImVec4(0.14f, 0.16f, 0.20f, 1.00f);
+    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.19f, 0.24f, 0.29f, 1.00f);
+    colors[ImGuiCol_Button] = ImVec4(0.16f, 0.19f, 0.23f, 1.00f);
+    colors[ImGuiCol_ButtonHovered] = ImVec4(0.30f, 0.79f, 0.85f, 0.80f);
+    colors[ImGuiCol_ButtonActive] = ImVec4(0.22f, 0.70f, 0.76f, 1.00f);
+    colors[ImGuiCol_TitleBg] = ImVec4(0.11f, 0.18f, 0.21f, 1.00f);
+    colors[ImGuiCol_TitleBgActive] = ImVec4(0.15f, 0.27f, 0.33f, 1.00f);
+    colors[ImGuiCol_PlotLines] = ImVec4(0.30f, 0.79f, 0.85f, 1.00f);
+    colors[ImGuiCol_Text] = ImVec4(0.93f, 0.95f, 0.96f, 1.00f);
 }
 
 void WaitForDx12Fence(UINT64 target_value) {
@@ -1115,13 +1115,13 @@ void DrawOverlayUi(
 
         if (ImGui::Begin("##ConsoleModeHud", nullptr, kHudFlags)) {
             if (target_eff > 0.0) {
-                ImGui::Text("ConsoleMode Pro | %s | %.1f FPS (Cap %.1f) | %.2f ms",
+                ImGui::Text("Cadence | %s | %.1f FPS (Cap %.1f) | %.2f ms",
                     ApiDisplayName(api),
                     live_fps,
                     target_eff,
                     live_ms);
             } else {
-                ImGui::Text("ConsoleMode Pro | %s | %.1f FPS (Uncapped) | %.2f ms",
+                ImGui::Text("Cadence | %s | %.1f FPS (Uncapped) | %.2f ms",
                     ApiDisplayName(api),
                     live_fps,
                     live_ms);
@@ -1188,7 +1188,7 @@ void DrawOverlayUi(
             ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoSavedSettings;
 
-        if (ImGui::Begin("ConsoleMode Pro  [Alt+Ins Menu | Alt+O Hide]", nullptr, kMenuFlags)) {
+        if (ImGui::Begin("Cadence  [Alt+Ins Menu | Alt+O Hide]", nullptr, kMenuFlags)) {
             ImGui::Text("API: %s   |   %.1f FPS   |   %.2f ms", ApiDisplayName(api), live_fps, live_ms);
             ImGui::Text("Avg: %.2f ms   P99: %.2f ms   Max: %.2f ms",
                 state.AvgMs(),

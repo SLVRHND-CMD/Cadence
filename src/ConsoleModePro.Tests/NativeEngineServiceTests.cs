@@ -350,6 +350,7 @@ public sealed class NativeEngineServiceTests
     [InlineData("Global")]
     [InlineData("ConsoleModePro.exe")]
     [InlineData("ConsoleMode.exe")]
+    [InlineData("Cadence.exe")]
     [InlineData("explorer.exe")]
     [InlineData("explorer")]
     [InlineData("explorer.exe.")]
@@ -363,6 +364,7 @@ public sealed class NativeEngineServiceTests
     [InlineData("winlogon.exe")]
     [InlineData("services.exe")]
     [InlineData("ConsoleModePro")]
+    [InlineData("Cadence")]
     [InlineData("LosslessScaling")]
     public void CheckProtectedExecutable_BlocksProtectedExecutablesAndVariants(string exeName)
     {

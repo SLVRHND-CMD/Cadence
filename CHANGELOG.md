@@ -1,6 +1,23 @@
 # Changelog
 
-All notable changes to **ConsoleMode Pro** are documented here in plain, gamer-friendly language.
+All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
+
+## [v1.2.0] - 2026-12-20
+
+### Rebrand, Retro Theme & Icon
+- Renamed **ConsoleMode Pro** to **Cadence** (`Cadence.exe` / `Cadence-v1.2.0-win-x64.zip`). Existing profiles and downloaded OptiScaler / FSR 4 files in `%AppData%\ConsoleModePro` carry over automatically.
+- Replaced the bright white default Windows title bar with a **blended dark slate-teal `WindowChrome` title bar** on both the main window and **Add Game** dialog.
+- Restyled the desktop app and in-game overlay with a crisp **Windows 2000 Dark Edition** inspired charcoal + steel-border + retro cyan theme (`2px` corners, readable `Segoe UI` / `Consolas` fonts).
+- Added a custom multi-size retro **CRT monitor + cyan pulse icon** (`Cadence.ico`) for File Explorer, taskbar, title bar, and the system tray (with a status dot for idle / active / warning).
+
+### Built-In Auto-Updater
+- Added automatic GitHub release checks on startup (toggleable in **App Settings**) plus a manual **Check for Updates** button.
+- Added a compact sidebar update banner that downloads the new `.zip`, verifies `SHA256SUMS.txt`, swaps files in place when no game is running, and restarts cleanly.
+
+### Security & Hardening
+- Bundled all PR #6 security hardening fixes: current-user-only shared-memory ACLs, spoofed PID/enum protection, `System32`-only XInput loading, hook DLL symlink & hash-tamper checks, symlinked `.exe` launch blocking, fail-closed upscaler checksum checks, config sanitization on load, Dependabot security alerts + weekly config, and GitHub Actions upgrades off Node 20.
+
+---
 
 ## [v1.1.0] - 2026-12-17
 

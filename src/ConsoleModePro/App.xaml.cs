@@ -53,8 +53,8 @@ public partial class App : Application
             if (!TrySignalExistingInstance())
             {
                 MessageBox.Show(
-                    "ConsoleMode Pro is already running in the system tray.",
-                    "ConsoleMode Pro",
+                    "Cadence is already running in the system tray.",
+                    "Cadence",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             }
@@ -64,8 +64,8 @@ public partial class App : Application
         }
 
         _logger = new AppLogger();
-        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0";
-        _logger.Info("App", $"ConsoleMode Pro v{version} starting on {Environment.OSVersion}. Log file: '{_logger.CurrentLogFilePath}'.");
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.2";
+        _logger.Info("App", $"Cadence v{version} starting on {Environment.OSVersion}. Log file: '{_logger.CurrentLogFilePath}'.");
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
@@ -83,6 +83,7 @@ public partial class App : Application
         _processWatcher = new ProcessWatcher(_logger);
         _processOptimizer = new WindowsProcessOptimizer(_logger);
         _telemetryProvider = new WindowsSystemTelemetryProvider(_logger);
+        IUpdateService updateService = new UpdateService(_logger);
 
         _orchestrator = new SessionOrchestrator(
             displayService,
@@ -127,7 +128,8 @@ public partial class App : Application
             new UpscalerDownloader(_logger),
             OpenLogsFolder,
             new SteamLibraryScanner(_logger),
-            _stabilityGuard);
+            _stabilityGuard,
+            updateService);
 
         AppConfig config = _configStore.LoadConfig();
         bool startInTrayArg = e.Args.Any(arg =>

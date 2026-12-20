@@ -61,17 +61,17 @@ jobs:
             -p:PublishReadyToRun=true `
             -p:DebugType=none `
             -p:DebugSymbols=false `
-            -o dist/ConsoleModePro-win-x64
+            -o dist/Cadence-win-x64
 
           foreach ($dll in @("ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
-            $dest = "dist\ConsoleModePro-win-x64\$dll"
+            $dest = "dist\Cadence-win-x64\$dll"
             if (-not (Test-Path -LiteralPath $dest)) {
               Copy-Item -LiteralPath "build-native\Release\$dll" -Destination $dest -Force
             }
           }
 
-          foreach ($file in @("ConsoleModePro.exe", "ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
-            $path = "dist\ConsoleModePro-win-x64\$file"
+          foreach ($file in @("Cadence.exe", "ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
+            $path = "dist\Cadence-win-x64\$file"
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Missing release bundle file: $path"
             }
@@ -79,11 +79,11 @@ jobs:
             Write-Host "Bundled $file ($sizeKb KB)"
           }
 
-      - name: Upload ConsoleModePro-win-x64 Release Artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload Cadence-win-x64 Release Artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: ConsoleModePro-win-x64
-          path: dist/ConsoleModePro-win-x64
+          name: Cadence-win-x64
+          path: dist/Cadence-win-x64
           retention-days: 30
           if-no-files-found: error
 

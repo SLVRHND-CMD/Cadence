@@ -10,14 +10,20 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AssemblyName>ConsoleModePro</AssemblyName>
+    <AssemblyName>Cadence</AssemblyName>
     <RootNamespace>ConsoleModePro</RootNamespace>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
-    <Product>ConsoleMode Pro</Product>
-    <Description>Standalone Windows x64 console-grade frame pacing, overlay, VRR, and upscaler manager</Description>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
+    <Product>Cadence</Product>
+    <Description>Standalone Windows x64 retro-minimalist console frame pacing, overlay, VRR, and upscaler manager</Description>
+    <ApplicationIcon>Assets\Cadence.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Cadence.png" />
+    <EmbeddedResource Include="Assets\Cadence.ico" LogicalName="Cadence.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="ConsoleModePro.Tests" />
