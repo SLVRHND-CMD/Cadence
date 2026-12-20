@@ -64,11 +64,21 @@ void FramePacer::Configure(uint32_t fps_num, uint32_t fps_den, ipc::PacingMode m
 void FramePacer::Reset() {
     next_deadline_ns_ = 0;
     last_present_ns_ = 0;
+    last_any_present_ns_ = 0;
     frame_count_ = 0;
     last_frametime_us_ = 0;
     last_work_time_us_ = 0;
     hitch_count_ = 0;
     budget_overrun_count_ = 0;
+
+    use_pipelined_gpu_sync_ = false;
+    serial_over_budget_streak_ = 0;
+    serial_clean_streak_ = 0;
+
+    has_last_scanout_ = false;
+    last_scanout_qpc_ns_ = 0;
+    last_present_refresh_count_ = 0;
+    scanout_judder_count_ = 0;
 
     frametime_window_ns_.fill(0);
     window_index_ = 0;
@@ -78,14 +88,59 @@ void FramePacer::Reset() {
     work_index_ = 0;
     work_count_ = 0;
 
+    gpu_wait_window_us_.fill(0);
+    gpu_wait_index_ = 0;
+    gpu_wait_count_ = 0;
+
+    scanout_window_ns_.fill(0);
+    scanout_index_ = 0;
+    scanout_count_ = 0;
+
     p99_window_ns_.fill(0);
     p99_index_ = 0;
     p99_count_ = 0;
 }
 
-void FramePacer::Pace() {
+bool FramePacer::ShouldSkipForFrameGen(int64_t entry_now_ns) const {
+    if (!frame_gen_aware_ || target_interval_ns_ <= 0 || last_any_present_ns_ == 0) {
+        return false;
+    }
+
+    if (entry_now_ns < last_any_present_ns_) {
+        return false;
+    }
+
+    const int64_t delta_ns = entry_now_ns - last_any_present_ns_;
+    const int64_t threshold_ns = (target_interval_ns_ * 35LL) / 100LL;
+    return delta_ns < threshold_ns;
+}
+
+void FramePacer::Pace(uint64_t gpu_wait_us, bool is_fg_interpolated) {
     int64_t now = clock_fn_();
     const int64_t entry_now = now;
+
+    if (is_fg_interpolated) {
+        if (last_any_present_ns_ != 0 && now >= last_any_present_ns_) {
+            const int64_t delta_ns = now - last_any_present_ns_;
+            last_frametime_us_ = static_cast<uint64_t>(delta_ns / 1000LL);
+            frametime_window_ns_[window_index_] = delta_ns;
+            window_index_ = (window_index_ + 1) % kWindowSize;
+            if (window_count_ < kWindowSize) {
+                ++window_count_;
+            }
+        }
+        last_any_present_ns_ = now;
+        ++frame_count_;
+        return;
+    }
+
+    if (gpu_wait_us > 0) {
+        gpu_wait_window_us_[gpu_wait_index_] = gpu_wait_us;
+        gpu_wait_index_ = (gpu_wait_index_ + 1) % kWindowSize;
+        if (gpu_wait_count_ < kWindowSize) {
+            ++gpu_wait_count_;
+        }
+    }
 
     if (last_present_ns_ != 0 && entry_now >= last_present_ns_) {
         const int64_t work_ns = entry_now - last_present_ns_;
@@ -96,9 +151,36 @@ void FramePacer::Pace() {
             ++work_count_;
         }
 
-        if (target_interval_ns_ > 0 &&
-            work_ns > target_interval_ns_ + (target_interval_ns_ / 20)) {
-            ++budget_overrun_count_;
+        if (target_interval_ns_ > 0) {
+            if (work_ns > target_interval_ns_ + (target_interval_ns_ / 20)) {
+                ++budget_overrun_count_;
+            }
+
+            // Adaptive serial -> 1-frame pipelined GPU sync hysteresis.
+            // Switch to pipelined after 8 consecutive frames > 105% budget;
+            // recover to serial after 16 consecutive frames < 90% budget.
+            const int64_t over_threshold_ns = (target_interval_ns_ * 105LL) / 100LL;
+            const int64_t clean_threshold_ns = (target_interval_ns_ * 90LL) / 100LL;
+            if (work_ns > over_threshold_ns) {
+                ++serial_over_budget_streak_;
+                serial_clean_streak_ = 0;
+                if (!use_pipelined_gpu_sync_ && serial_over_budget_streak_ >= 8u) {
+                    use_pipelined_gpu_sync_ = true;
+                    serial_over_budget_streak_ = 0;
+                }
+            } else if (work_ns < clean_threshold_ns) {
+                serial_over_budget_streak_ = 0;
+                if (use_pipelined_gpu_sync_) {
+                    ++serial_clean_streak_;
+                    if (serial_clean_streak_ >= 16u) {
+                        use_pipelined_gpu_sync_ = false;
+                        serial_clean_streak_ = 0;
+                    }
+                }
+            } else {
+                serial_over_budget_streak_ = 0;
+                serial_clean_streak_ = 0;
+            }
         }
     }
 
@@ -153,7 +235,11 @@ void FramePacer::Pace() {
             }
         }
 
-        frametime_window_ns_[window_index_] = delta_ns;
+        const int64_t output_delta_ns =
+            (frame_gen_aware_ && last_any_present_ns_ != 0 && now >= last_any_present_ns_)
+                ? (now - last_any_present_ns_)
+                : delta_ns;
+        frametime_window_ns_[window_index_] = output_delta_ns;
         window_index_ = (window_index_ + 1) % kWindowSize;
         if (window_count_ < kWindowSize) {
             ++window_count_;
@@ -167,7 +253,71 @@ void FramePacer::Pace() {
     }
 
     last_present_ns_ = now;
+    last_any_present_ns_ = now;
     ++frame_count_;
+}
+
+void FramePacer::RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_refresh_count, bool is_hardware_stats) {
+    if (scanout_qpc_ns <= 0) {
+        return;
+    }
+
+    if (!has_last_scanout_) {
+        has_last_scanout_ = true;
+        last_scanout_qpc_ns_ = scanout_qpc_ns;
+        last_present_refresh_count_ = present_refresh_count;
+        return;
+    }
+
+    // Ignore duplicate samples when DWM has not latched a new flip yet.
+    if (scanout_qpc_ns == last_scanout_qpc_ns_ &&
+        (!is_hardware_stats || present_refresh_count == last_present_refresh_count_)) {
+        return;
+    }
+
+    const int64_t delta_ns = scanout_qpc_ns - last_scanout_qpc_ns_;
+    const uint32_t refresh_delta =
+        (is_hardware_stats && present_refresh_count >= last_present_refresh_count_)
+            ? (present_refresh_count - last_present_refresh_count_)
+            : 0u;
+
+    last_scanout_qpc_ns_ = scanout_qpc_ns;
+    last_present_refresh_count_ = present_refresh_count;
+
+    if (delta_ns <= 0 || delta_ns > 500'000'000LL) {
+        return;
+    }
+
+    scanout_window_ns_[scanout_index_] = delta_ns;
+    scanout_index_ = (scanout_index_ + 1) % kWindowSize;
+    if (scanout_count_ < kWindowSize) {
+        ++scanout_count_;
+    }
+
+    // Suppress cadence-drift judder when Frame Gen output FPS exceeds 1.5x base target FPS.
+    if (frame_gen_aware_ && target_interval_ns_ > 0 && window_count_ > 0) {
+        int64_t total_ns = 0;
+        for (size_t i = 0; i < window_count_; ++i) {
+            total_ns += frametime_window_ns_[i];
+        }
+        if (total_ns > 0) {
+            const double avg_interval_ns = static_cast<double>(total_ns) / static_cast<double>(window_count_);
+            if (avg_interval_ns * 1.5 < static_cast<double>(target_interval_ns_)) {
+                return;
+            }
+        }
+    }
+
+    if (target_sync_interval_ >= 1u && target_sync_interval_ <= 4u && is_hardware_stats && refresh_delta > 0u) {
+        if (refresh_delta != target_sync_interval_) {
+            ++scanout_judder_count_;
+        }
+    } else if (target_interval_ns_ > 0) {
+        const int64_t deviation = std::abs(delta_ns - target_interval_ns_);
+        if (deviation > target_interval_ns_ / 5) {
+            ++scanout_judder_count_;
+        }
+    }
 }
 
 PacerTelemetry FramePacer::Telemetry() const {
@@ -177,6 +327,8 @@ PacerTelemetry FramePacer::Telemetry() const {
     t.last_work_time_us = last_work_time_us_;
     t.hitch_count = hitch_count_;
     t.budget_overrun_count = budget_overrun_count_;
+    t.scanout_judder_count = scanout_judder_count_;
+    t.active_sync_interval = active_sync_interval_;
 
     if (window_count_ > 0) {
         int64_t total_ns = 0;
@@ -199,6 +351,27 @@ PacerTelemetry FramePacer::Telemetry() const {
             const double mad_ns = abs_dev_sum / static_cast<double>(window_count_);
             t.frametime_jitter_us = static_cast<uint32_t>(mad_ns / 1000.0 + 0.5);
         }
+    }
+
+    if (scanout_count_ > 1) {
+        int64_t total_scan_ns = 0;
+        for (size_t i = 0; i < scanout_count_; ++i) {
+            total_scan_ns += scanout_window_ns_[i];
+        }
+        const double mean_scan_ns = static_cast<double>(total_scan_ns) / static_cast<double>(scanout_count_);
+        double abs_dev_sum = 0.0;
+        for (size_t i = 0; i < scanout_count_; ++i) {
+            abs_dev_sum += std::abs(static_cast<double>(scanout_window_ns_[i]) - mean_scan_ns);
+        }
+        t.scanout_jitter_us = static_cast<uint32_t>((abs_dev_sum / static_cast<double>(scanout_count_)) / 1000.0 + 0.5);
+    }
+
+    if (gpu_wait_count_ > 0) {
+        uint64_t total_gpu_us = 0;
+        for (size_t i = 0; i < gpu_wait_count_; ++i) {
+            total_gpu_us += gpu_wait_window_us_[i];
+        }
+        t.gpu_wait_time_us = static_cast<uint32_t>(total_gpu_us / gpu_wait_count_);
     }
 
     if (work_count_ > 0) {

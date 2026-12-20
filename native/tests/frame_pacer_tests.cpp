@@ -662,6 +662,118 @@ void TestIpcVrrExtensions() {
     Expect(static_cast<uint32_t>(consolemode::ipc::StabilityVerdictCode::ScanoutCadenceDrift) == 7u, "ScanoutCadenceDrift == 7");
 }
 
+void TestAdaptiveGpuSyncAndFgSkip() {
+    // 1. Adaptive serial -> 1-frame pipelined switching (Review Focus #2)
+    int64_t fake_now = 1'000'000'000LL;
+    int64_t sleep_calls = 0;
+    consolemode::FramePacer pacer(
+        [&]() {
+            fake_now += 100'000LL;
+            return fake_now;
+        },
+        [&](int64_t ns) {
+            ++sleep_calls;
+            fake_now += ns;
+        });
+
+    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Pace(0, false); // Anchor
+    Expect(!pacer.UsePipelinedGpuSync(), "Starts in serial GPU sync mode");
+
+    // 8 frames with 12 ms CPU + 18 ms GPU wait = 30 ms (> 105% of 25 ms = 26.25 ms)
+    for (int i = 0; i < 8; ++i) {
+        fake_now += 12'000'000LL + 18'000'000LL;
+        pacer.Pace(18'000u, false);
+    }
+    Expect(pacer.UsePipelinedGpuSync(), "Switches to pipelined GPU sync after 8 serial-over-budget frames");
+    Expect(pacer.Telemetry().gpu_wait_time_us == 18'000u, "Rolling GPU wait time tracks 18 ms");
+
+    // 16 frames with 8 ms CPU + 10 ms GPU wait = 18 ms (< 90% of 25 ms = 22.5 ms)
+    for (int i = 0; i < 16; ++i) {
+        fake_now += 8'000'000LL + 10'000'000LL;
+        pacer.Pace(10'000u, false);
+    }
+    Expect(!pacer.UsePipelinedGpuSync(), "Recovers to serial GPU sync after 16 clean frames");
+
+    // 2. FG skip guard (< 35% of base target interval)
+    int64_t fg_now = 2'000'000'000LL;
+    int64_t fg_sleeps = 0;
+    consolemode::FramePacer fg_pacer(
+        [&]() {
+            fg_now += 100'000LL;
+            return fg_now;
+        },
+        [&](int64_t ns) {
+            ++fg_sleeps;
+            fg_now += ns;
+        });
+    fg_pacer.Configure(30, 1, consolemode::ipc::PacingMode::HybridWait);
+    fg_pacer.SetFrameGenAware(true);
+    fg_pacer.Pace(0, false); // Base frame at t=2.000s, next deadline = 2.033333s
+
+    fg_now += 5'000'000LL; // +5 ms (< 35% of 33.33 ms = 11.67 ms)
+    Expect(fg_pacer.ShouldSkipForFrameGen(fg_now), "FG skips interpolated frame arriving +5 ms later");
+    fg_pacer.Pace(0, true);
+    Expect(fg_sleeps == 0, "FG interpolated frame does not sleep");
+    Expect(fg_pacer.Telemetry().frame_count == 2u, "FG interpolated frame still increments frame_count");
+
+    fg_now += 28'333'333LL; // +33.33 ms after base frame, +28.33 ms after interpolated
+    Expect(!fg_pacer.ShouldSkipForFrameGen(fg_now), "FG does not skip next base frame");
+    fg_pacer.Pace(0, false);
+    Expect(fg_pacer.Telemetry().frame_count == 3u, "Next base frame increments frame_count");
+}
+
+void TestScanoutTelemetry() {
+    int64_t fake_now = 1'000'000'000LL;
+    consolemode::FramePacer pacer(
+        [&]() {
+            fake_now += 100'000LL;
+            return fake_now;
+        },
+        [&](int64_t ns) { fake_now += ns; });
+
+    // 1. Fixed-Hz 40@120Hz (target_sync_interval = 3)
+    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.SetTargetSyncInterval(3u);
+    pacer.SetActiveSyncInterval(3u);
+    pacer.RecordScanoutSample(1'000'000'000LL, 10u, true);
+    pacer.RecordScanoutSample(1'000'000'000LL, 10u, true); // duplicate ignored
+    pacer.RecordScanoutSample(1'025'000'000LL, 13u, true);
+    pacer.RecordScanoutSample(1'050'000'000LL, 16u, true);
+    Expect(pacer.Telemetry().scanout_judder_count == 0u, "Exact 3-refresh Fixed-Hz cadence has 0 judder");
+    Expect(pacer.Telemetry().active_sync_interval == 3u, "Telemetry reports active_sync_interval = 3");
+
+    pacer.RecordScanoutSample(1'066'666'667LL, 18u, true); // delta 2 != 3
+    pacer.RecordScanoutSample(1'100'000'000LL, 22u, true); // delta 4 != 3
+    Expect(pacer.Telemetry().scanout_judder_count == 2u, "Mismatched refresh deltas increment judder");
+
+    // 2. VRR target_sync_interval = 0 at 30 FPS (33.33 ms) detects 20%+ drift
+    pacer.Reset();
+    pacer.Configure(30, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.SetTargetSyncInterval(0u);
+    pacer.RecordScanoutSample(1'000'000'000LL, 0u, false);
+    pacer.RecordScanoutSample(1'016'700'000LL, 0u, false); // 16.7 ms
+    pacer.RecordScanoutSample(1'066'700'000LL, 0u, false); // 50.0 ms
+    const auto vrr_t = pacer.Telemetry();
+    Expect(vrr_t.scanout_judder_count >= 2u, "VRR 16.7/50ms swing increments judder");
+    Expect(vrr_t.scanout_jitter_us > 10'000u, "VRR 16.7/50ms swing reports high scanout jitter");
+
+    // 3. FG-aware output FPS > 1.5x base target suppresses scanout_judder_count
+    pacer.Reset();
+    pacer.Configure(30, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.SetFrameGenAware(true);
+    pacer.SetTargetSyncInterval(0u);
+    pacer.Pace(0, false);
+    for (int i = 0; i < 6; ++i) {
+        fake_now += 16'666'667LL; // 60 FPS output (> 1.5x 30 FPS)
+        pacer.Pace(0, (i % 2) == 0);
+    }
+    pacer.RecordScanoutSample(2'000'000'000LL, 0u, false);
+    pacer.RecordScanoutSample(2'016'666'667LL, 0u, false);
+    pacer.RecordScanoutSample(2'033'333'334LL, 0u, false);
+    Expect(pacer.Telemetry().scanout_judder_count == 0u, "FG output > 1.5x base suppresses scanout judder");
+}
+
 } // namespace
 
 int main() {
@@ -672,6 +784,8 @@ int main() {
     TestStabilityTelemetryMetrics();
     TestOverlayStabilitySnapshot();
     TestIpcVrrExtensions();
+    TestAdaptiveGpuSyncAndFgSkip();
+    TestScanoutTelemetry();
     TestSwapChainPolicy();
     TestOverlayState();
     TestVrrController();
