@@ -641,7 +641,7 @@ public partial class MainWindow : Window
             {
                 StabilityVerdict.Stable => "SuccessBrush",
                 StabilityVerdict.Unknown => "AccentBrush",
-                StabilityVerdict.PacingJitter => "WarningBrush",
+                StabilityVerdict.PacingJitter or StabilityVerdict.ScanoutCadenceDrift => "WarningBrush",
                 _ => "DangerBrush"
             };
 
@@ -659,6 +659,25 @@ public partial class MainWindow : Window
         }
 
         return ("Idle — diagnostics activate while a game runs.", "AccentBrush");
+    }
+
+    internal static string FormatStabilityMetrics(StabilityDiagnosis diag)
+    {
+        double workMs = diag.LatestFrame.AvgWorkTimeMs > 0
+            ? diag.LatestFrame.AvgWorkTimeMs
+            : diag.LatestFrame.LastWorkTimeMs;
+        string boosts = StabilityGuardService.FormatFlags(diag.ActiveOptimizations);
+        string syncMode = diag.LatestFrame.ActiveSyncInterval == 0
+            ? "VRR"
+            : $"Sync {diag.LatestFrame.ActiveSyncInterval}";
+        string cpuGpuSuffix = diag.LatestSystem is { } sys
+            ? $" | Peak Thread: {sys.TargetPeakThreadCpuPercent:0}% | RAM: {sys.RamUsagePercent:0}%" +
+              (sys.GpuUtilizationPercent.HasValue ? $" | GPU: {sys.GpuUtilizationPercent.Value:0}%" : string.Empty)
+            : string.Empty;
+
+        return $"1% Low: {diag.LatestFrame.OnePercentLowFps:0.0} FPS | Work: {workMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0}% free) | " +
+               $"Scanout Jitter: {diag.LatestFrame.ScanoutJitterMs:0.00} ms ({syncMode}) | " +
+               $"Hitches: {diag.SessionHitchCount} | On-Budget: {diag.OnBudgetPercent:0.0}% | Boosts: {boosts}{cpuGpuSuffix}";
     }
 
     private void RefreshDisplayCapabilities()
@@ -726,18 +745,7 @@ public partial class MainWindow : Window
             StabilityHeadlineText.Text = diag.Headline;
             StabilityDetailText.Text = diag.Detail;
 
-            double workMs = diag.LatestFrame.AvgWorkTimeMs > 0
-                ? diag.LatestFrame.AvgWorkTimeMs
-                : diag.LatestFrame.LastWorkTimeMs;
-            string boosts = StabilityGuardService.FormatFlags(diag.ActiveOptimizations);
-            string cpuGpuSuffix = diag.LatestSystem is { } sys
-                ? $" | Peak Thread: {sys.TargetPeakThreadCpuPercent:0}% | RAM: {sys.RamUsagePercent:0}%" +
-                  (sys.GpuUtilizationPercent.HasValue ? $" | GPU: {sys.GpuUtilizationPercent.Value:0}%" : string.Empty)
-                : string.Empty;
-
-            StabilityMetricsText.Text =
-                $"1% Low: {diag.LatestFrame.OnePercentLowFps:0.0} FPS | Work: {workMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0}% free) | " +
-                $"Hitches: {diag.SessionHitchCount} | On-Budget: {diag.OnBudgetPercent:0.0}% | Boosts: {boosts}{cpuGpuSuffix}";
+            StabilityMetricsText.Text = FormatStabilityMetrics(diag);
 
             StabilityRecommendationText.Text = $"Tip: {diag.Recommendation}";
             StabilityRecommendationText.Visibility = Visibility.Visible;
@@ -842,6 +850,9 @@ public partial class MainWindow : Window
         OverlayHudModeCombo.SelectedIndex = Math.Clamp((int)profile.DefaultOverlayHudMode, 0, 2);
         ForceFlipModelCheck.IsChecked = profile.ForceFlipModel;
         AllowTearingCheck.IsChecked = profile.AllowTearing;
+        GpuFencePacingCheck.IsChecked = profile.EnableGpuFencePacing;
+        VrrSafeCapCheck.IsChecked = profile.EnableVrrSafeCap;
+        FrameGenCoordCheck.IsChecked = profile.EnableFrameGenCoordination;
         EnableOverlayCheck.IsChecked = profile.EnableOverlay;
         AutoApplyCheck.IsChecked = profile.AutoApply;
         OptimizeCpuCheck.IsChecked = profile.OptimizeCpuScheduling;
@@ -984,6 +995,9 @@ public partial class MainWindow : Window
 
         profile.ForceFlipModel = ForceFlipModelCheck.IsChecked == true;
         profile.AllowTearing = AllowTearingCheck.IsChecked == true;
+        profile.EnableGpuFencePacing = GpuFencePacingCheck.IsChecked == true;
+        profile.EnableVrrSafeCap = VrrSafeCapCheck.IsChecked == true;
+        profile.EnableFrameGenCoordination = FrameGenCoordCheck.IsChecked == true;
         profile.EnableOverlay = EnableOverlayCheck.IsChecked == true;
         profile.AutoApply = AutoApplyCheck.IsChecked == true;
         profile.OptimizeCpuScheduling = OptimizeCpuCheck.IsChecked == true;

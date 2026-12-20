@@ -716,6 +716,22 @@
                                            TextWrapping="Wrap"
                                            Margin="20,0,0,10" />
 
+                                <CheckBox x:Name="GpuFencePacingCheck"
+                                          Content="GPU-Synced Pacing (VRR Smoothness)"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,6"
+                                          Click="ProfileOptionChanged" />
+                                <CheckBox x:Name="VrrSafeCapCheck"
+                                          Content="VRR-Safe Ceiling Cap (stay inside VRR range)"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,6"
+                                          Click="ProfileOptionChanged" />
+                                <CheckBox x:Name="FrameGenCoordCheck"
+                                          Content="Frame Gen Coordination (OptiScaler / native FG)"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,10"
+                                          Click="ProfileOptionChanged" />
+
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <TextBlock Text="Steam App ID (optional):" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
                                     <TextBox x:Name="SteamAppIdTextBox"
