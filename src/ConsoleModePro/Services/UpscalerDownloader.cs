@@ -617,7 +617,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         }
 
         using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.UserAgent.ParseAdd("ConsoleModePro/1.0");
+        req.Headers.UserAgent.ParseAdd("Cadence/1.2");
         if (acceptJson)
         {
             req.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -648,7 +648,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         }
 
         using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.UserAgent.ParseAdd("ConsoleModePro/1.0");
+        req.Headers.UserAgent.ParseAdd("Cadence/1.2");
 
         using HttpResponseMessage resp = await _httpClient
             .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)

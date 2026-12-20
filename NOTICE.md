@@ -1,14 +1,14 @@
 # Third-Party Notices & Attribution
 
-`ConsoleMode Pro` is licensed under the MIT License.
+**Cadence** *(formerly ConsoleMode Pro)* is licensed under the MIT License.
 
 ---
 
 ## Community FSR 4 & Upscaler Ecosystem (Supported, Not Bundled)
 
-In **Milestone 3A**, `ConsoleMode Pro` includes an optional **FSR 4 & Upscaler Boost** file manager that helps users safely deploy, back up (`.cmpro.orig`), and one-click restore **user-supplied** upscaler files inside single-player game directories—especially helpful for AMD RDNA 2 GPUs such as the **Radeon RX 6600**.
+In **Milestone 3A**, **Cadence** includes an optional **FSR 4 & Upscaler Boost** file manager that helps users safely deploy, back up (`.cmpro.orig`), and one-click restore **user-supplied** upscaler files inside single-player game directories—especially helpful for AMD RDNA 2 GPUs such as the **Radeon RX 6600**.
 
-Because the upstream projects below use copyleft or vendor-shader licenses that cannot be relicensed under MIT, **ConsoleMode Pro never bundles or redistributes their binaries**. Users can either use the in-app one-click downloader (which fetches directly from upstream GitHub releases with SHA-256 verification) or point ConsoleMode Pro to their own local folders:
+Because the upstream projects below use copyleft or vendor-shader licenses that cannot be relicensed under MIT, **Cadence never bundles or redistributes their binaries**. Users can either use the in-app one-click downloader (which fetches directly from upstream GitHub releases with SHA-256 verification) or point Cadence to their own local folders:
 
 - **OptiScaler** (`https://github.com/optiscaler/OptiScaler`) & **OptiScaler-BC250** (`https://github.com/tuncer-scout24/OptiScaler-BC250`)  
   Licensed under **GNU GPL-3.0**. Provides the universal `dxgi.dll` upscaler bridge so FSR 3.1 / XeSS / DLSS inputs can route to FSR 4.

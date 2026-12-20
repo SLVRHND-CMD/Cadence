@@ -1,13 +1,13 @@
-# ConsoleMode Pro — Technical Specification
+# Cadence — Technical Specification
 
 ## 1. Overview
-**ConsoleMode Pro** is a standalone, all-in-one x64 Windows desktop & native-hook engine that delivers console-grade **60 FPS (Performance)**, **40 FPS (Balanced)**, **30 FPS (Cinematic)**, and **Custom FPS** frame pacing with automatic **primary-display** refresh-rate switching — **with zero external dependencies** (no RTSS, no Lossless Scaling required).
+**Cadence** *(formerly ConsoleMode Pro)* is a standalone, all-in-one x64 Windows desktop & native-hook engine that delivers console-grade **60 FPS (Performance)**, **40 FPS (Balanced)**, **30 FPS (Cinematic)**, and **Custom FPS** frame pacing with automatic **primary-display** refresh-rate switching — **with zero external dependencies** (no RTSS, no Lossless Scaling required).
 
-Built on the clean dark-mode UX and crash-safe display orchestration of **[ConsoleMode Lite](https://github.com/SLVRHND-CMD/ConsoleMode)**, ConsoleMode Pro replaces external RTSS orchestration with its own native **C++20 graphics hook DLL** (`ConsoleModePro.Hook.x64.dll`), hardware VRR driver helper (`ConsoleModePro.Drivers.x64.dll`), shared-memory IPC, and high-precision frame pacer.
+Built on the clean dark-mode UX and crash-safe display orchestration of **[ConsoleMode Lite](https://github.com/SLVRHND-CMD/ConsoleMode)**, Cadence replaces external RTSS orchestration with its own native **C++20 graphics hook DLL** (`ConsoleModePro.Hook.x64.dll`), hardware VRR driver helper (`ConsoleModePro.Drivers.x64.dll`), shared-memory IPC, and high-precision frame pacer.
 
 > **Display Scope:** Automatic display refresh-rate switching currently targets the **Windows primary display** (multi-monitor per-display switching is not currently supported).
 
-> **Anti-Cheat Notice:** Because ConsoleMode Pro injects a native graphics hook DLL into target game processes, it is designed for **single-player, offline, and non-anti-cheat PC games**. For multiplayer games protected by kernel anti-cheat (Vanguard, EAC, BattlEye, Ricochet), use **[ConsoleMode Lite](https://github.com/SLVRHND-CMD/ConsoleMode)** instead.
+> **Anti-Cheat Notice:** Because Cadence injects a native graphics hook DLL into target game processes, it is designed for **single-player, offline, and non-anti-cheat PC games**. For multiplayer games protected by kernel anti-cheat (Vanguard, EAC, BattlEye, Ricochet), use **[ConsoleMode Lite](https://github.com/SLVRHND-CMD/ConsoleMode)** instead.
 
 ---
 
@@ -46,7 +46,7 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 ## 3. Architecture
 
 ```text
-ConsoleModePro/
+Cadence/
 ├── ConsoleModePro.sln
 ├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + C++ unit tests
 ├── native/
@@ -88,6 +88,6 @@ The C# host owns the memory-mapped file (`ConsoleModeProIpcBlock`, 256 bytes, 8-
 ---
 
 ## 5. Safety Guardrails
-- **Protected Executable Blocklist:** `""`, `Global`, `ConsoleModePro.exe`, `ConsoleMode.exe`, `LosslessScaling.exe`, `explorer.exe`, `dwm.exe`, `csrss.exe`, `lsass.exe`, `winlogon.exe`, `services.exe` (case-insensitive and path-normalized) are permanently blocked from injection, `ProcessWatcher`, and UI dialogs.
+- **Protected Executable Blocklist:** `""`, `Global`, `Cadence.exe`, `ConsoleModePro.exe`, `ConsoleMode.exe`, `LosslessScaling.exe`, `explorer.exe`, `dwm.exe`, `csrss.exe`, `lsass.exe`, `winlogon.exe`, `services.exe` (case-insensitive and path-normalized) are permanently blocked from injection, `ProcessWatcher`, and UI dialogs.
 - **Crash-Safe Primary-Display Restoration:** `%AppData%\ConsoleModePro\recovery.json` is written atomically before any primary-display refresh-rate or VRR switch and verified on startup. Startup recovery validates both the OS boot session (`BootTimestampUtc`) and the primary display device identity (`DisplayDeviceName`) so stale state from a previous boot or a changed primary monitor is safely skipped and cleared rather than applying a mismatched refresh rate.
 - **Zero-Touch Tests:** All automated tests in `ConsoleModePro.Tests` mock `IDisplayService`, `INativeEngineService`, `IProcessWatcher`, `IVrrProvider`, and `IConfigStore`.

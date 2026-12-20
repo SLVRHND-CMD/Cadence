@@ -79,7 +79,7 @@ public sealed class GameLauncher : IGameLauncher
 
         if (NativeEngineService.CheckProtectedExecutable(exeName))
         {
-            return (false, $"'{exeName}' is a protected executable and cannot be launched by ConsoleMode Pro.");
+            return (false, $"'{exeName}' is a protected executable and cannot be launched by Cadence.");
         }
 
         string exePath = NormalizePathInput(profile.ExePath);
@@ -88,7 +88,7 @@ public sealed class GameLauncher : IGameLauncher
             string pathExeName = NativeEngineService.NormalizeExeName(exePath);
             if (NativeEngineService.CheckProtectedExecutable(pathExeName))
             {
-                return (false, $"'{pathExeName}' is a protected executable and cannot be launched by ConsoleMode Pro.");
+                return (false, $"'{pathExeName}' is a protected executable and cannot be launched by Cadence.");
             }
         }
 
@@ -175,7 +175,7 @@ public sealed class GameLauncher : IGameLauncher
         string canonicalExeName = Path.GetFileName(exePath);
         if (NativeEngineService.CheckProtectedExecutable(canonicalExeName))
         {
-            return new GameLaunchResult(false, 0, $"'{canonicalExeName}' is a protected executable and cannot be launched by ConsoleMode Pro.");
+            return new GameLaunchResult(false, 0, $"'{canonicalExeName}' is a protected executable and cannot be launched by Cadence.");
         }
 
         if (_isReparsePoint(exePath))

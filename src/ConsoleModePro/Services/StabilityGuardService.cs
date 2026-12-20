@@ -207,7 +207,7 @@ public sealed class StabilityGuardService : IDisposable
     public string BuildDiagnosticReportMarkdown()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# ConsoleMode Pro — Stability Guard Diagnostic Report");
+        sb.AppendLine("# Cadence — Stability Guard Diagnostic Report");
         sb.AppendLine($"Generated: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
         sb.AppendLine();
 
