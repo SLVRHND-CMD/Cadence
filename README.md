@@ -36,7 +36,7 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 You don't need to install any coding tools or extra frame-limiter apps:
 
-1. **Download:** Grab **`Cadence-v1.2.0-win-x64.zip`** from [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) *(see what's new in [CHANGELOG.md](./CHANGELOG.md), and you can also download `SHA256SUMS.txt` if you want to verify the download)*.
+1. **Download:** Grab **`Cadence-v1.2.0-win-x64.zip`** from [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) *(see what's new in [CHANGELOG.md](./CHANGELOG.md), and you can also download `SHA256SUMS.txt` if you want to verify the download)*.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
    - `Cadence.exe`
    - `ConsoleModePro.Hook.x64.dll`
@@ -45,7 +45,7 @@ You don't need to install any coding tools or extra frame-limiter apps:
 
 *Upgrading from ConsoleMode Pro v1.1.0? Just run `Cadence.exe` — all your saved game profiles, settings, and downloaded OptiScaler / FSR 4 files carry over automatically from `%AppData%\ConsoleModePro`, and future updates install right inside the app!*
 
-*Want early test builds before a release? Check the latest green run in [**GitHub Actions CI**](https://github.com/SLVRHND-CMD/ConsoleModePro/actions) and download the **`Cadence-win-x64`** artifact.*
+*Want early test builds before a release? Check the latest green run in [**GitHub Actions CI**](https://github.com/SLVRHND-CMD/Cadence/actions) and download the **`Cadence-win-x64`** artifact.*
 
 ---
 
@@ -99,7 +99,7 @@ Automatically shown on AMD graphics cards (or toggleable for any GPU under **Adv
 - **Does it switch refresh rates on a second monitor?**
   Automatic refresh-rate switching currently targets your **Windows primary monitor**.
 - **Why did Windows SmartScreen or Defender show a warning?**
-  Because ConsoleMode Pro is an independent free tool without a paid software-signing certificate, Windows can show an *"Unrecognized app"* pop-up on a brand-new release. As long as you downloaded the `.zip` from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/ConsoleModePro/releases/latest) (and optionally verified it against `SHA256SUMS.txt`), click **More info → Run anyway** — and keep all extracted files together in a normal folder.
+  Because Cadence is an independent free tool without a paid software-signing certificate, Windows can show an *"Unrecognized app"* pop-up on a brand-new release. As long as you downloaded the `.zip` from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) (and optionally verified it against `SHA256SUMS.txt`), click **More info → Run anyway** — and keep all extracted files together in a normal folder.
 
 ---
 

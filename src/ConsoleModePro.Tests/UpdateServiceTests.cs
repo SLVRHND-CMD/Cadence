@@ -89,11 +89,11 @@ public sealed class UpdateServiceTests : IDisposable
         const string releaseJson = """
         {
           "tag_name": "v1.3.0",
-          "html_url": "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/tag/v1.3.0",
+          "html_url": "https://github.com/SLVRHND-CMD/Cadence/releases/tag/v1.3.0",
           "prerelease": false,
           "assets": [
-            { "name": "Cadence-v1.3.0-win-x64.zip", "browser_download_url": "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip" },
-            { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/SHA256SUMS.txt" }
+            { "name": "Cadence-v1.3.0-win-x64.zip", "browser_download_url": "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip" },
+            { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/SHA256SUMS.txt" }
           ]
         }
         """;
@@ -139,10 +139,10 @@ public sealed class UpdateServiceTests : IDisposable
             true,
             "v1.2.0",
             "v1.3.0",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/SHA256SUMS.txt",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/SHA256SUMS.txt",
             "Cadence-v1.3.0-win-x64.zip",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/tag/v1.3.0",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/tag/v1.3.0",
             "Update available");
 
         UpdateApplyResult result = await updater.DownloadAndStageUpdateAsync(update);
@@ -171,7 +171,7 @@ public sealed class UpdateServiceTests : IDisposable
         var updaterNoSha = new UpdateService(currentVersion: new Version(1, 2, 0));
         UpdateApplyResult missingSha = await updaterNoSha.DownloadAndStageUpdateAsync(new UpdateCheckResult(
             true, "v1.2.0", "v1.3.0",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
             string.Empty,
             "Cadence-v1.3.0-win-x64.zip",
             string.Empty,
@@ -191,8 +191,8 @@ public sealed class UpdateServiceTests : IDisposable
         var updaterBadHash = new UpdateService(httpClient: badHashHttp, currentVersion: new Version(1, 2, 0));
         UpdateApplyResult badHash = await updaterBadHash.DownloadAndStageUpdateAsync(new UpdateCheckResult(
             true, "v1.2.0", "v1.3.0",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/SHA256SUMS.txt",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/SHA256SUMS.txt",
             "Cadence-v1.3.0-win-x64.zip",
             string.Empty,
             "Update"));
@@ -212,8 +212,8 @@ public sealed class UpdateServiceTests : IDisposable
         var updaterEvil = new UpdateService(httpClient: evilHttp, currentVersion: new Version(1, 2, 0));
         UpdateApplyResult zipSlip = await updaterEvil.DownloadAndStageUpdateAsync(new UpdateCheckResult(
             true, "v1.2.0", "v1.3.0",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
-            "https://github.com/SLVRHND-CMD/ConsoleModePro/releases/download/v1.3.0/SHA256SUMS.txt",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/SHA256SUMS.txt",
             "Cadence-v1.3.0-win-x64.zip",
             string.Empty,
             "Update"));

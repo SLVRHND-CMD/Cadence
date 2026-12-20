@@ -11,7 +11,7 @@ namespace ConsoleModePro.Services;
 
 public sealed class UpdateService : IUpdateService
 {
-    internal const string LatestReleaseApiUrl = "https://api.github.com/repos/SLVRHND-CMD/ConsoleModePro/releases/latest";
+    internal const string LatestReleaseApiUrl = "https://api.github.com/repos/SLVRHND-CMD/Cadence/releases/latest";
 
     private readonly IAppLogger _logger;
     private readonly HttpClient _httpClient;
