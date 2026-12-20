@@ -963,19 +963,28 @@ public sealed class SessionOrchestrator : IDisposable
                     ? caps.CurrentRefreshRateHz
                     : caps.GetBestRefreshRateHz(effectiveMode, _activeProfile.SyncStrategy));
 
-            RationalFps rationalFps = caps.GetTargetRationalFps(
-                effectiveMode,
-                _activeProfile.CustomTargetFps,
-                targetHz);
+            int activeHz = targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
+            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+                _activeProfile,
+                activeHz,
+                caps.GetTargetRationalFps(
+                    effectiveMode,
+                    _activeProfile.CustomTargetFps,
+                    targetHz));
+            uint targetSyncInterval = _activeProfile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz)
+                : 0u;
             GlobalSettings global = _configStore.LoadConfig().Global;
-            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
+            bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
+            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
 
             NativeAttachResult attachResult = _nativeEngine.AttachAndConfigure(
                 activeExe,
                 rationalFps,
                 _activeProfile.PacingMode,
                 flags,
-                expectedExePath: _activeProfile.ExePath);
+                expectedExePath: _activeProfile.ExePath,
+                targetSyncInterval: targetSyncInterval);
 
             if (!attachResult.Succeeded)
             {

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -32,6 +33,9 @@ using CreateSwapChainForHwndFn = HRESULT(STDMETHODCALLTYPE*)(
     IDXGISwapChain1**);
 using ExecuteCommandListsFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 
+struct SwapChainTrackInfo;
+void ReleaseTrackResources(SwapChainTrackInfo& info);
+
 struct SwapChainTrackInfo {
     uint32_t injected_flags = 0;
     bool has_allow_tearing = false;
@@ -42,6 +46,8 @@ struct SwapChainTrackInfo {
     bool dx11_max_latency_applied = false;
 
     // Per-swapchain adaptive GPU completion sync (DX12 fence or DX11 event query ring)
+    ID3D12CommandQueue* dx12_queue = nullptr;
+    uintptr_t dx12_device_key = 0;
     ID3D12Fence* dx12_fence = nullptr;
     HANDLE dx12_fence_event = nullptr;
     uint64_t dx12_next_fence_value = 1;
@@ -50,6 +56,11 @@ struct SwapChainTrackInfo {
     ID3D11Query* dx11_queries[2]{ nullptr, nullptr };
     bool dx11_query_pending[2]{ false, false };
     size_t dx11_query_slot = 0;
+
+    SwapChainTrackInfo() = default;
+    SwapChainTrackInfo(const SwapChainTrackInfo&) = delete;
+    SwapChainTrackInfo& operator=(const SwapChainTrackInfo&) = delete;
+    ~SwapChainTrackInfo() { ReleaseTrackResources(*this); }
 };
 
 PresentFn g_orig_present = nullptr;
@@ -60,7 +71,7 @@ CreateSwapChainForHwndFn g_orig_create_swapchain_for_hwnd = nullptr;
 ExecuteCommandListsFn g_orig_execute_command_lists = nullptr;
 
 std::mutex g_track_mutex;
-std::unordered_map<IDXGISwapChain*, SwapChainTrackInfo> g_tracked_swapchains;
+std::unordered_map<IDXGISwapChain*, std::shared_ptr<SwapChainTrackInfo>> g_tracked_swapchains;
 std::atomic<size_t> g_tracked_swapchain_count{0};
 
 std::atomic<bool> g_initialized{false};
@@ -145,6 +156,10 @@ void ReleaseTrackResources(SwapChainTrackInfo& info) {
         CloseHandle(info.waitable_handle);
         info.waitable_handle = nullptr;
     }
+    if (info.dx12_queue != nullptr) {
+        info.dx12_queue->Release();
+        info.dx12_queue = nullptr;
+    }
     if (info.dx12_fence != nullptr) {
         info.dx12_fence->Release();
         info.dx12_fence = nullptr;
@@ -166,22 +181,17 @@ void OnTrackedSwapChainDestroyed(uintptr_t swap_chain_ptr) {
     auto* swap_chain = reinterpret_cast<IDXGISwapChain*>(swap_chain_ptr);
     GlobalDx12QueueRegistry().UnregisterSwapChain(swap_chain_ptr);
 
-    SwapChainTrackInfo to_release{};
-    bool found = false;
+    std::shared_ptr<SwapChainTrackInfo> to_release;
     {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(swap_chain);
         if (it != g_tracked_swapchains.end()) {
-            to_release = it->second;
-            found = true;
+            to_release = std::move(it->second);
             g_tracked_swapchains.erase(it);
             g_tracked_swapchain_count.store(g_tracked_swapchains.size(), std::memory_order_release);
         }
     }
-
-    if (found) {
-        ReleaseTrackResources(to_release);
-    }
+    // to_release destructs outside g_track_mutex once all active Present() holders finish.
 }
 
 void OnDx12CommandQueueDestroyed(uintptr_t queue_ptr) {
@@ -299,6 +309,24 @@ void TryRegisterD3D12SwapChainQueue(IDXGISwapChain* swap_chain, IUnknown* maybe_
                     reinterpret_cast<uintptr_t>(swap_chain),
                     reinterpret_cast<uintptr_t>(dev),
                     reinterpret_cast<uintptr_t>(queue));
+
+                ID3D12CommandQueue* old_queue = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(g_track_mutex);
+                    auto& entry = g_tracked_swapchains[swap_chain];
+                    if (!entry) {
+                        entry = std::make_shared<SwapChainTrackInfo>();
+                        g_tracked_swapchain_count.store(g_tracked_swapchains.size(), std::memory_order_release);
+                    }
+                    entry->notifier_attached = true;
+                    entry->dx12_device_key = reinterpret_cast<uintptr_t>(dev);
+                    old_queue = entry->dx12_queue;
+                    queue->AddRef();
+                    entry->dx12_queue = queue;
+                }
+                if (old_queue != nullptr) {
+                    old_queue->Release();
+                }
                 dev->Release();
             }
         }
@@ -332,30 +360,30 @@ void TrackSwapChain(IDXGISwapChain* swap_chain, const policy::SwapChainUpgradeDe
         return;
     }
 
-    SwapChainTrackInfo info{};
-    info.injected_flags = decision.injected_flags_mask;
-    info.has_allow_tearing = (final_flags & policy::kDxgiFlagAllowTearing) != 0u;
-    info.flip_upgraded = decision.use_flip_discard;
-    info.owns_waitable_object = (decision.injected_flags_mask & policy::kDxgiFlagFrameLatencyWaitableObject) != 0u;
+    auto info = std::make_shared<SwapChainTrackInfo>();
+    info->injected_flags = decision.injected_flags_mask;
+    info->has_allow_tearing = (final_flags & policy::kDxgiFlagAllowTearing) != 0u;
+    info->flip_upgraded = decision.use_flip_discard;
+    info->owns_waitable_object = (decision.injected_flags_mask & policy::kDxgiFlagFrameLatencyWaitableObject) != 0u;
 
-    if (info.owns_waitable_object) {
+    if (info->owns_waitable_object) {
         IDXGISwapChain2* swap_chain2 = nullptr;
         if (SUCCEEDED(swap_chain->QueryInterface(__uuidof(IDXGISwapChain2), reinterpret_cast<void**>(&swap_chain2))) &&
             swap_chain2 != nullptr) {
             swap_chain2->SetMaximumFrameLatency(1);
-            info.waitable_handle = swap_chain2->GetFrameLatencyWaitableObject();
+            info->waitable_handle = swap_chain2->GetFrameLatencyWaitableObject();
             swap_chain2->Release();
         }
-        if (info.waitable_handle == nullptr) {
-            info.owns_waitable_object = false;
+        if (info->waitable_handle == nullptr) {
+            info->owns_waitable_object = false;
         }
     }
 
     uint32_t active_mask = 0;
-    if (info.flip_upgraded) {
+    if (info->flip_upgraded) {
         active_mask |= ipc::FlagForceFlipModel;
     }
-    if (info.has_allow_tearing) {
+    if (info->has_allow_tearing) {
         active_mask |= ipc::FlagAllowTearing;
     }
     if (active_mask != 0u) {
@@ -363,24 +391,26 @@ void TrackSwapChain(IDXGISwapChain* swap_chain, const policy::SwapChainUpgradeDe
     }
 
     AttachSwapChainDestructionNotifier(swap_chain);
-    info.notifier_attached = true;
+    info->notifier_attached = true;
 
-    SwapChainTrackInfo old_info{};
-    bool had_old = false;
+    std::shared_ptr<SwapChainTrackInfo> old_info;
     {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(swap_chain);
         if (it != g_tracked_swapchains.end()) {
-            old_info = it->second;
-            had_old = true;
+            old_info = std::move(it->second);
+            if (old_info) {
+                info->dx12_device_key = old_info->dx12_device_key;
+                if (old_info->dx12_queue != nullptr) {
+                    old_info->dx12_queue->AddRef();
+                    info->dx12_queue = old_info->dx12_queue;
+                }
+            }
         }
-        g_tracked_swapchains[swap_chain] = info;
+        g_tracked_swapchains[swap_chain] = std::move(info);
         g_tracked_swapchain_count.store(g_tracked_swapchains.size(), std::memory_order_release);
     }
-
-    if (had_old) {
-        ReleaseTrackResources(old_info);
-    }
+    // old_info destructs outside g_track_mutex once all active Present() holders finish.
 }
 
 ipc::GraphicsApi DetectSwapChainApi(IDXGISwapChain* swap_chain) {
@@ -454,39 +484,40 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
     {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
-        if (it == g_tracked_swapchains.end()) {
+        if (it == g_tracked_swapchains.end() || !it->second) {
             needs_insert = true;
             needs_notifier = true;
         } else {
-            needs_notifier = !it->second.notifier_attached;
-            owns_waitable = it->second.owns_waitable_object;
+            needs_notifier = !it->second->notifier_attached;
+            owns_waitable = it->second->owns_waitable_object;
             if (want_gpu_fence) {
                 if (api == ipc::GraphicsApi::DirectX12) {
-                    needs_dx12_fence = (it->second.dx12_fence == nullptr || it->second.dx12_fence_event == nullptr);
+                    needs_dx12_fence = (it->second->dx12_fence == nullptr || it->second->dx12_fence_event == nullptr);
                 } else if (api == ipc::GraphicsApi::DirectX11) {
-                    needs_dx11_queries = (it->second.dx11_queries[0] == nullptr || it->second.dx11_queries[1] == nullptr);
-                    needs_dx11_max_latency = !owns_waitable && !it->second.dx11_max_latency_applied;
+                    needs_dx11_queries = (it->second->dx11_queries[0] == nullptr || it->second->dx11_queries[1] == nullptr);
+                    needs_dx11_max_latency = !owns_waitable && !it->second->dx11_max_latency_applied;
                 }
             }
         }
     }
 
     if (needs_insert) {
-        SwapChainTrackInfo info{};
+        auto info = std::make_shared<SwapChainTrackInfo>();
         DXGI_SWAP_CHAIN_DESC desc{};
         if (SUCCEEDED(self->GetDesc(&desc))) {
-            info.has_allow_tearing = (desc.Flags & policy::kDxgiFlagAllowTearing) != 0u;
+            info->has_allow_tearing = (desc.Flags & policy::kDxgiFlagAllowTearing) != 0u;
         }
         AttachSwapChainDestructionNotifier(self);
-        info.notifier_attached = true;
-        if (info.has_allow_tearing) {
+        info->notifier_attached = true;
+        if (info->has_allow_tearing) {
             hook_runtime::AddActiveFlags(ipc::FlagAllowTearing);
         }
 
         {
             std::lock_guard<std::mutex> lock(g_track_mutex);
-            if (g_tracked_swapchains.find(self) == g_tracked_swapchains.end()) {
-                g_tracked_swapchains[self] = info;
+            auto& entry = g_tracked_swapchains[self];
+            if (!entry) {
+                entry = std::move(info);
                 g_tracked_swapchain_count.store(g_tracked_swapchains.size(), std::memory_order_release);
             }
         }
@@ -506,8 +537,8 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
         AttachSwapChainDestructionNotifier(self);
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
-        if (it != g_tracked_swapchains.end()) {
-            it->second.notifier_attached = true;
+        if (it != g_tracked_swapchains.end() && it->second) {
+            it->second->notifier_attached = true;
         }
     }
 
@@ -521,11 +552,16 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
                 fence != nullptr) {
                 std::lock_guard<std::mutex> lock(g_track_mutex);
                 auto it = g_tracked_swapchains.find(self);
-                if (it != g_tracked_swapchains.end() && it->second.dx12_fence == nullptr) {
-                    it->second.dx12_fence = fence;
-                    it->second.dx12_fence_event = evt;
-                    fence = nullptr;
-                    evt = nullptr;
+                if (it != g_tracked_swapchains.end() && it->second) {
+                    if (it->second->dx12_device_key == 0) {
+                        it->second->dx12_device_key = reinterpret_cast<uintptr_t>(dev);
+                    }
+                    if (it->second->dx12_fence == nullptr) {
+                        it->second->dx12_fence = fence;
+                        it->second->dx12_fence_event = evt;
+                        fence = nullptr;
+                        evt = nullptr;
+                    }
                 }
             }
             if (fence != nullptr) fence->Release();
@@ -546,8 +582,8 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
                 }
                 std::lock_guard<std::mutex> lock(g_track_mutex);
                 auto it = g_tracked_swapchains.find(self);
-                if (it != g_tracked_swapchains.end()) {
-                    it->second.dx11_max_latency_applied = true;
+                if (it != g_tracked_swapchains.end() && it->second) {
+                    it->second->dx11_max_latency_applied = true;
                 }
             }
 
@@ -561,11 +597,11 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
                     SUCCEEDED(dev->CreateQuery(&qdesc, &q1)) && q1 != nullptr) {
                     std::lock_guard<std::mutex> lock(g_track_mutex);
                     auto it = g_tracked_swapchains.find(self);
-                    if (it != g_tracked_swapchains.end() && it->second.dx11_queries[0] == nullptr) {
-                        it->second.dx11_queries[0] = q0;
-                        it->second.dx11_queries[1] = q1;
-                        it->second.dx11_query_pending[0] = false;
-                        it->second.dx11_query_pending[1] = false;
+                    if (it != g_tracked_swapchains.end() && it->second && it->second->dx11_queries[0] == nullptr) {
+                        it->second->dx11_queries[0] = q0;
+                        it->second->dx11_queries[1] = q1;
+                        it->second->dx11_query_pending[0] = false;
+                        it->second->dx11_query_pending[1] = false;
                         q0 = nullptr;
                         q1 = nullptr;
                     }
@@ -579,11 +615,13 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
 }
 
 uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api, bool pipelined) {
-    constexpr DWORD kMaxWaitMs = 50;
     constexpr int64_t kMaxWaitNs = 50'000'000LL;
     const int64_t wait_start_ns = QueryNowQpcNs();
+    const int64_t deadline_ns = wait_start_ns + kMaxWaitNs;
 
+    std::shared_ptr<SwapChainTrackInfo> track;
     if (api == ipc::GraphicsApi::DirectX12) {
+        ID3D12CommandQueue* queue = nullptr;
         ID3D12Fence* fence = nullptr;
         HANDLE fence_event = nullptr;
         uint64_t signal_val = 0;
@@ -592,57 +630,85 @@ uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api,
         {
             std::lock_guard<std::mutex> lock(g_track_mutex);
             auto it = g_tracked_swapchains.find(self);
-            if (it == g_tracked_swapchains.end() ||
-                it->second.dx12_fence == nullptr ||
-                it->second.dx12_fence_event == nullptr) {
+            if (it == g_tracked_swapchains.end() || !it->second ||
+                it->second->dx12_queue == nullptr ||
+                it->second->dx12_fence == nullptr ||
+                it->second->dx12_fence_event == nullptr) {
                 return 0;
             }
-            fence = it->second.dx12_fence;
+            track = it->second;
+            queue = track->dx12_queue;
+            queue->AddRef();
+            fence = track->dx12_fence;
             fence->AddRef();
-            fence_event = it->second.dx12_fence_event;
-            signal_val = it->second.dx12_next_fence_value++;
-            wait_val = pipelined ? it->second.dx12_prev_fence_value : signal_val;
-            it->second.dx12_prev_fence_value = signal_val;
+            fence_event = track->dx12_fence_event;
+            signal_val = track->dx12_next_fence_value;
+            wait_val = pipelined ? track->dx12_prev_fence_value : signal_val;
         }
 
-        ID3D12Device* dev = nullptr;
-        if (SUCCEEDED(self->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) && dev != nullptr) {
-            ID3D12CommandQueue* queue = ResolveD3D12CommandQueue(self, dev);
-            if (queue != nullptr) {
-                ScopedInternalDx12ExecuteGuard exec_guard;
-                if (SUCCEEDED(queue->Signal(fence, signal_val)) && wait_val > 0) {
-                    if (fence->GetCompletedValue() < wait_val) {
-                        if (SUCCEEDED(fence->SetEventOnCompletion(wait_val, fence_event))) {
-                            WaitForSingleObjectEx(fence_event, kMaxWaitMs, FALSE);
+        {
+            ScopedInternalDx12ExecuteGuard exec_guard;
+            if (SUCCEEDED(queue->Signal(fence, signal_val))) {
+                {
+                    std::lock_guard<std::mutex> lock(g_track_mutex);
+                    if (track->dx12_next_fence_value <= signal_val) {
+                        track->dx12_next_fence_value = signal_val + 1;
+                    }
+                    if (track->dx12_prev_fence_value < signal_val) {
+                        track->dx12_prev_fence_value = signal_val;
+                    }
+                }
+                if (wait_val > 0) {
+                    UINT64 completed = fence->GetCompletedValue();
+                    if (completed < wait_val && completed != UINT64_MAX &&
+                        SUCCEEDED(fence->SetEventOnCompletion(wait_val, fence_event))) {
+                        while (true) {
+                            completed = fence->GetCompletedValue();
+                            if (completed >= wait_val || completed == UINT64_MAX) {
+                                break;
+                            }
+                            const int64_t remaining_ns = deadline_ns - QueryNowQpcNs();
+                            if (remaining_ns <= 0) {
+                                break;
+                            }
+                            const DWORD remaining_ms = static_cast<DWORD>(
+                                std::max<int64_t>(1, (remaining_ns + 999'999LL) / 1'000'000LL));
+                            const DWORD wait_rc = WaitForSingleObjectEx(fence_event, remaining_ms, FALSE);
+                            if (wait_rc == WAIT_TIMEOUT || wait_rc == WAIT_FAILED) {
+                                break;
+                            }
                         }
                     }
                 }
             }
-            dev->Release();
         }
+
         fence->Release();
+        queue->Release();
     } else if (api == ipc::GraphicsApi::DirectX11) {
         ID3D11Query* current_q = nullptr;
         ID3D11Query* wait_q = nullptr;
+        size_t cur_idx = 0;
+        size_t prev_idx = 0;
         bool wait_pending = false;
 
         {
             std::lock_guard<std::mutex> lock(g_track_mutex);
             auto it = g_tracked_swapchains.find(self);
-            if (it == g_tracked_swapchains.end() ||
-                it->second.dx11_queries[0] == nullptr ||
-                it->second.dx11_queries[1] == nullptr) {
+            if (it == g_tracked_swapchains.end() || !it->second ||
+                it->second->dx11_queries[0] == nullptr ||
+                it->second->dx11_queries[1] == nullptr) {
                 return 0;
             }
-            const size_t cur_idx = it->second.dx11_query_slot & 1u;
-            const size_t prev_idx = (cur_idx + 1u) & 1u;
-            current_q = it->second.dx11_queries[cur_idx];
+            track = it->second;
+            cur_idx = track->dx11_query_slot & 1u;
+            prev_idx = (cur_idx + 1u) & 1u;
+            current_q = track->dx11_queries[cur_idx];
             current_q->AddRef();
-            it->second.dx11_query_pending[cur_idx] = true;
 
             if (pipelined) {
-                wait_q = it->second.dx11_queries[prev_idx];
-                wait_pending = it->second.dx11_query_pending[prev_idx];
+                wait_q = track->dx11_queries[prev_idx];
+                wait_pending = track->dx11_query_pending[prev_idx];
             } else {
                 wait_q = current_q;
                 wait_pending = true;
@@ -650,7 +716,6 @@ uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api,
             if (wait_q != nullptr) {
                 wait_q->AddRef();
             }
-            it->second.dx11_query_slot = prev_idx;
         }
 
         ID3D11Device* dev = nullptr;
@@ -659,6 +724,11 @@ uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api,
             dev->GetImmediateContext(&ctx);
             if (ctx != nullptr) {
                 ctx->End(current_q);
+                {
+                    std::lock_guard<std::mutex> lock(g_track_mutex);
+                    track->dx11_query_pending[cur_idx] = true;
+                    track->dx11_query_slot = prev_idx;
+                }
                 ctx->Flush();
                 if (wait_pending && wait_q != nullptr) {
                     BOOL completed = FALSE;
@@ -671,13 +741,13 @@ uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api,
                         if (FAILED(hr)) {
                             break;
                         }
-                        if ((QueryNowQpcNs() - wait_start_ns) >= kMaxWaitNs) {
+                        if (QueryNowQpcNs() >= deadline_ns) {
                             break;
                         }
                         if (++spins < 64) {
                             YieldProcessor();
                         } else {
-                            Sleep(0);
+                            Sleep(1);
                         }
                     }
                 }
@@ -747,18 +817,20 @@ HRESULT ExecuteDxgiPresentPipeline(
     // 2. Lazily initialize tracking/GPU sync for late-attached swapchains.
     EnsureTrackedSwapChain(self, api, want_gpu_fence);
 
+    std::shared_ptr<SwapChainTrackInfo> track;
     HANDLE owned_waitable = nullptr;
     bool has_allow_tearing = false;
     bool flip_upgraded = false;
     if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
-        if (it != g_tracked_swapchains.end()) {
-            if (it->second.owns_waitable_object) {
-                owned_waitable = it->second.waitable_handle;
+        if (it != g_tracked_swapchains.end() && it->second) {
+            track = it->second;
+            if (track->owns_waitable_object) {
+                owned_waitable = track->waitable_handle;
             }
-            has_allow_tearing = it->second.has_allow_tearing;
-            flip_upgraded = it->second.flip_upgraded;
+            has_allow_tearing = track->has_allow_tearing;
+            flip_upgraded = track->flip_upgraded;
         }
     }
 
@@ -897,6 +969,16 @@ void STDMETHODCALLTYPE HookedExecuteCommandLists(
                         reinterpret_cast<uintptr_t>(dev),
                         reinterpret_cast<uintptr_t>(self),
                         GetCurrentThreadId());
+                    if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
+                        const uintptr_t dev_key = reinterpret_cast<uintptr_t>(dev);
+                        std::lock_guard<std::mutex> lock(g_track_mutex);
+                        for (auto& [sc, info] : g_tracked_swapchains) {
+                            if (info && info->dx12_device_key == dev_key && info->dx12_queue == nullptr) {
+                                self->AddRef();
+                                info->dx12_queue = self;
+                            }
+                        }
+                    }
                     dev->Release();
                     t_last_observed_dx12_queue = self;
                     t_last_observed_dx12_gen = gen;
@@ -952,9 +1034,9 @@ HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
     if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
-        if (it != g_tracked_swapchains.end()) {
-            injected_flags = it->second.injected_flags;
-            flip_upgraded = it->second.flip_upgraded;
+        if (it != g_tracked_swapchains.end() && it->second) {
+            injected_flags = it->second->injected_flags;
+            flip_upgraded = it->second->flip_upgraded;
         }
     }
 
@@ -1391,15 +1473,13 @@ void Shutdown() {
         return;
     }
 
-    std::unordered_map<IDXGISwapChain*, SwapChainTrackInfo> to_release;
+    std::unordered_map<IDXGISwapChain*, std::shared_ptr<SwapChainTrackInfo>> to_release;
     {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         to_release.swap(g_tracked_swapchains);
         g_tracked_swapchain_count.store(0, std::memory_order_release);
     }
-    for (auto& [swap_chain, info] : to_release) {
-        ReleaseTrackResources(info);
-    }
+    to_release.clear();
 
     GlobalDx12QueueRegistry().Clear();
     g_dx12_registry_gen.fetch_add(1, std::memory_order_acq_rel);

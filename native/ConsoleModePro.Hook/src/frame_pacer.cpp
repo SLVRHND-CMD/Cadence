@@ -76,6 +76,7 @@ void FramePacer::Reset() {
     serial_clean_streak_ = 0;
 
     has_last_scanout_ = false;
+    last_scanout_is_hardware_ = false;
     last_scanout_qpc_ns_ = 0;
     last_present_refresh_count_ = 0;
     scanout_judder_count_ = 0;
@@ -134,7 +135,7 @@ void FramePacer::Pace(uint64_t gpu_wait_us, bool is_fg_interpolated) {
         return;
     }
 
-    if (gpu_wait_us > 0) {
+    if (last_present_ns_ != 0 || gpu_wait_us > 0) {
         gpu_wait_window_us_[gpu_wait_index_] = gpu_wait_us;
         gpu_wait_index_ = (gpu_wait_index_ + 1) % kWindowSize;
         if (gpu_wait_count_ < kWindowSize) {
@@ -262,8 +263,9 @@ void FramePacer::RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_re
         return;
     }
 
-    if (!has_last_scanout_) {
+    if (!has_last_scanout_ || is_hardware_stats != last_scanout_is_hardware_) {
         has_last_scanout_ = true;
+        last_scanout_is_hardware_ = is_hardware_stats;
         last_scanout_qpc_ns_ = scanout_qpc_ns;
         last_present_refresh_count_ = present_refresh_count;
         return;

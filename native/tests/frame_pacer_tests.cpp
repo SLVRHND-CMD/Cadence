@@ -773,6 +773,31 @@ void TestScanoutTelemetry() {
     pacer.RecordScanoutSample(2'016'666'667LL, 0u, false);
     pacer.RecordScanoutSample(2'033'333'334LL, 0u, false);
     Expect(pacer.Telemetry().scanout_judder_count == 0u, "FG output > 1.5x base suppresses scanout judder");
+
+    // 4. Cross-domain transition between hardware SyncQPCTime and fallback QPC re-anchors without fake judder
+    pacer.Reset();
+    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.SetTargetSyncInterval(0u);
+    pacer.RecordScanoutSample(1'000'000'000LL, 10u, true);  // hardware domain
+    pacer.RecordScanoutSample(1'050'000'000LL, 0u, false);  // fallback domain (+50ms jump ignored via re-anchor)
+    pacer.RecordScanoutSample(1'075'000'000LL, 0u, false);  // +25ms clean delta
+    pacer.RecordScanoutSample(1'150'000'000LL, 20u, true);  // back to hardware domain (+75ms jump ignored)
+    pacer.RecordScanoutSample(1'175'000'000LL, 21u, true);  // +25ms clean delta
+    Expect(pacer.Telemetry().scanout_judder_count == 0u, "Cross-domain scanout transition does not produce fake judder");
+    Expect(pacer.Telemetry().scanout_jitter_us == 0u, "Cross-domain scanout transition keeps jitter at 0");
+
+    // 5. Rolling gpu_wait_time_us decays back to 0 when GPU waits stop
+    pacer.Reset();
+    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Pace(0, false);
+    fake_now += 20'000'000LL;
+    pacer.Pace(15'000u, false);
+    Expect(pacer.Telemetry().gpu_wait_time_us == 15'000u, "Initial GPU wait recorded");
+    for (int i = 0; i < 32; ++i) {
+        fake_now += 20'000'000LL;
+        pacer.Pace(0u, false);
+    }
+    Expect(pacer.Telemetry().gpu_wait_time_us == 0u, "Rolling GPU wait decays back to 0 when waits cease");
 }
 
 } // namespace

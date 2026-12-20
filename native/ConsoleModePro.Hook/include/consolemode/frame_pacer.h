@@ -95,6 +95,7 @@ private:
 
     // Scanout telemetry state
     bool has_last_scanout_ = false;
+    bool last_scanout_is_hardware_ = false;
     int64_t last_scanout_qpc_ns_ = 0;
     uint32_t last_present_refresh_count_ = 0;
     uint32_t scanout_judder_count_ = 0;

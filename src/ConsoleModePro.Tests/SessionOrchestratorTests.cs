@@ -1047,4 +1047,74 @@ public sealed class SessionOrchestratorTests
         Assert.False(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagVrrMode));
         Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
     }
+
+    [Fact]
+    public void InstanceChanged_PreservesSyncIntervalManagedFgAndVrrSafeCap()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        var watcher = new FakeProcessWatcher();
+        using var fixedOrch = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore(),
+            upscalerManager: new FakeUpscalerManager(hasManagedFg: true));
+
+        var fixedProfile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Fixed 40 Handoff",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        };
+
+        Assert.True(fixedOrch.ActivateProfile(fixedProfile, isManual: true));
+        watcher.TriggerInstanceChanged("game.exe");
+        Assert.Equal(2, engine.AttachCalls.Count);
+        Assert.Equal(3u, engine.LastAttachSyncInterval);
+        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+
+        // VRR-Safe Cap case
+        var vrrDisplay = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120, 240]
+            }
+        };
+        var vrrEngine = new FakeNativeEngine();
+        var vrrWatcher = new FakeProcessWatcher();
+        using var vrrOrch = new SessionOrchestrator(
+            vrrDisplay,
+            vrrEngine,
+            vrrWatcher,
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var vrrProfile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "VRR Cap Handoff",
+            TargetFpsMode = TargetFpsMode.Custom,
+            CustomTargetFps = 120,
+            SyncStrategy = SyncStrategy.Vrr,
+            EnableVrrSafeCap = true
+        };
+
+        Assert.True(vrrOrch.ActivateProfile(vrrProfile, isManual: true));
+        vrrWatcher.TriggerInstanceChanged("game.exe");
+        Assert.Equal(2, vrrEngine.AttachCalls.Count);
+        Assert.Equal(new RationalFps(116, 1), vrrEngine.AttachCalls[^1].Fps);
+        Assert.Equal(0u, vrrEngine.LastAttachSyncInterval);
+    }
 }
