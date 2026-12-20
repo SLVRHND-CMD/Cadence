@@ -297,7 +297,8 @@ public sealed class SessionOrchestrator : IDisposable
                 exeName,
                 rationalFps,
                 profile.PacingMode,
-                flags);
+                flags,
+                expectedExePath: profile.ExePath);
 
             if (!attachResult.Succeeded)
             {
@@ -889,7 +890,8 @@ public sealed class SessionOrchestrator : IDisposable
                 activeExe,
                 rationalFps,
                 _activeProfile.PacingMode,
-                flags);
+                flags,
+                expectedExePath: _activeProfile.ExePath);
 
             if (!attachResult.Succeeded)
             {

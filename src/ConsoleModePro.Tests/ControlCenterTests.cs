@@ -40,7 +40,7 @@ public sealed class ControlCenterTests
         public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
         public NativeEngineStatus GetStatus() =>
             new(HookPresent, "hook.dll", Ipc, Telemetry ? 4321u : 0u, Api, 40, 25, Telemetry);
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null)
         {
             AttachCalls.Add(exeName);
             return new NativeAttachResult(true, 4321, "Attached");

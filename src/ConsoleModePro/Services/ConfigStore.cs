@@ -53,7 +53,45 @@ public sealed class ConfigStore : IConfigStore
                 AppConfig config = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
                 config.Global ??= new GlobalSettings();
                 config.Profiles ??= [];
-                config.Profiles.RemoveAll(p => p is null || NativeEngineService.CheckProtectedExecutable(p.ExeName));
+                config.Profiles.RemoveAll(p =>
+                    p is null ||
+                    NativeEngineService.CheckProtectedExecutable(p.ExeName) ||
+                    (!string.IsNullOrWhiteSpace(p.ExePath) && NativeEngineService.CheckProtectedExecutable(p.ExePath)));
+
+                config.Global.QuickActivateDelaySeconds = Math.Clamp(config.Global.QuickActivateDelaySeconds, 0, 60);
+                if (!Enum.IsDefined(config.Global.PreferredFsr4GpuTier))
+                {
+                    config.Global.PreferredFsr4GpuTier = Fsr4GpuTier.Rx6000;
+                }
+                if (!Enum.IsDefined(config.Global.DefaultSyncStrategy))
+                {
+                    config.Global.DefaultSyncStrategy = SyncStrategy.FixedIntegerRefresh;
+                }
+
+                foreach (GameProfile p in config.Profiles)
+                {
+                    p.CustomTargetFps = Math.Clamp(p.CustomTargetFps, 15, 360);
+                    if (!Enum.IsDefined(p.TargetFpsMode))
+                    {
+                        p.TargetFpsMode = TargetFpsMode.Balanced40;
+                    }
+                    if (!Enum.IsDefined(p.SyncStrategy))
+                    {
+                        p.SyncStrategy = SyncStrategy.FixedIntegerRefresh;
+                    }
+                    if (!Enum.IsDefined(p.PacingMode))
+                    {
+                        p.PacingMode = NativePacingMode.HybridWait;
+                    }
+                    if (!Enum.IsDefined(p.DefaultOverlayHudMode))
+                    {
+                        p.DefaultOverlayHudMode = NativeOverlayHudMode.Mini;
+                    }
+                    if (!Enum.IsDefined(p.Fsr4OverrideVariant))
+                    {
+                        p.Fsr4OverrideVariant = Fsr4OverrideVariant.None;
+                    }
+                }
                 return config;
             }
             catch (JsonException ex)

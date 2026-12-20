@@ -49,7 +49,7 @@ public sealed class SessionOrchestratorTests
 
         public NativeEngineStatus GetStatus() => new(true, "ConsoleModePro.Hook.x64.dll", true, 0, NativeGraphicsApi.DirectX12, 40.0, 25.0, false, NativeFeatureFlags.ForceFlipModel);
 
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null)
         {
             AttachCalls.Add((exeName, targetFps, pacingMode, flags));
             return ShouldFailAttach

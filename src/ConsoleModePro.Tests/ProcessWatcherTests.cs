@@ -437,4 +437,32 @@ public sealed class ProcessWatcherTests
         Assert.Equal("steam://rungameid/1245620", captured!.FileName);
         Assert.True(captured.UseShellExecute);
     }
+
+    [Fact]
+    public void GameLauncher_Launch_RejectsSymlinkOrReparsePointExecutable()
+    {
+        bool started = false;
+        var launcher = new GameLauncher(
+            logger: null,
+            fileExists: _ => true,
+            directoryExists: _ => true,
+            processStarter: _ =>
+            {
+                started = true;
+                return 9999;
+            },
+            isReparsePoint: _ => true);
+
+        var profile = new GameProfile
+        {
+            DisplayName = "Elden Ring",
+            ExeName = "eldenring.exe",
+            ExePath = @"C:\Games\EldenRing\eldenring.exe"
+        };
+
+        GameLaunchResult result = launcher.Launch(profile);
+        Assert.False(result.Succeeded);
+        Assert.Contains("symlink", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(started);
+    }
 }

@@ -177,9 +177,11 @@ public sealed class NativeEngineServiceTests
             hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
             ipcStore: ipcStore,
             fileExists: _ => true,
-            findProcessIdentity: _ => null,
-            injectDll: (uint _, string _, out string err) => { err = ""; return false; },
+            findProcessIdentity: _ => (5555u, 1111L),
+            injectDll: (uint _, string _, out string err) => { err = ""; return true; },
             isProcessAlive: (_, _) => true);
+
+        Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(40, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
 
         NativeIpcBlock block = ipcStore.Read();
         block.HookedPid = 5555;
@@ -210,6 +212,131 @@ public sealed class NativeEngineServiceTests
         Assert.Equal(3u, status.StabilityTelemetry.BudgetOverrunCount);
         Assert.Equal(40.0, status.StabilityTelemetry.HeadroomPercent, 1);
         Assert.Equal(0.6, status.StabilityTelemetry.JitterMs, 2);
+    }
+
+    [Fact]
+    public void GetStatus_IgnoresUnrecognizedHookedPidFromSharedMemory()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => null,
+            injectDll: (uint _, string _, out string err) => { err = ""; return false; },
+            isProcessAlive: (_, _) => true);
+
+        NativeIpcBlock forged = ipcStore.Read();
+        forged.HookedPid = 9999;
+        forged.GraphicsApi = (uint)NativeGraphicsApi.DirectX12;
+        forged.AvgFpsX100 = 9999;
+        forged.HeartbeatMs = unchecked((ulong)Environment.TickCount64);
+        forged.OverlayCommandSequence = 42;
+        forged.OverlayTargetFpsNum = 60;
+        forged.OverlayTargetFpsDen = 1;
+        ipcStore.Write(in forged);
+
+        NativeEngineStatus status = service.GetStatus();
+        Assert.False(status.IsReceivingTelemetry);
+        Assert.Equal(0u, status.HookedPid);
+        Assert.Equal(NativeGraphicsApi.Unknown, status.DetectedApi);
+        Assert.Equal(0.0, status.LiveFps);
+        Assert.Null(status.LatestOverlayOverride);
+        Assert.Null(status.StabilityTelemetry);
+    }
+
+    [Fact]
+    public void GetStatus_SanitizesOutOfRangeEnumsAndUnknownFeatureFlags()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (8888u, 2222L),
+            injectDll: (uint _, string _, out string err) => { err = ""; return true; },
+            isProcessAlive: (_, _) => true);
+
+        Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
+
+        NativeIpcBlock block = ipcStore.Read();
+        block.HookedPid = 8888u;
+        block.HeartbeatMs = unchecked((ulong)Environment.TickCount64);
+        block.GraphicsApi = 999u;
+        block.ActiveFlags = (uint)(NativeFeatureFlags.EnableOverlay | (NativeFeatureFlags)(1u << 30));
+        block.OverlayCommandSequence = 1u;
+        block.OverlayPacingMode = 77u;
+        block.OverlayHudMode = 88u;
+        block.OverlayTargetFpsNum = 60u;
+        block.OverlayTargetFpsDen = 1u;
+        ipcStore.Write(in block);
+
+        NativeEngineStatus status = service.GetStatus();
+        Assert.Equal(NativeGraphicsApi.Unknown, status.DetectedApi);
+        Assert.Equal(NativeFeatureFlags.EnableOverlay, status.ActiveFlags);
+        Assert.NotNull(status.LatestOverlayOverride);
+        Assert.Equal(NativePacingMode.HybridWait, status.LatestOverlayOverride!.PacingMode);
+        Assert.Equal(NativeOverlayHudMode.Mini, status.LatestOverlayOverride.HudMode);
+    }
+
+    [Fact]
+    public void AttachAndConfigure_BlocksSymlinkHookDllAndDetectsDiskTampering()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        int injectCount = 0;
+
+        using var symlinkService = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (1234u, 555L),
+            injectDll: (uint _, string _, out string err) =>
+            {
+                injectCount++;
+                err = string.Empty;
+                return true;
+            },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => true);
+
+        NativeAttachResult symlinkResult = symlinkService.AttachAndConfigure(
+            "game.exe",
+            new RationalFps(60, 1),
+            NativePacingMode.HybridWait,
+            NativeFeatureFlags.EnableOverlay);
+        Assert.False(symlinkResult.Succeeded);
+        Assert.Contains("symlink", symlinkResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, injectCount);
+
+        string currentHash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        var tamperIpc = new FakeNativeIpcStore();
+        using var tamperService = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\ConsoleModePro.Hook.x64.dll",
+            ipcStore: tamperIpc,
+            fileExists: _ => true,
+            findProcessIdentityWithPath: (exe, _) => exe == "game1.exe" ? (1001u, 111L) : (1002u, 222L),
+            injectDll: (uint _, string _, out string err) =>
+            {
+                injectCount++;
+                err = string.Empty;
+                return true;
+            },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => currentHash);
+
+        Assert.True(tamperService.AttachAndConfigure("game1.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
+        Assert.Equal(1, injectCount);
+
+        currentHash = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        NativeAttachResult tamperedResult = tamperService.AttachAndConfigure("game2.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay);
+        Assert.False(tamperedResult.Succeeded);
+        Assert.Contains("hash changed", tamperedResult.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, injectCount);
     }
 
     [Theory]

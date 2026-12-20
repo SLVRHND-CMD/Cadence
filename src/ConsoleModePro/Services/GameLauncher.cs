@@ -14,9 +14,10 @@ public sealed class GameLauncher : IGameLauncher
     private readonly Func<string, bool> _fileExists;
     private readonly Func<string, bool> _directoryExists;
     private readonly Func<ProcessStartInfo, int> _processStarter;
+    private readonly Func<string, bool> _isReparsePoint;
 
     public GameLauncher(IAppLogger? logger = null)
-        : this(logger, File.Exists, Directory.Exists, StartProcess)
+        : this(logger, File.Exists, Directory.Exists, StartProcess, NativeEngineService.IsReparsePointPath)
     {
     }
 
@@ -24,12 +25,14 @@ public sealed class GameLauncher : IGameLauncher
         IAppLogger? logger,
         Func<string, bool> fileExists,
         Func<string, bool>? directoryExists = null,
-        Func<ProcessStartInfo, int>? processStarter = null)
+        Func<ProcessStartInfo, int>? processStarter = null,
+        Func<string, bool>? isReparsePoint = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
         _fileExists = fileExists ?? File.Exists;
         _directoryExists = directoryExists ?? Directory.Exists;
         _processStarter = processStarter ?? StartProcess;
+        _isReparsePoint = isReparsePoint ?? NativeEngineService.IsReparsePointPath;
     }
 
     public static bool IsValidSteamAppId(string? appId)
@@ -157,6 +160,30 @@ public sealed class GameLauncher : IGameLauncher
         }
 
         string exePath = NormalizePathInput(profile.ExePath);
+        if (Path.IsPathRooted(exePath))
+        {
+            try
+            {
+                exePath = Path.GetFullPath(exePath);
+            }
+            catch (Exception ex)
+            {
+                return new GameLaunchResult(false, 0, $"Invalid game executable path '{exePath}': {ex.Message}");
+            }
+        }
+
+        string canonicalExeName = Path.GetFileName(exePath);
+        if (NativeEngineService.CheckProtectedExecutable(canonicalExeName))
+        {
+            return new GameLaunchResult(false, 0, $"'{canonicalExeName}' is a protected executable and cannot be launched by ConsoleMode Pro.");
+        }
+
+        if (_isReparsePoint(exePath))
+        {
+            _logger.Warn("Launcher", $"Refusing to launch executable through symlink or reparse point: '{exePath}'.");
+            return new GameLaunchResult(false, 0, "Refusing to launch executable through a symlink or reparse point.");
+        }
+
         string workingDirectory = ResolveWorkingDirectory(exePath, _directoryExists);
 
         try
