@@ -14,6 +14,7 @@ struct HookConfigSnapshot {
     uint32_t target_fps_den = 1;
     ipc::PacingMode pacing_mode = ipc::PacingMode::HybridWait;
     uint32_t flags = ipc::FlagNone;
+    uint32_t target_sync_interval = 0;
     bool applies_to_this_process = false;
 };
 

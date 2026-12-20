@@ -30,6 +30,10 @@ std::atomic<bool> g_initialized{false};
 std::atomic<uint32_t> g_active_flags{0};
 std::atomic<uint32_t> g_current_pacing_mode{static_cast<uint32_t>(ipc::PacingMode::HybridWait)};
 std::atomic<bool> g_want_allow_tearing{false};
+std::atomic<bool> g_want_gpu_fence_pacing{false};
+std::atomic<bool> g_want_vrr_mode{false};
+std::atomic<bool> g_want_frame_gen_aware{false};
+std::atomic<uint32_t> g_target_sync_interval{0};
 
 void SyncConfigLocked(const HookConfigSnapshot& cfg) {
     if (cfg.config_sequence == 0 || cfg.config_sequence == g_last_config_seq) {
@@ -38,9 +42,20 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
 
     g_last_config_seq = cfg.config_sequence;
     if (cfg.applies_to_this_process) {
+        const bool gpu_fence = (cfg.flags & ipc::FlagGpuFencePacing) != 0u;
+        const bool vrr_mode = (cfg.flags & ipc::FlagVrrMode) != 0u;
+        const bool fg_aware = (cfg.flags & ipc::FlagFrameGenAware) != 0u;
+
         g_pacer.Configure(cfg.target_fps_num, cfg.target_fps_den, cfg.pacing_mode);
+        g_pacer.SetFrameGenAware(fg_aware);
+        g_pacer.SetTargetSyncInterval(cfg.target_sync_interval);
+
         g_current_pacing_mode.store(static_cast<uint32_t>(cfg.pacing_mode), std::memory_order_relaxed);
         g_want_allow_tearing.store((cfg.flags & ipc::FlagAllowTearing) != 0u, std::memory_order_relaxed);
+        g_want_gpu_fence_pacing.store(gpu_fence, std::memory_order_relaxed);
+        g_want_vrr_mode.store(vrr_mode, std::memory_order_relaxed);
+        g_want_frame_gen_aware.store(fg_aware, std::memory_order_relaxed);
+        g_target_sync_interval.store(cfg.target_sync_interval, std::memory_order_relaxed);
 
         const bool overlay_enabled = (cfg.flags & ipc::FlagEnableOverlay) != 0u;
 
@@ -59,17 +74,31 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
             overlay_enabled,
             initial_hud);
 
-        if (overlay_enabled) {
-            g_active_flags.fetch_or(ipc::FlagEnableOverlay, std::memory_order_relaxed);
-        } else {
-            g_active_flags.fetch_and(~ipc::FlagEnableOverlay, std::memory_order_relaxed);
+        uint32_t flag_mask = ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware;
+        uint32_t set_bits = 0;
+        if (overlay_enabled) set_bits |= ipc::FlagEnableOverlay;
+        if (gpu_fence) set_bits |= ipc::FlagGpuFencePacing;
+        if (vrr_mode) set_bits |= ipc::FlagVrrMode;
+        if (fg_aware) set_bits |= ipc::FlagFrameGenAware;
+
+        g_active_flags.fetch_and(~flag_mask, std::memory_order_relaxed);
+        if (set_bits != 0u) {
+            g_active_flags.fetch_or(set_bits, std::memory_order_relaxed);
         }
     } else {
         g_pacer.Configure(0, 1, ipc::PacingMode::HybridWait);
+        g_pacer.SetFrameGenAware(false);
+        g_pacer.SetTargetSyncInterval(0u);
         g_current_pacing_mode.store(static_cast<uint32_t>(ipc::PacingMode::HybridWait), std::memory_order_relaxed);
         g_want_allow_tearing.store(false, std::memory_order_relaxed);
+        g_want_gpu_fence_pacing.store(false, std::memory_order_relaxed);
+        g_want_vrr_mode.store(false, std::memory_order_relaxed);
+        g_want_frame_gen_aware.store(false, std::memory_order_relaxed);
+        g_target_sync_interval.store(0u, std::memory_order_relaxed);
         g_overlay_state.SyncFromHostConfig(cfg.config_sequence, 0, 1, ipc::PacingMode::HybridWait, false);
-        g_active_flags.fetch_and(~ipc::FlagEnableOverlay, std::memory_order_relaxed);
+        g_active_flags.fetch_and(
+            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware),
+            std::memory_order_relaxed);
     }
 }
 
@@ -111,6 +140,10 @@ bool Initialize() {
     g_active_flags.store(0, std::memory_order_relaxed);
     g_current_pacing_mode.store(static_cast<uint32_t>(ipc::PacingMode::HybridWait), std::memory_order_relaxed);
     g_want_allow_tearing.store(false, std::memory_order_relaxed);
+    g_want_gpu_fence_pacing.store(false, std::memory_order_relaxed);
+    g_want_vrr_mode.store(false, std::memory_order_relaxed);
+    g_want_frame_gen_aware.store(false, std::memory_order_relaxed);
+    g_target_sync_interval.store(0u, std::memory_order_relaxed);
 
     g_initialized.store(true, std::memory_order_release);
     return true;
@@ -207,11 +240,66 @@ bool WantAllowTearing() {
     return g_want_allow_tearing.load(std::memory_order_relaxed);
 }
 
+bool WantGpuFencePacing() {
+    return g_want_gpu_fence_pacing.load(std::memory_order_relaxed);
+}
+
+bool WantVrrMode() {
+    return g_want_vrr_mode.load(std::memory_order_relaxed);
+}
+
+bool WantFrameGenAware() {
+    return g_want_frame_gen_aware.load(std::memory_order_relaxed);
+}
+
+uint32_t TargetSyncInterval() {
+    return g_target_sync_interval.load(std::memory_order_relaxed);
+}
+
+static int64_t QueryNowNs() {
+    static const int64_t freq = []() {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f.QuadPart > 0 ? f.QuadPart : 1'000'000LL;
+    }();
+    LARGE_INTEGER counter{};
+    QueryPerformanceCounter(&counter);
+    const int64_t seconds = counter.QuadPart / freq;
+    const int64_t remainder = counter.QuadPart % freq;
+    return seconds * 1'000'000'000LL + (remainder * 1'000'000'000LL) / freq;
+}
+
+bool ShouldSkipPresentForFrameGen() {
+    if (!g_want_frame_gen_aware.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    const int64_t now_ns = QueryNowNs();
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    return g_pacer.ShouldSkipForFrameGen(now_ns);
+}
+
+bool UsePipelinedGpuSync() {
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    return g_pacer.UsePipelinedGpuSync();
+}
+
+void RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_refresh_count, bool is_hardware_stats) {
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    g_pacer.RecordScanoutSample(scanout_qpc_ns, present_refresh_count, is_hardware_stats);
+}
+
+void SetActiveSyncInterval(uint32_t interval) {
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    g_pacer.SetActiveSyncInterval(interval);
+}
+
 bool ProcessPresentBoundary(
     ipc::GraphicsApi api,
     int depth_before,
     OverlayRenderCallback overlay_cb,
-    void* overlay_user_data) {
+    void* overlay_user_data,
+    uint64_t gpu_wait_us,
+    bool is_fg_interpolated) {
     if (!g_initialized.load(std::memory_order_acquire)) {
         return false;
     }
@@ -232,7 +320,7 @@ bool ProcessPresentBoundary(
         }
 
         SyncConfigLocked(cfg);
-        g_pacer.Pace();
+        g_pacer.Pace(gpu_wait_us, is_fg_interpolated);
 
         telemetry = g_pacer.Telemetry();
         if (telemetry.last_frametime_us > 0) {

@@ -62,6 +62,10 @@ void IpcClient::Disconnect() {
             block_->budget_overrun_count = 0;
             block_->headroom_percent_x10 = 0;
             block_->frametime_jitter_us = 0;
+            block_->scanout_judder_count = 0;
+            block_->scanout_jitter_us = 0;
+            block_->gpu_wait_time_us = 0;
+            block_->active_sync_interval = 0;
         }
         UnmapViewOfFile(const_cast<ipc::IpcBlock*>(block_));
         block_ = nullptr;
@@ -82,8 +86,8 @@ HookConfigSnapshot IpcClient::ReadConfig() {
     auto* raw = const_cast<ipc::IpcBlock*>(block_);
     std::atomic_ref<uint32_t> seq_ref(raw->config_sequence);
 
-    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31 and
-    // publishes an even sequence afterward. Retry briefly if a host write is in flight.
+    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31 and 184..187,
+    // and publishes an even sequence afterward. Retry briefly if a host write is in flight.
     for (int attempt = 0; attempt < 4; ++attempt) {
         const uint32_t seq1 = seq_ref.load(std::memory_order_acquire);
         if ((seq1 & 1u) != 0u) {
@@ -95,6 +99,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
         const uint32_t fps_den = block_->target_fps_den;
         const uint32_t pacing_mode = block_->pacing_mode;
         const uint32_t flags = block_->flags;
+        const uint32_t target_sync_interval = block_->target_sync_interval;
 
         std::atomic_thread_fence(std::memory_order_acquire);
         const uint32_t seq2 = seq_ref.load(std::memory_order_acquire);
@@ -106,6 +111,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
                 snapshot.target_fps_den = fps_den == 0 ? 1u : fps_den;
                 snapshot.pacing_mode = static_cast<ipc::PacingMode>(pacing_mode);
                 snapshot.flags = flags;
+                snapshot.target_sync_interval = target_sync_interval;
             }
             return snapshot;
         }
@@ -158,6 +164,10 @@ void IpcClient::WriteTelemetry(
     block_->budget_overrun_count = telemetry.budget_overrun_count;
     block_->headroom_percent_x10 = telemetry.headroom_percent_x10;
     block_->frametime_jitter_us = telemetry.frametime_jitter_us;
+    block_->scanout_judder_count = telemetry.scanout_judder_count;
+    block_->scanout_jitter_us = telemetry.scanout_jitter_us;
+    block_->gpu_wait_time_us = telemetry.gpu_wait_time_us;
+    block_->active_sync_interval = telemetry.active_sync_interval;
     std::atomic_thread_fence(std::memory_order_release);
     block_->heartbeat_ms = GetTickCount64();
 }

@@ -44,11 +44,22 @@ uint32_t ActiveFlags();
 
 ipc::PacingMode CurrentPacingMode();
 bool WantAllowTearing();
+bool WantGpuFencePacing();
+bool WantVrrMode();
+bool WantFrameGenAware();
+uint32_t TargetSyncInterval();
+
+bool ShouldSkipPresentForFrameGen();
+bool UsePipelinedGpuSync();
+void RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_refresh_count, bool is_hardware_stats);
+void SetActiveSyncInterval(uint32_t interval);
 
 bool ProcessPresentBoundary(
     ipc::GraphicsApi api,
     int depth_before,
     OverlayRenderCallback overlay_cb,
-    void* overlay_user_data);
+    void* overlay_user_data,
+    uint64_t gpu_wait_us = 0,
+    bool is_fg_interpolated = false);
 
 } // namespace consolemode::hook_runtime

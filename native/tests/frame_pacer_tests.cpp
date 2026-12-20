@@ -646,6 +646,7 @@ void TestOverlayStabilitySnapshot() {
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::BackgroundInterference)) == "Background Hog", "BackgroundInterference verdict label");
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::MemoryOrPagingHitch)) == "VRAM/RAM Hitch", "MemoryOrPagingHitch verdict label");
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::PacingJitter)) == "Pacing Jitter", "PacingJitter verdict label");
+    Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::ScanoutCadenceDrift)) == "Scanout Drift", "ScanoutCadenceDrift verdict label");
 }
 
 void TestIpcVrrExtensions() {
