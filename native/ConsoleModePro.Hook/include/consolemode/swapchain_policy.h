@@ -12,6 +12,7 @@ inline constexpr uint32_t kDxgiPresentAllowTearing = 0x200u;
 
 struct SwapChainUpgradeRequest {
     bool is_dx11 = false;
+    bool is_dx12 = false;
     bool windowed = false;
     uint32_t sample_count = 1;
     uint32_t buffer_count = 2;
@@ -37,6 +38,15 @@ struct SwapChainUpgradeDecision {
 SwapChainUpgradeDecision EvaluateSwapChainUpgrade(const SwapChainUpgradeRequest& req);
 
 uint32_t ComputeResizeBuffersFlags(uint32_t game_flags, uint32_t injected_flags_mask);
+
+uint32_t ComputeEffectiveSyncInterval(
+    uint32_t raw_sync_interval,
+    uint32_t target_sync_interval,
+    bool want_vrr_mode,
+    bool want_allow_tearing,
+    bool has_allow_tearing,
+    bool is_fullscreen,
+    uint32_t present_flags);
 
 bool ShouldInjectPresentTearing(
     uint32_t sync_interval,

@@ -185,6 +185,47 @@ void TestSwapChainPolicy() {
     no_flip_req.want_waitable_object = true;
     Expect(!EvaluateSwapChainUpgrade(no_flip_req).should_upgrade,
            "Respects want_flip_model=false for legacy Blt swapchains");
+
+    // 9. DX12 windowed tearing + waitable gating (never alters SwapEffect)
+    SwapChainUpgradeRequest dx12{};
+    dx12.is_dx12 = true;
+    dx12.windowed = true;
+    dx12.buffer_count = 3;
+    dx12.current_swap_effect_is_flip = true;
+    dx12.tearing_supported = true;
+    dx12.want_allow_tearing = true;
+    dx12.want_waitable_object = false;
+    auto d12 = EvaluateSwapChainUpgrade(dx12);
+    Expect(d12.should_upgrade && !d12.use_flip_discard, "DX12 upgrade preserves SwapEffect");
+    Expect((d12.injected_flags_mask & kDxgiFlagAllowTearing) != 0u, "DX12 injects ALLOW_TEARING");
+    Expect((d12.injected_flags_mask & kDxgiFlagFrameLatencyWaitableObject) == 0u,
+           "DX12 skips waitable when not requested");
+
+    dx12.want_waitable_object = true;
+    d12 = EvaluateSwapChainUpgrade(dx12);
+    Expect((d12.injected_flags_mask & kDxgiFlagFrameLatencyWaitableObject) != 0u,
+           "DX12 injects waitable when requested");
+
+    // 10. DX12 exclusive fullscreen does not inject windowed tearing or waitable flags
+    dx12.windowed = false;
+    Expect(!EvaluateSwapChainUpgrade(dx12).should_upgrade,
+           "DX12 non-windowed skips windowed tearing/waitable injection");
+
+    // 11. ComputeEffectiveSyncInterval (includes Review Focus #1)
+    Expect(ComputeEffectiveSyncInterval(1, 0, true, true, true, false, 0) == 0u,
+           "VRR tearing forces SyncInterval 0");
+    Expect(ComputeEffectiveSyncInterval(1, 0, true, true, false, false, 0) == 1u,
+           "Late-attached without ALLOW_TEARING keeps raw SyncInterval");
+    Expect(ComputeEffectiveSyncInterval(1, 0, true, true, true, true, 0) == 1u,
+           "Exclusive fullscreen VRR keeps raw SyncInterval");
+    Expect(ComputeEffectiveSyncInterval(1, 3, false, false, false, false, 0) == 3u,
+           "Fixed-Hz 40@120 forces SyncInterval 3");
+    Expect(ComputeEffectiveSyncInterval(1, 4, false, false, false, false, 0) == 4u,
+           "Fixed-Hz 30@120 forces SyncInterval 4");
+    Expect(ComputeEffectiveSyncInterval(1, 2, false, false, false, false, kDxgiPresentTest) == 1u,
+           "DXGI_PRESENT_TEST leaves SyncInterval untouched");
+    Expect(ComputeEffectiveSyncInterval(1, 5, false, false, false, false, 0) == 1u,
+           "Out-of-range target_sync_interval ignored");
 }
 
 void TestOverlayState() {
