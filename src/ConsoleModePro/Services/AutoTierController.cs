@@ -62,10 +62,17 @@ public sealed class AutoTierController
         uint deltaHitches,
         DisplayCapabilities caps,
         SyncStrategy syncStrategy,
-        bool enabled)
+        bool enabled,
+        bool isShaderSpike = false)
     {
         if (!enabled || _manualOverrideLocked || _initialMode is TargetFpsMode.Off or TargetFpsMode.Cinematic30)
         {
+            return AutoTierDecision.NoChange(_currentMode, IsSteppedDown);
+        }
+
+        if (isShaderSpike)
+        {
+            // Freeze _overloadStreak so isolated shader/traversal spikes neither step down nor erase sustained overload.
             return AutoTierDecision.NoChange(_currentMode, IsSteppedDown);
         }
 

@@ -141,7 +141,8 @@ public sealed class StabilityGuardService : IDisposable
                 _analyzer.LastDeltaHitches,
                 caps,
                 activeProfile.SyncStrategy,
-                activeProfile.EnableSmartAutoTier);
+                activeProfile.EnableSmartAutoTier,
+                isShaderSpike: _analyzer.LastSampleWasShaderSpike);
 
             if (decision.Action != AutoTierAction.None &&
                 _orchestrator.ApplyRuntimeAutoTier(decision.NewMode, out _))
@@ -222,6 +223,8 @@ public sealed class StabilityGuardService : IDisposable
             sb.AppendLine($"- **Session Hitches:** {diag.SessionHitchCount}");
             sb.AppendLine($"- **Render Work:** avg {diag.LatestFrame.AvgWorkTimeMs:0.0} ms, last {diag.LatestFrame.LastWorkTimeMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0.0}% headroom)");
             sb.AppendLine($"- **Frame Consistency:** 1% low {diag.LatestFrame.OnePercentLowFps:0.0} FPS, P99 {diag.LatestFrame.P99FrameTimeMs:0.0} ms, jitter {diag.LatestFrame.JitterMs:0.0} ms");
+            sb.AppendLine($"- **Scanout Jitter:** {diag.LatestFrame.ScanoutJitterMs:0.0} ms, **Scanout Judder:** {diag.LatestFrame.ScanoutJudderCount}");
+            sb.AppendLine($"- **GPU Wait:** {diag.LatestFrame.GpuWaitTimeMs:0.0} ms, **Active SyncInterval:** {(diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : diag.LatestFrame.ActiveSyncInterval.ToString())}");
             sb.AppendLine($"- **Active Boosts:** {FormatFlags(diag.ActiveOptimizations)}");
 
             if (diag.LatestSystem is { } sys)
