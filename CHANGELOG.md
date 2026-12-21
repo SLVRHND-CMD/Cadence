@@ -2,6 +2,18 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.5.1] - 2026-12-21
+
+*(Safety & Reliability Patch — [Full release notes](./docs/release-notes/v1.5.1.md))*
+
+### Fixes & Hardening
+- **Game-Folder Filesystem Boundaries:** Hardened `UpscalerManager` scanning, deployment, verification, and restoration to skip/reject reparse points, symlinks, junctions, `..` traversal, rooted paths, and alternate data streams inside the game folder while preserving normal symlinked game library roots and `.cmpro.orig` backups.
+- **Dynamic Overlay Hotkey Label:** Native Quick Access Menu title now reflects the active keyboard hotkey preset (`Alt+C`, `Alt+End`, or `Alt+F8`) instead of the hardcoded `Alt+Ins` label.
+- **Atomic & Version-Checked Profile Import:** Enforced `SchemaVersion` validation, 5 MB / 500-profile safety limits, duplicate-executable deduplication, and atomic staged imports (leaving existing profiles untouched on failure; legacy raw JSON arrays remain supported).
+- **Documentation & Troubleshooting:** Added NVIDIA DLSS Swapper and filesystem-boundary troubleshooting guidance, updated the hardware compatibility matrix checklist, and clarified heuristic anti-cheat and file-detection compatibility disclaimers.
+
+---
+
 ## [v1.5.0] - 2026-12-21
 
 *(NVIDIA DLSS Swapper, OptiScaler Guidance, Hotkey Presets & Portability — [Full release notes](./docs/release-notes/v1.5.0.md))*

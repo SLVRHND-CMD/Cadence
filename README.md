@@ -104,8 +104,8 @@ If a game stutters or can't hold your chosen FPS, **Stability Guard** tells you 
 ### Optional Upscaler Boost (AMD FSR 4, NVIDIA DLSS & OptiScaler)
 Automatically shown on AMD and NVIDIA graphics cards (or toggleable for any GPU under **Advanced Settings → App Settings**):
 - **One-Click AMD Download:** Pick your AMD GPU tier (**RX 6000**, **RX 7000**, **RDNA 2 iGPU**, or **RDNA 3 iGPU**) and click **Download OptiScaler & FSR 4 Files**. Cadence downloads the official GitHub releases, verifies checksums, and sets them up in `%AppData%\ConsoleModePro\Upscalers\`.
-- **NVIDIA DLSS DLL Swapper:** Detects installed `nvngx_dlss.dll`, `nvngx_dlssg.dll`, and `nvngx_dlssd.dll` versions inside your game folder and lets you swap them from your own local DLSS library folder *(proprietary NVIDIA DLLs are never bundled with Cadence)*.
-- **Safe Backups & Anti-Cheat Guard:** Backs up original game files (`.cmpro.orig`) and blocks installation automatically if anti-cheat files are found in the game folder.
+- **NVIDIA DLSS DLL Swapper:** Detects installed `nvngx_dlss.dll`, `nvngx_dlssg.dll`, and `nvngx_dlssd.dll` versions inside your game folder and lets you swap them from your own local DLSS library folder *(proprietary NVIDIA DLLs are never bundled with Cadence)*. Note that the OptiScaler compatibility verdict is based on detected files only and does not guarantee game compatibility.
+- **Safe Backups, Boundary & Anti-Cheat Guards:** Backs up original game files (`.cmpro.orig`), rejects symlinks/junctions/unsafe paths inside the game folder, and blocks installation when common anti-cheat files are detected *(anti-cheat detection is heuristic and cannot guarantee safety)*.
 - **Verify Files & Pre-Launch Check:** Click **Verify Files** anytime to check every managed DLL against its saved fingerprint. If a game update or Steam file check overwrote or removed a file — or if a newer version is in your library — Cadence flags it and offers a one-click **Repair / Re-apply Files** fix, while preserving your own `OptiScaler.ini` tweaks.
 - **One-Click Restore:** Put the game folder back to its exact original state anytime with **Restore Original Files**.
 

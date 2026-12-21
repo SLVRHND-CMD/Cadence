@@ -43,7 +43,7 @@ Because Cadence is a free open-source tool without a paid code-signing certifica
 1. Download **only** from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) along with `SHA256SUMS.txt`.
 2. Verify the ZIP checksum in PowerShell:
    ```powershell
-   Get-FileHash Cadence-v1.5.0-win-x64.zip -Algorithm SHA256
+   Get-FileHash Cadence-v1.5.1-win-x64.zip -Algorithm SHA256
    ```
    *(Replace the filename with the version you downloaded and compare against `SHA256SUMS.txt`.)*
 3. If the hash matches, click **More info → Run anyway** on the SmartScreen prompt and keep all extracted files together in a normal folder (avoid running directly from inside the `.zip`).
@@ -70,14 +70,31 @@ Updating `Cadence.exe` never deletes or modifies files inside your game folders.
 3. Click **Repair / Re-apply Files** — Cadence restores the missing/overwritten DLLs while preserving your personal tweaks inside `OptiScaler.ini`.
 4. To remove OptiScaler/FSR 4 completely from a game folder, click **Restore Original Files** (restores the `.cmpro.orig` backups).
 
+> **Note:** The OptiScaler **Likely Supported / Unlikely / Blocked** banner is based solely on files detected inside the game folder and does not guarantee compatibility with a specific game or driver. Likewise, anti-cheat scanning is heuristic — a clean scan does not prove a game is safe for injection or DLL modification.
+
 ---
 
-## 6. Reporting an Issue
+## 6. NVIDIA DLSS Swapper & Filesystem-Boundary Blocks
+
+Cadence never bundles or downloads proprietary NVIDIA DLLs; swaps always come from a local folder you select.
+
+- **"No matching NVIDIA DLSS DLLs found":** Confirm your selected local DLSS library folder directly contains matching filenames (`nvngx_dlss.dll`, `nvngx_dlssg.dll`, or `nvngx_dlssd.dll`) matching the DLLs detected inside the game folder.
+- **Version mismatches or instability after swapping:** Matching filenames do not guarantee compatibility with every game build or paired DLSS component. If a game crashes or shows artifacts after a swap, click **Restore Original Files** (or verify game files in your launcher).
+- **Blocked: unsafe link, junction, traversal, or stream path:** Starting in **v1.5.1**, Cadence rejects reparse points, junctions, symbolic links, `..` traversal segments, rooted paths, and alternate data streams inside the game folder during scanning, applying, verifying, and restoring. This keeps all DLL operations strictly inside the target game directory.
+  - Legitimate symlinked Steam/Epic/GOG library roots *above* the game directory still work.
+  - If a mod manager linked individual DLL folders inside the game directory, manage those files directly or replace the link with a real directory before applying.
+- **Verify, Repair, and Damaged Manifest Recovery:**
+  - Use **Verify Files** and **Repair / Re-apply Files** after game updates overwrite swapped DLSS DLLs.
+  - If `.consolemode-upscaler-manifest.json` is unreadable or corrupted, existing `.cmpro.orig` backups remain untouched in the game folder. Remove the `.cmpro.orig` suffix manually or run **Verify integrity of game files** in your game launcher.
+
+---
+
+## 7. Reporting an Issue
 
 When opening a bug report or asking for help:
 
 1. **Export a Stability Guard report:** Click **Export Report…** to save a self-contained dark **`.html`** report (or `.md` / `.txt`).
    - Reports do **not** include personal file paths, Windows usernames, or machine names.
-   - Review the **Top Background Process** field before posting publicly if you prefer to omit running app names.
+   - Review the **Top Background Process** field before posting publicly if you prefer to omit running app names (or enable **Hide top background process name in exported session reports** in **App Settings**).
 2. **Locate diagnostic logs:** Click **Advanced Settings → App Settings → Open Logs Folder** (or open `%AppData%\ConsoleModePro\logs\`). Logs rotate automatically every 7 days.
 3. Include your **Cadence version**, **Windows version**, **GPU vendor/driver**, **graphics API** (DX11/DX12/Vulkan/OpenGL), **display mode & refresh rate**, and whether VRR/HDR was active.
