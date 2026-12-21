@@ -1283,9 +1283,9 @@ public partial class MainWindow : Window
         var dlg = new SaveFileDialog
         {
             Title = "Save Stability Guard Diagnostic Report",
-            Filter = "Markdown Report (*.md)|*.md|Text Files (*.txt)|*.txt",
-            DefaultExt = ".md",
-            FileName = $"Cadence-Diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.md"
+            Filter = "HTML Visual Report (*.html)|*.html|Markdown Report (*.md)|*.md|Text Files (*.txt)|*.txt",
+            DefaultExt = ".html",
+            FileName = $"Cadence-Diagnostic-{DateTime.Now:yyyyMMdd-HHmmss}.html"
         };
 
         if (dlg.ShowDialog(this) == true)

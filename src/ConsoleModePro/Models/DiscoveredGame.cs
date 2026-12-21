@@ -10,4 +10,5 @@ public sealed record DiscoveredGame(
     string InstallDirectory,
     string? SteamAppId,
     bool HasAntiCheatWarning,
-    string? AntiCheatNote);
+    string? AntiCheatNote,
+    string Storefront = "Steam");

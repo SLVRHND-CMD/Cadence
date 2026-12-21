@@ -399,7 +399,7 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
             .Path;
     }
 
-    private static (bool HasWarning, string? Note) DetectAntiCheat(string gameDir)
+    internal static (bool HasWarning, string? Note) DetectAntiCheat(string gameDir)
     {
         var labels = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -528,7 +528,7 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
         }
     }
 
-    private static bool IsIgnoredUtilityExe(string fileName)
+    internal static bool IsIgnoredUtilityExe(string fileName)
     {
         foreach (string token in IgnoredExeTokens)
         {

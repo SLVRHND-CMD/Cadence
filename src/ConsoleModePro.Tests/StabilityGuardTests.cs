@@ -553,4 +553,61 @@ public sealed class StabilityGuardTests
         Assert.Contains("GPU Wait", md);
         Assert.Contains("SyncInterval", md);
     }
+
+    [Fact]
+    public void StabilityGuardService_ReportHtml_EscapesText_IncludesSvgAndRoutesByExtension()
+    {
+        var display = new FakeDisplay();
+        var engine = new FakeEngine();
+        var watcher = new FakeWatcher();
+        var config = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, new NoOpVrrProvider(), config);
+        using var guard = new StabilityGuardService(orchestrator, engine, display, new StubSystemTelemetryProvider { NextSample = Sys() }, sampleSynchronously: true);
+
+        Assert.True(orchestrator.ActivateProfile(new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Test <script>alert(1)</script>",
+            TargetFpsMode = TargetFpsMode.Balanced40
+        }, isManual: true));
+
+        DateTimeOffset t = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        for (int i = 1; i <= 4; i++)
+        {
+            var status = new NativeEngineStatus(
+                true, "hook.dll", true, 7777, NativeGraphicsApi.DirectX12, 40.0, 25.0, true,
+                StabilityTelemetry: new FrameStabilitySnapshot(
+                    (ulong)i * 40, 12.0, 12.0, 25.0, 40.0, 0, 0, 52.0, 0.3,
+                    ScanoutJudderCount: (uint)i, ScanoutJitterMs: 3.4, GpuWaitTimeMs: 7.1, ActiveSyncInterval: 3u));
+            guard.ProcessTick(status, t.AddSeconds(i));
+        }
+
+        string html = guard.BuildDiagnosticReportHtml();
+        Assert.StartsWith("<!DOCTYPE html>", html);
+        Assert.Contains("<svg", html);
+        Assert.Contains("On-Budget", html);
+        Assert.Contains("1% Low", html);
+        Assert.Contains("Scanout Jitter", html);
+        Assert.DoesNotContain("<script>alert(1)</script>", html);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"CadenceReportTest_{Guid.NewGuid():N}");
+        try
+        {
+            string htmlPath = Path.Combine(tempDir, "report.html");
+            string mdPath = Path.Combine(tempDir, "report.md");
+            guard.ExportDiagnosticReport(htmlPath);
+            guard.ExportDiagnosticReport(mdPath);
+
+            Assert.StartsWith("<!DOCTYPE html>", File.ReadAllText(htmlPath));
+            Assert.StartsWith("# Cadence — Stability Guard Diagnostic Report", File.ReadAllText(mdPath));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }
