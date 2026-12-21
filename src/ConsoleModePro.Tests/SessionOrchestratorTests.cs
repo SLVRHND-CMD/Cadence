@@ -941,6 +941,112 @@ public sealed class SessionOrchestratorTests
         Assert.Null(alreadyClean.GetBestVrrCeilingHz(TargetFpsMode.Balanced40));
     }
 
+    [Theory]
+    [InlineData(45, 90, 2u)]
+    [InlineData(45, 180, 4u)]
+    [InlineData(48, 144, 3u)]
+    [InlineData(36, 144, 4u)]
+    [InlineData(45, 144, 0u)]
+    public void DisplayCapabilities_ComputeFixedSyncInterval_SupportsCustomFps(
+        int customFps,
+        int activeHz,
+        uint expected)
+    {
+        Assert.Equal(expected, DisplayCapabilities.ComputeFixedSyncInterval(TargetFpsMode.Custom, activeHz, customFps));
+    }
+
+    [Fact]
+    public void DisplayCapabilities_GetBestVrrCeilingHz_SupportsCustomSub48Fps()
+    {
+        var capsWith180 = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144, 179, 180]
+        };
+        Assert.Equal(180, capsWith180.GetBestVrrCeilingHz(TargetFpsMode.Custom, 45));
+
+        var capsWithout180 = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        Assert.Null(capsWithout180.GetBestVrrCeilingHz(TargetFpsMode.Custom, 45));
+        Assert.Equal(120, capsWithout180.GetBestVrrCeilingHz(TargetFpsMode.Custom, 40));
+        Assert.Null(capsWithout180.GetBestVrrCeilingHz(TargetFpsMode.Custom, 60));
+
+        var caps120With144 = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 120,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        Assert.Equal(144, caps120With144.GetBestVrrCeilingHz(TargetFpsMode.Custom, 36));
+    }
+
+    [Fact]
+    public void ActivateProfile_Custom45VrrAndFixed_UsesCleanCeilingAndSyncInterval()
+    {
+        // VRR Custom 45 on [60, 120, 144, 180] at 144 Hz switches to 180 Hz and restores 144 Hz on exit
+        var vrrDisplay = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 144,
+                SupportedRefreshRatesHz = [60, 120, 144, 180]
+            }
+        };
+        var vrrEngine = new FakeNativeEngine();
+        using var vrrOrchestrator = new SessionOrchestrator(
+            vrrDisplay,
+            vrrEngine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var vrrProfile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Custom 45 VRR",
+            TargetFpsMode = TargetFpsMode.Custom,
+            CustomTargetFps = 45,
+            SyncStrategy = SyncStrategy.Vrr
+        };
+
+        Assert.True(vrrOrchestrator.ActivateProfile(vrrProfile, isManual: true));
+        Assert.Contains(180, vrrDisplay.SetRefreshCalls);
+        Assert.Equal(0u, vrrEngine.LastAttachSyncInterval);
+        vrrOrchestrator.Deactivate();
+        Assert.Equal(144, vrrDisplay.SetRefreshCalls[^1]);
+
+        // Fixed-Hz Custom 45 at 180 Hz sends targetSyncInterval = 4
+        var fixedDisplay = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 180,
+                SupportedRefreshRatesHz = [60, 120, 180]
+            }
+        };
+        var fixedEngine = new FakeNativeEngine();
+        using var fixedOrchestrator = new SessionOrchestrator(
+            fixedDisplay,
+            fixedEngine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var fixedProfile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Custom 45 Fixed",
+            TargetFpsMode = TargetFpsMode.Custom,
+            CustomTargetFps = 45,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        };
+
+        Assert.True(fixedOrchestrator.ActivateProfile(fixedProfile, isManual: true));
+        Assert.Equal(4u, fixedEngine.LastAttachSyncInterval);
+    }
+
     private sealed class FakeUpscalerManager(bool hasManagedFg) : IUpscalerManager
     {
         public GameUpscalerInspection InspectGame(GameProfile profile) =>
