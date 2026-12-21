@@ -273,7 +273,7 @@ public sealed class StabilityGuardService : IDisposable
 
         static string SvgBar(string label, double percent, string fillHex)
         {
-            double clamped = Math.Clamp(percent, 0.0, 100.0);
+            double clamped = double.IsFinite(percent) ? Math.Clamp(percent, 0.0, 100.0) : 0.0;
             string width = clamped.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
             return $"<div class=\"bar-wrap\"><div class=\"bar-head\"><span>{E(label)}</span><span>{clamped:0.0}%</span></div>" +
                    $"<svg viewBox=\"0 0 100 8\" preserveAspectRatio=\"none\" class=\"bar-svg\" role=\"img\" aria-label=\"{E(label)} {clamped:0.0} percent\">" +

@@ -201,10 +201,53 @@ public sealed class MultiStorefrontLibraryScannerTests : IDisposable
     {
         string dir = Path.Combine(_tempRoot, "Contained");
         string exe = CreateFile("Contained", "game.exe");
+        string outsideExe = CreateFile("Outside", "escape.exe");
 
         Assert.Equal(Path.GetFullPath(exe), MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, "game.exe"));
         Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, "../other/game.exe"));
+        Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, @"..\other\game.exe"));
+        Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, "C:game.exe"));
+        Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, "/game.exe"));
+        Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, @"\\server\share\game.exe"));
         Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, exe));
         Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, "notes.txt"));
+
+        string linkPath = Path.Combine(dir, "escape_link.exe");
+        try
+        {
+            File.CreateSymbolicLink(linkPath, outsideExe);
+            Assert.Null(MultiStorefrontLibraryScanner.TryResolveContainedExe(dir, "escape_link.exe"));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            // Non-admin Windows runners may disallow creating file symlinks.
+        }
+    }
+
+    [Fact]
+    public void ScanInstalledGames_IgnoresMalformedJsonAndXml()
+    {
+        string epicManifests = Path.Combine(_tempRoot, "EpicBad");
+        Directory.CreateDirectory(epicManifests);
+        File.WriteAllText(Path.Combine(epicManifests, "array.item"), "[]");
+        File.WriteAllText(Path.Combine(epicManifests, "broken.item"), "{not json");
+
+        string playniteDir = Path.Combine(_tempRoot, "PlayniteBad");
+        Directory.CreateDirectory(playniteDir);
+        File.WriteAllText(Path.Combine(playniteDir, "prim.json"), "42");
+
+        string xboxRoot = Path.Combine(_tempRoot, "XboxBad");
+        string badXmlDir = Path.Combine(xboxRoot, "BadGame");
+        Directory.CreateDirectory(badXmlDir);
+        File.WriteAllText(Path.Combine(badXmlDir, "MicrosoftGame.config"), "<!DOCTYPE foo><broken");
+
+        var scanner = new MultiStorefrontLibraryScanner(
+            steamScanner: new FakeSteamScanner([]),
+            epicManifestsDirResolver: () => epicManifests,
+            gogInstallResolver: () => [],
+            xboxGamesRootsResolver: () => [xboxRoot],
+            playniteGamesDirResolver: () => playniteDir);
+
+        Assert.Empty(scanner.ScanInstalledGames());
     }
 }

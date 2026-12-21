@@ -156,6 +156,10 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
         {
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(itemPath));
             JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
 
             if (TryGetBool(root, "bIsIncompleteInstall") == true)
             {
@@ -267,7 +271,9 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
             }
 
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(infos[0]));
-            return TryGetString(doc.RootElement, "name")?.Trim();
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                ? TryGetString(doc.RootElement, "name")?.Trim()
+                : null;
         }
         catch
         {
@@ -324,7 +330,13 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
             string configDir = Path.GetFullPath(Path.GetDirectoryName(configPath)!);
             string folderName = Path.GetFileName(Path.GetFullPath(gameDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
-            XDocument xdoc = XDocument.Load(configPath);
+            var xmlSettings = new System.Xml.XmlReaderSettings
+            {
+                DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+                XmlResolver = null
+            };
+            using System.Xml.XmlReader reader = System.Xml.XmlReader.Create(configPath, xmlSettings);
+            XDocument xdoc = XDocument.Load(reader);
             XElement? shellVisuals = xdoc.Descendants()
                 .FirstOrDefault(e => string.Equals(e.Name.LocalName, "ShellVisuals", StringComparison.OrdinalIgnoreCase));
             string? rawDisplayName = shellVisuals?.Attributes()
@@ -411,6 +423,10 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
         {
             using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
             JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
 
             if (TryGetBool(root, "IsInstalled") != true)
             {
@@ -470,6 +486,9 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
 
         string trimmed = relativeExe.Trim();
         if (trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Contains(':') ||
+            trimmed.StartsWith('/') ||
+            trimmed.StartsWith('\\') ||
             Path.IsPathRooted(trimmed))
         {
             return null;
@@ -490,6 +509,41 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
             if (!combined.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(combined))
             {
                 return null;
+            }
+
+            // Ensure neither the executable nor any subdirectory inside baseDir is a link escaping baseDir.
+            var exeInfo = new FileInfo(combined);
+            FileSystemInfo? resolvedExe = exeInfo.ResolveLinkTarget(returnFinalTarget: true);
+            if (resolvedExe is not null)
+            {
+                string resolvedExePath = Path.GetFullPath(resolvedExe.FullName);
+                if (!resolvedExePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+            }
+
+            DirectoryInfo? walk = exeInfo.Directory;
+            while (walk is not null &&
+                   walk.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if ((walk.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    FileSystemInfo? resolvedDir = walk.ResolveLinkTarget(returnFinalTarget: true);
+                    if (resolvedDir is null)
+                    {
+                        return null;
+                    }
+
+                    string resolvedDirFull = Path.GetFullPath(resolvedDir.FullName);
+                    if (!string.Equals(resolvedDirFull, normalizedBase, StringComparison.OrdinalIgnoreCase) &&
+                        !resolvedDirFull.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                }
+
+                walk = walk.Parent;
             }
 
             string fileName = Path.GetFileName(combined);
@@ -575,6 +629,7 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
 
         void ReadKey(string subKey)
         {
+            string[] childNames;
             try
             {
                 using RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Default);
@@ -584,20 +639,28 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
                     return;
                 }
 
-                foreach (string childName in gamesKey.GetSubKeyNames())
+                childNames = gamesKey.GetSubKeyNames();
+                foreach (string childName in childNames)
                 {
-                    using RegistryKey? gameKey = gamesKey.OpenSubKey(childName);
-                    string? path = gameKey?.GetValue("path") as string;
-                    if (string.IsNullOrWhiteSpace(path))
+                    try
                     {
-                        continue;
-                    }
+                        using RegistryKey? gameKey = gamesKey.OpenSubKey(childName);
+                        string? path = gameKey?.GetValue("path") as string;
+                        if (string.IsNullOrWhiteSpace(path))
+                        {
+                            continue;
+                        }
 
-                    string normalized = Path.GetFullPath(path);
-                    if (seenDirs.Add(normalized))
+                        string normalized = Path.GetFullPath(path);
+                        if (seenDirs.Add(normalized))
+                        {
+                            string name = (gameKey?.GetValue("gameName") as string)?.Trim() ?? string.Empty;
+                            installs.Add((name, normalized));
+                        }
+                    }
+                    catch
                     {
-                        string name = (gameKey?.GetValue("gameName") as string)?.Trim() ?? string.Empty;
-                        installs.Add((name, normalized));
+                        // Skip malformed or inaccessible individual GOG registry entries.
                     }
                 }
             }
@@ -613,9 +676,19 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
         string commonGog = @"C:\GOG Games";
         if (Directory.Exists(commonGog))
         {
+            string[] dirs;
             try
             {
-                foreach (string dir in Directory.GetDirectories(commonGog))
+                dirs = Directory.GetDirectories(commonGog);
+            }
+            catch
+            {
+                dirs = [];
+            }
+
+            foreach (string dir in dirs)
+            {
+                try
                 {
                     if (Directory.GetFiles(dir, "goggame-*.info", SearchOption.TopDirectoryOnly).Length > 0)
                     {
@@ -626,10 +699,10 @@ public sealed class MultiStorefrontLibraryScanner : IGameLibraryScanner
                         }
                     }
                 }
-            }
-            catch
-            {
-                // Ignore inaccessible directories.
+                catch
+                {
+                    // Skip inaccessible individual GOG subfolders.
+                }
             }
         }
 

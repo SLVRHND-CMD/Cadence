@@ -17,9 +17,11 @@ public partial class AddGameDialog : Window
     {
         public required DiscoveredGame Game { get; init; }
         public string DisplayName => Game.DisplayName;
-        public string Subtitle => string.IsNullOrWhiteSpace(Game.SteamAppId)
-            ? $"{Game.ExeName}  •  {Game.Storefront}"
-            : $"{Game.ExeName}  •  Steam App {Game.SteamAppId}";
+        public string Subtitle => !string.IsNullOrWhiteSpace(Game.SteamAppId)
+            ? $"{Game.ExeName}  •  Steam App {Game.SteamAppId}"
+            : string.IsNullOrWhiteSpace(Game.Storefront)
+                ? Game.ExeName
+                : $"{Game.ExeName}  •  {Game.Storefront}";
         public Visibility AntiCheatBadgeVisibility => Game.HasAntiCheatWarning ? Visibility.Visible : Visibility.Collapsed;
         public string AntiCheatNote => Game.AntiCheatNote ?? string.Empty;
     }

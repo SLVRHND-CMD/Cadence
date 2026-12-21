@@ -595,12 +595,18 @@ public sealed class StabilityGuardTests
         try
         {
             string htmlPath = Path.Combine(tempDir, "report.html");
+            string htmPath = Path.Combine(tempDir, "report.htm");
             string mdPath = Path.Combine(tempDir, "report.md");
+            string txtPath = Path.Combine(tempDir, "report.txt");
             guard.ExportDiagnosticReport(htmlPath);
+            guard.ExportDiagnosticReport(htmPath);
             guard.ExportDiagnosticReport(mdPath);
+            guard.ExportDiagnosticReport(txtPath);
 
             Assert.StartsWith("<!DOCTYPE html>", File.ReadAllText(htmlPath));
+            Assert.StartsWith("<!DOCTYPE html>", File.ReadAllText(htmPath));
             Assert.StartsWith("# Cadence — Stability Guard Diagnostic Report", File.ReadAllText(mdPath));
+            Assert.StartsWith("# Cadence — Stability Guard Diagnostic Report", File.ReadAllText(txtPath));
         }
         finally
         {
