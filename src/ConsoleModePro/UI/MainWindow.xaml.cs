@@ -965,17 +965,33 @@ public partial class MainWindow : Window
         _suppressUiEvents = true;
         try
         {
-            OverlayChordCombo.Items.Clear();
-            foreach (OverlayChordPreset preset in Enum.GetValues<OverlayChordPreset>())
+            OverlayChordPreset[] presets = Enum.GetValues<OverlayChordPreset>();
+            bool rebuild = OverlayChordCombo.Items.Count != presets.Length;
+            if (rebuild)
             {
+                OverlayChordCombo.Items.Clear();
+            }
+
+            for (int i = 0; i < presets.Length; i++)
+            {
+                OverlayChordPreset preset = presets[i];
                 string label = preset == OverlayChordPreset.Default
                     ? $"Default ({ControllerGlyphFormatter.FormatChordPreset(preset, style)})"
                     : ControllerGlyphFormatter.FormatChordPreset(preset, style);
-                OverlayChordCombo.Items.Add(new ComboBoxItem
+
+                if (rebuild)
                 {
-                    Content = label,
-                    Tag = preset.ToString()
-                });
+                    OverlayChordCombo.Items.Add(new ComboBoxItem
+                    {
+                        Content = label,
+                        Tag = preset.ToString()
+                    });
+                }
+                else if (OverlayChordCombo.Items[i] is ComboBoxItem existing)
+                {
+                    existing.Content = label;
+                    existing.Tag = preset.ToString();
+                }
             }
 
             SelectComboByTag(OverlayChordCombo, selectedPreset.ToString());
@@ -1163,13 +1179,15 @@ public partial class MainWindow : Window
         ReloadProfilesList(0);
     }
 
-    private void ProfileOptionChanged(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
+    private void ProfileOptionChanged(object sender, RoutedEventArgs e)
+        => SaveEditorToSelectedProfile(reloadProfileList: !ReferenceEquals(sender, MakePrimaryDisplayCheck));
     private void PacingModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) => SaveEditorToSelectedProfile();
-    private void CouchPcProfileOption_Changed(object sender, SelectionChangedEventArgs e) => SaveEditorToSelectedProfile();
+    private void CouchPcProfileOption_Changed(object sender, SelectionChangedEventArgs e)
+        => SaveEditorToSelectedProfile(reloadProfileList: false);
     private void CustomFpsTextBox_LostFocus(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
     private void SteamAppIdTextBox_LostFocus(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
 
-    private void SaveEditorToSelectedProfile()
+    private void SaveEditorToSelectedProfile(bool reloadProfileList = true)
     {
         if (_suppressUiEvents)
         {
@@ -1240,8 +1258,11 @@ public partial class MainWindow : Window
         _orchestrator.SyncWatchedProcesses();
         _orchestrator.UpdateActiveProfileIfMatching(profile);
 
-        int selectedIdx = ProfilesListBox.SelectedIndex;
-        ReloadProfilesList(selectedIdx);
+        if (reloadProfileList)
+        {
+            int selectedIdx = ProfilesListBox.SelectedIndex;
+            ReloadProfilesList(selectedIdx);
+        }
     }
 
     private void ApplyRecommendedTierButton_Click(object sender, RoutedEventArgs e)
@@ -1338,6 +1359,11 @@ public partial class MainWindow : Window
         }
 
         IInputElement? focused = Keyboard.FocusedElement;
+        ComboBox? activeCombo = focused as ComboBox
+            ?? (focused is ComboBoxItem comboItem
+                ? ItemsControl.ItemsControlFromItemContainer(comboItem) as ComboBox
+                : null);
+
         switch (action)
         {
             case GamepadAction.PrevSection:
@@ -1355,15 +1381,15 @@ public partial class MainWindow : Window
             case GamepadAction.MoveDown:
             {
                 int delta = action == GamepadAction.MoveUp ? -1 : 1;
-                if (ProfilesListBox.IsKeyboardFocusWithin && _profileItems.Count > 0)
+                if (activeCombo is { IsDropDownOpen: true } openCombo && openCombo.Items.Count > 0)
+                {
+                    openCombo.SelectedIndex = Math.Clamp(openCombo.SelectedIndex + delta, 0, openCombo.Items.Count - 1);
+                }
+                else if (ProfilesListBox.IsKeyboardFocusWithin && _profileItems.Count > 0)
                 {
                     int next = Math.Clamp(ProfilesListBox.SelectedIndex + delta, 0, _profileItems.Count - 1);
                     ProfilesListBox.SelectedIndex = next;
                     ProfilesListBox.ScrollIntoView(ProfilesListBox.SelectedItem);
-                }
-                else if (focused is ComboBox { IsDropDownOpen: true } openCombo && openCombo.Items.Count > 0)
-                {
-                    openCombo.SelectedIndex = Math.Clamp(openCombo.SelectedIndex + delta, 0, openCombo.Items.Count - 1);
                 }
                 else if (focused is UIElement element)
                 {
@@ -1380,9 +1406,9 @@ public partial class MainWindow : Window
             case GamepadAction.MoveRight:
             {
                 int delta = action == GamepadAction.MoveLeft ? -1 : 1;
-                if (focused is ComboBox combo && combo.Items.Count > 0)
+                if (activeCombo is not null && activeCombo.Items.Count > 0)
                 {
-                    combo.SelectedIndex = Math.Clamp(combo.SelectedIndex + delta, 0, combo.Items.Count - 1);
+                    activeCombo.SelectedIndex = Math.Clamp(activeCombo.SelectedIndex + delta, 0, activeCombo.Items.Count - 1);
                 }
                 else if (focused is UIElement element)
                 {
@@ -1396,9 +1422,9 @@ public partial class MainWindow : Window
             }
 
             case GamepadAction.Confirm:
-                if (focused is ComboBox targetCombo)
+                if (activeCombo is not null)
                 {
-                    targetCombo.IsDropDownOpen = !targetCombo.IsDropDownOpen;
+                    activeCombo.IsDropDownOpen = !activeCombo.IsDropDownOpen;
                 }
                 else if (focused is CheckBox check && check.IsEnabled)
                 {
@@ -1420,7 +1446,7 @@ public partial class MainWindow : Window
                 break;
 
             case GamepadAction.Back:
-                if (focused is ComboBox { IsDropDownOpen: true } expandedCombo)
+                if (activeCombo is { IsDropDownOpen: true } expandedCombo)
                 {
                     expandedCombo.IsDropDownOpen = false;
                 }

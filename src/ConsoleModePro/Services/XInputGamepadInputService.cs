@@ -93,7 +93,7 @@ public sealed unsafe class XInputGamepadInputService : IGamepadInputService
     private readonly IAppLogger _logger;
     private readonly DispatcherTimer _timer;
     private readonly GamepadButtonMapper _mapper = new();
-    private readonly DateTime _startUtc = DateTime.UtcNow;
+    private readonly long _startTicks = Environment.TickCount64;
     private readonly long[] _nextRetryTicks = new long[4];
 
     private nint _xinputHandle;
@@ -125,6 +125,7 @@ public sealed unsafe class XInputGamepadInputService : IGamepadInputService
         if (enabled)
         {
             EnsureLoaded();
+            Array.Clear(_nextRetryTicks);
             _mapper.Reset();
             if (_getState != null)
             {
@@ -206,7 +207,7 @@ public sealed unsafe class XInputGamepadInputService : IGamepadInputService
             return;
         }
 
-        TimeSpan elapsed = DateTime.UtcNow - _startUtc;
+        TimeSpan elapsed = TimeSpan.FromMilliseconds(Math.Max(0, nowTicks - _startTicks));
         IReadOnlyList<GamepadAction> actions = _mapper.EvaluateActions(
             activeState.Gamepad.Buttons,
             activeState.Gamepad.ThumbLx,
@@ -215,6 +216,11 @@ public sealed unsafe class XInputGamepadInputService : IGamepadInputService
 
         for (int i = 0; i < actions.Count; i++)
         {
+            if (!_enabled || _disposed)
+            {
+                break;
+            }
+
             ActionTriggered?.Invoke(this, actions[i]);
         }
     }

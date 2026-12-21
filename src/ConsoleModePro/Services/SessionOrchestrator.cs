@@ -213,7 +213,7 @@ public sealed class SessionOrchestrator : IDisposable
                 isFromPreviousBoot = true;
                 _logger.Warn(
                     "Orchestrator",
-                    $"Recovery state for '{recovery.ActiveExeName}' is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}); skipping refresh-rate switch while still restoring persistent GPU VRR state if needed.");
+                    $"Recovery state for '{recovery.ActiveExeName}' is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}); skipping refresh-rate and primary-display switches while still restoring persistent audio, HDR, and GPU VRR state if needed.");
             }
         }
 
@@ -299,6 +299,11 @@ public sealed class SessionOrchestrator : IDisposable
         lock (_sync)
         {
             bool reusedStaged = string.Equals(_environmentPreparedForExe, exeName, StringComparison.OrdinalIgnoreCase);
+            if (!reusedStaged && _environmentPreparedForExe is not null)
+            {
+                RestoreSessionEnvironmentLocked(restoreRefreshRate: true);
+            }
+
             if (!reusedStaged && !ApplySessionEnvironmentLocked(profile, exeName, out string? envError))
             {
                 SetState(SessionState.Idle, null, envError ?? "Display does not support requested mode.");
@@ -341,7 +346,7 @@ public sealed class SessionOrchestrator : IDisposable
             if (!attachResult.Succeeded)
             {
                 _nativeEngine.ClearActiveConfig();
-                RestoreSessionEnvironmentLocked(config.Global.RestoreRefreshRateOnExit);
+                RestoreSessionEnvironmentLocked(restoreRefreshRate: true);
                 SetState(SessionState.Idle, null, $"Native Engine Warning: {attachResult.Message}");
                 return false;
             }
@@ -387,6 +392,16 @@ public sealed class SessionOrchestrator : IDisposable
 
         _logger.Warn("Orchestrator", $"Target display '{profile.TargetDisplayDeviceName}' is disconnected; falling back to primary display.");
         return primaryCaps.DeviceName;
+    }
+
+    private DisplayCapabilities GetActiveTargetDisplayCapabilities()
+    {
+        string target = !string.IsNullOrWhiteSpace(_preparedTargetDisplay)
+            ? _preparedTargetDisplay
+            : (_activeProfile?.TargetDisplayDeviceName ?? string.Empty);
+        return string.IsNullOrWhiteSpace(target)
+            ? _displayService.GetPrimaryDisplayCapabilities()
+            : _displayService.GetDisplayCapabilities(target);
     }
 
     private bool ApplySessionEnvironmentLocked(GameProfile profile, string exeName, out string? errorMessage)
@@ -696,8 +711,7 @@ public sealed class SessionOrchestrator : IDisposable
                 {
                     if (_state == SessionState.Idle && _environmentPreparedForExe is not null)
                     {
-                        AppConfig config = _configStore.LoadConfig();
-                        RestoreSessionEnvironmentLocked(config.Global.RestoreRefreshRateOnExit);
+                        RestoreSessionEnvironmentLocked(restoreRefreshRate: true);
                     }
                 }
             }
@@ -801,7 +815,7 @@ public sealed class SessionOrchestrator : IDisposable
                 ? effectiveProfile.TargetFpsMode
                 : (_effectiveRuntimeFpsMode ?? effectiveProfile.TargetFpsMode);
 
-            DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+            DisplayCapabilities caps = GetActiveTargetDisplayCapabilities();
             if (!caps.IsModeSupported(effectiveProfile.TargetFpsMode, effectiveProfile.SyncStrategy))
             {
                 return false;
@@ -975,7 +989,7 @@ public sealed class SessionOrchestrator : IDisposable
                 return false;
             }
 
-            DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+            DisplayCapabilities caps = GetActiveTargetDisplayCapabilities();
             int? activeHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
                 ? null
                 : (DisplayCapabilities.Is30Multiple(caps.CurrentRefreshRateHz) || DisplayCapabilities.Is40Multiple(caps.CurrentRefreshRateHz)
@@ -1027,7 +1041,7 @@ public sealed class SessionOrchestrator : IDisposable
             }
 
             GlobalSettings global = _configStore.LoadConfig().Global;
-            DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+            DisplayCapabilities caps = GetActiveTargetDisplayCapabilities();
             TargetFpsMode effectiveMode = _effectiveRuntimeFpsMode ?? _activeProfile.TargetFpsMode;
             int? targetHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
                 ? null
@@ -1183,7 +1197,7 @@ public sealed class SessionOrchestrator : IDisposable
                 return;
             }
 
-            DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+            DisplayCapabilities caps = GetActiveTargetDisplayCapabilities();
             TargetFpsMode effectiveMode = _effectiveRuntimeFpsMode ?? _activeProfile.TargetFpsMode;
             int? targetHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
                 ? null

@@ -1541,4 +1541,171 @@ public sealed class SessionOrchestratorTests
         Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagPlayStationGlyphs));
         Assert.Equal(OverlayChordPreset.TriggerBack, engine.LastUpdateChordPreset);
     }
+
+    private sealed class NeverRunningLauncher : IGameLauncher
+    {
+        public GameLaunchResult Launch(GameProfile profile) => new(true, 0, "Launched");
+        public bool IsProcessRunning(string exeName) => false;
+    }
+
+    [Fact]
+    public void RefreshActiveGlobalSettings_AndUpdateProfile_QueryNonPrimaryTargetDisplay()
+    {
+        var display = new CouchDisplayService
+        {
+            PrimaryDevice = @"\\.\DISPLAY1",
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 60Hz", true, 1920, 1080, 60, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "TV 120Hz", false, 3840, 2160, 120, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY1"] = new DisplayCapabilities
+        {
+            DeviceName = @"\\.\DISPLAY1",
+            CurrentRefreshRateHz = 60,
+            SupportedRefreshRatesHz = [60]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities
+        {
+            DeviceName = @"\\.\DISPLAY2",
+            CurrentRefreshRateHz = 120,
+            SupportedRefreshRatesHz = [60, 120]
+        };
+
+        var engine = new FakeNativeEngine();
+        var store = new InMemoryConfigStore();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV 40 FPS",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = false
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.Equal(3u, engine.LastAttachSyncInterval);
+        Assert.Equal(new RationalFps(40, 1), engine.AttachCalls[^1].Fps);
+
+        // Live global update must still query the 120Hz target TV, not the 60Hz primary monitor.
+        store.Config.Global.ControllerGlyphs = ControllerGlyphStyle.PlayStation;
+        Assert.True(orch.RefreshActiveGlobalSettings());
+        Assert.Equal(3u, engine.LastUpdateSyncInterval);
+        Assert.Equal(new RationalFps(40, 1), engine.UpdateCalls[^1].Fps);
+
+        // Live profile update must also succeed against the 120Hz target TV (40 FPS is unsupported on 60Hz primary).
+        GameProfile edited = profile.Clone();
+        edited.PacingMode = NativePacingMode.BusyWait;
+        Assert.True(orch.UpdateActiveProfileIfMatching(edited));
+        Assert.Equal(3u, engine.LastUpdateSyncInterval);
+        Assert.Equal(NativePacingMode.BusyWait, engine.UpdateCalls[^1].Mode);
+    }
+
+    [Fact]
+    public void ActivateProfile_WhenAttachFails_RestoresHzEvenIfRestoreRefreshRateOnExitIsFalse()
+    {
+        var display = new CouchDisplayService
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "OLED TV", false, 3840, 2160, 144, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities
+        {
+            DeviceName = @"\\.\DISPLAY2",
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        var store = new InMemoryConfigStore();
+        store.Config.Global.RestoreRefreshRateOnExit = false;
+        var engine = new FakeNativeEngine { ShouldFailAttach = true };
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2"
+        };
+
+        Assert.False(orch.ActivateProfile(profile, isManual: true));
+        Assert.Equal([@"Hz:\\.\DISPLAY2:120", @"Hz:\\.\DISPLAY2:144"], display.Events);
+        Assert.Null(store.Recovery);
+    }
+
+    [Fact]
+    public async Task LaunchAndActivate_WhenCancelled_RollsBackHzHdrAudioAndPrimaryEvenIfRestoreOnExitIsFalse()
+    {
+        var display = new CouchDisplayService
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "OLED TV", false, 3840, 2160, 144, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY1"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY1", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY2", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.HdrByDevice[@"\\.\DISPLAY2"] = false;
+
+        var audio = new FakeAudioService(display.Events);
+        var store = new InMemoryConfigStore();
+        store.Config.Global.RestoreRefreshRateOnExit = false;
+        using var orch = new SessionOrchestrator(
+            display,
+            new FakeNativeEngine(),
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store,
+            audioService: audio);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = true,
+            HdrMode = ProfileHdrMode.ForceOn,
+            TargetAudioDeviceId = "audio-tv"
+        };
+
+        using var cts = new CancellationTokenSource();
+        cts.CancelAfter(TimeSpan.FromMilliseconds(40));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            orch.LaunchAndActivateAsync(profile, new NeverRunningLauncher(), TimeSpan.FromSeconds(2), cts.Token, TimeSpan.FromMilliseconds(15)));
+
+        Assert.Null(store.Recovery);
+        Assert.Equal(
+            [
+                @"Primary:\\.\DISPLAY2",
+                @"Hz:\\.\DISPLAY2:120",
+                @"Hdr:\\.\DISPLAY2:True",
+                "Audio:audio-tv",
+                "Audio:audio-desk",
+                @"Hdr:\\.\DISPLAY2:False",
+                @"Hz:\\.\DISPLAY2:144",
+                @"Primary:\\.\DISPLAY1"
+            ],
+            display.Events);
+    }
 }

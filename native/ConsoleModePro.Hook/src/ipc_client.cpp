@@ -86,7 +86,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
     auto* raw = const_cast<ipc::IpcBlock*>(block_);
     std::atomic_ref<uint32_t> seq_ref(raw->config_sequence);
 
-    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31 and 184..187,
+    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31, 184..187, and 204..207,
     // and publishes an even sequence afterward. Retry briefly if a host write is in flight.
     for (int attempt = 0; attempt < 4; ++attempt) {
         const uint32_t seq1 = seq_ref.load(std::memory_order_acquire);

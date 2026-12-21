@@ -314,6 +314,7 @@ public sealed class DisplayService : IDisplayService
             if (!EnumDisplaySettingsW(p.DeviceName, ENUM_CURRENT_SETTINGS, ref dm))
             {
                 _logger.Warn("Display", $"Failed reading current settings for '{p.DeviceName}' during primary display switch.");
+                RollbackStagedPrimaryPositions(positions, i);
                 return false;
             }
 
@@ -332,6 +333,7 @@ public sealed class DisplayService : IDisplayService
             if (stageRes != DISP_CHANGE_SUCCESSFUL)
             {
                 _logger.Warn("Display", $"Staging primary switch failed on '{p.DeviceName}': {DescribeDispChangeResult(stageRes)}.");
+                RollbackStagedPrimaryPositions(positions, i);
                 return false;
             }
         }
@@ -345,6 +347,32 @@ public sealed class DisplayService : IDisplayService
 
         _logger.Info("Display", $"Switched primary display to '{deviceName}'.");
         return true;
+    }
+
+    private void RollbackStagedPrimaryPositions(IReadOnlyList<DisplayPosition> originals, int stagedCount)
+    {
+        for (int i = 0; i < stagedCount; i++)
+        {
+            DisplayPosition orig = originals[i];
+            DEVMODEW dm = CreateDevMode();
+            if (!EnumDisplaySettingsW(orig.DeviceName, ENUM_CURRENT_SETTINGS, ref dm))
+            {
+                continue;
+            }
+
+            dm.dmDriverExtra = 0;
+            dm.dmPositionX = orig.X;
+            dm.dmPositionY = orig.Y;
+            dm.dmFields = DM_POSITION;
+
+            uint flags = CDS_UPDATEREGISTRY | CDS_NORESET;
+            if (orig.X == 0 && orig.Y == 0)
+            {
+                flags |= CDS_SET_PRIMARY;
+            }
+
+            ChangeDisplaySettingsExW(orig.DeviceName, ref dm, IntPtr.Zero, flags, IntPtr.Zero);
+        }
     }
 
     public bool? GetHdrEnabled(string? deviceName)
@@ -423,14 +451,23 @@ public sealed class DisplayService : IDisplayService
                 return false;
             }
 
-            (_, bool verifiedEnabled) = QueryAdvancedColorState(path);
-            if (verifiedEnabled != enabled)
+            // HDMI 2.1 displays can take a few hundred ms to reflect the new Advanced Color state.
+            bool verifiedEnabled = currentEnabled;
+            for (int attempt = 0; attempt < 8; attempt++)
             {
-                _logger.Warn("Display", $"Requested HDR={enabled} on '{resolvedName}', but readback reported {verifiedEnabled}.");
-                return false;
+                (_, verifiedEnabled) = QueryAdvancedColorState(path);
+                if (verifiedEnabled == enabled)
+                {
+                    _logger.Info("Display", $"Set HDR={enabled} on '{resolvedName}'.");
+                    return true;
+                }
+
+                Thread.Sleep(50);
             }
 
-            _logger.Info("Display", $"Set HDR={enabled} on '{resolvedName}'.");
+            // DisplayConfigSetDeviceInfo returned ERROR_SUCCESS; treat the toggle as applied so
+            // SessionOrchestrator keeps HdrWasChanged=true and restores HDR cleanly on exit.
+            _logger.Warn("Display", $"Requested HDR={enabled} on '{resolvedName}' (ERROR_SUCCESS), but readback still reported {verifiedEnabled} after 400ms.");
             return true;
         }
         catch (Exception ex)
