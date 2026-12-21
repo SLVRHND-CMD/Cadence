@@ -1565,6 +1565,11 @@ public partial class MainWindow : Window
                 {
                     radio.IsChecked = true;
                 }
+                else if (focused is System.Windows.Controls.Primitives.ToggleButton toggle && toggle.IsEnabled)
+                {
+                    toggle.IsChecked = toggle.IsChecked != true;
+                    toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
                 else if (focused is System.Windows.Controls.Button button && button.IsEnabled)
                 {
                     button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

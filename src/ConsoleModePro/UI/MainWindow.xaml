@@ -64,15 +64,18 @@
                         <Button Content="&#xE921;"
                                 Style="{StaticResource WindowControlButtonStyle}"
                                 ToolTip="Minimize"
+                                AutomationProperties.Name="Minimize window"
                                 Click="MinimizeButton_Click" />
                         <Button x:Name="MaximizeRestoreButton"
                                 Content="&#xE922;"
                                 Style="{StaticResource WindowControlButtonStyle}"
                                 ToolTip="Maximize"
+                                AutomationProperties.Name="Maximize or restore window"
                                 Click="MaximizeRestoreButton_Click" />
                         <Button Content="&#xE8BB;"
                                 Style="{StaticResource WindowCloseButtonStyle}"
                                 ToolTip="Close to tray"
+                                AutomationProperties.Name="Close window to tray"
                                 Click="CloseButton_Click" />
                     </StackPanel>
                 </Grid>
@@ -126,11 +129,13 @@
                             <Button Grid.Column="0"
                                     Content="+ Add Game"
                                     Style="{StaticResource PrimaryButtonStyle}"
+                                    AutomationProperties.Name="Add game profile"
                                     Click="AddGameButton_Click" />
                             <Button x:Name="RemoveGameButton"
                                     Grid.Column="1"
                                     Content="Remove"
                                     Style="{StaticResource DangerButtonStyle}"
+                                    AutomationProperties.Name="Remove selected game profile"
                                     Margin="8,0,0,0"
                                     Padding="10,8"
                                     IsEnabled="False"
@@ -141,6 +146,7 @@
                         <ListBox x:Name="ProfilesListBox"
                                  Grid.Row="2"
                                  Style="{StaticResource SidebarListBoxStyle}"
+                                 AutomationProperties.Name="Game profiles list"
                                  SelectionChanged="ProfilesListBox_SelectionChanged">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
@@ -307,6 +313,7 @@
                             Grid.Column="1"
                             Content="▶ Launch Game"
                             Style="{StaticResource PrimaryButtonStyle}"
+                            AutomationProperties.Name="Launch selected game with frame pacing"
                             Padding="16,9"
                             Margin="0,0,8,0"
                             ToolTip="Start the game and turn on smooth frame pacing automatically."
@@ -315,6 +322,7 @@
                             Grid.Column="2"
                             Content="Apply Now"
                             Style="{StaticResource BaseButtonStyle}"
+                            AutomationProperties.Name="Apply frame pacing to running game"
                             Padding="14,9"
                             ToolTip="Turn on frame smoothing for this game if it's already open."
                             Click="ActivateToggleButton_Click" />
@@ -423,11 +431,11 @@
                                            Margin="0,0,0,12" />
 
                                 <WrapPanel>
-                                    <RadioButton x:Name="Mode60Radio" Content="60 FPS" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" Checked="ProfileOptionChanged" />
-                                    <RadioButton x:Name="Mode40Radio" Content="40 FPS (Balanced)" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" Checked="ProfileOptionChanged" />
-                                    <RadioButton x:Name="Mode30Radio" Content="30 FPS (Cinematic)" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" Checked="ProfileOptionChanged" />
-                                    <RadioButton x:Name="ModeCustomRadio" Content="Custom" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" Checked="ProfileOptionChanged" />
-                                    <RadioButton x:Name="ModeOffRadio" Content="Off" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="Mode60Radio" Content="60 FPS" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" AutomationProperties.Name="Target 60 FPS" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="Mode40Radio" Content="40 FPS (Balanced)" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" AutomationProperties.Name="Target 40 FPS Balanced" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="Mode30Radio" Content="30 FPS (Cinematic)" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" AutomationProperties.Name="Target 30 FPS Cinematic" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="ModeCustomRadio" Content="Custom" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" AutomationProperties.Name="Target Custom FPS" Checked="ProfileOptionChanged" />
+                                    <RadioButton x:Name="ModeOffRadio" Content="Off" Style="{StaticResource CompactModePillRadioStyle}" GroupName="FpsMode" AutomationProperties.Name="Frame pacing off" Checked="ProfileOptionChanged" />
                                 </WrapPanel>
 
                                 <StackPanel x:Name="CustomFpsPanel" Orientation="Horizontal" Margin="0,4,0,8" Visibility="Collapsed">

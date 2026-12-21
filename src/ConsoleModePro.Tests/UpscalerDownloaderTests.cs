@@ -233,11 +233,14 @@ public sealed class UpscalerDownloaderTests : IDisposable
     [Fact]
     public async Task DownloadOptiScalerAsync_UsesOfficial7zWhenSupported_AndFallsBackToBc250ZipWhenNot()
     {
+        byte[] official7z = Encoding.UTF8.GetBytes("FAKE-7Z-ARCHIVE");
+        string officialSha = $"{Sha256Hex(official7z)}  Optiscaler_0.9.5-final.20261116.7z\n";
         const string officialJson = """
         {
           "tag_name": "v0.9.5",
           "assets": [
-            { "name": "Optiscaler_0.9.5-final.20261116.7z", "browser_download_url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z" }
+            { "name": "Optiscaler_0.9.5-final.20261116.7z", "browser_download_url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z" },
+            { "name": "Optiscaler_0.9.5-final.20261116.7z.sha256", "browser_download_url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z.sha256" }
           ]
         }
         """;
@@ -263,7 +266,8 @@ public sealed class UpscalerDownloaderTests : IDisposable
             string url = req.RequestUri!.ToString();
             if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest")) return JsonResponse(officialJson);
             if (url.Contains("api.github.com/repos/tuncer-scout24/OptiScaler-BC250/releases")) return JsonResponse(bc250Json);
-            if (url.EndsWith(".7z")) return BytesResponse(Encoding.UTF8.GetBytes("FAKE-7Z-ARCHIVE"));
+            if (url.EndsWith(".7z.sha256")) return BytesResponse(Encoding.UTF8.GetBytes(officialSha));
+            if (url.EndsWith(".7z")) return BytesResponse(official7z);
             if (url.EndsWith(".zip.sha256")) return BytesResponse(Encoding.UTF8.GetBytes(bc250Sha));
             if (url.EndsWith(".zip")) return BytesResponse(bc250Zip);
             return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -296,6 +300,59 @@ public sealed class UpscalerDownloaderTests : IDisposable
         Assert.Equal("v0.9.5", resOfficial.VersionTag);
         Assert.Equal("OFFICIAL-0.9.5", File.ReadAllText(Path.Combine(resOfficial.InstalledDirectory, "OptiScaler.dll")));
         AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+    }
+
+    [Fact]
+    public async Task DownloadOptiScalerAsync_FailsClosedWhenOfficialReleaseOmitsSha256()
+    {
+        const string officialJson = """
+        {
+          "tag_name": "v0.9.6",
+          "assets": [
+            { "name": "Optiscaler_0.9.6.7z", "browser_download_url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.6/Optiscaler_0.9.6.7z" }
+          ]
+        }
+        """;
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest")) return JsonResponse(officialJson);
+            if (url.EndsWith(".7z")) return BytesResponse(Encoding.UTF8.GetBytes("FAKE-7Z-ARCHIVE"));
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var dl = new UpscalerDownloader(httpClient: http, canExtractSevenZip: () => true, sevenZipExtractor: (_, _, _) => Task.FromResult(true));
+        UpscalerDownloadResult result = await dl.DownloadOptiScalerAsync(_tempRoot);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(".sha256", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SendWithValidatedRedirectsAsync_BlocksDisallowedRedirectHostBeforeFollowing()
+    {
+        int calls = 0;
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            calls++;
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("https://evil.example/payload.zip");
+            return redirect;
+        });
+
+        using var http = new HttpClient(handler);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            UpscalerDownloader.SendWithValidatedRedirectsAsync(
+                http,
+                new Uri("https://github.com/SLVRHND-CMD/Cadence/releases/latest"),
+                "Cadence/1.6.1",
+                acceptJson: false,
+                HttpCompletionOption.ResponseContentRead,
+                CancellationToken.None));
+
+        Assert.Equal(1, calls);
     }
 
     [Fact]

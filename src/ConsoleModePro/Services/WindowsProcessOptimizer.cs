@@ -24,6 +24,7 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
         public uint OriginalPriorityClass { get; set; }
         public bool PriorityModified { get; set; }
         public bool EcoQosModified { get; set; }
+        public long StartTimeUtcTicks { get; set; }
     }
 
     private const uint ProcessSetInformation = 0x0200;
@@ -89,6 +90,13 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
             var saved = new SavedProcessState();
             try
             {
+                if (!TryGetProcessCreationTimeTicks(handle, out long startTicks))
+                {
+                    _logger.Warn("Optimizer", $"Unable to read creation time for '{normalized}' (PID {pid}); skipping optimization.");
+                    return new ProcessOptimizationResult(false, StabilityOptimizationFlags.None, "Could not verify target process identity.");
+                }
+                saved.StartTimeUtcTicks = startTicks;
+
                 // 1. Pin to P-cores on hybrid Intel CPUs (leaves homogeneous CPUs unrestricted)
                 IReadOnlyList<CpuCoreInfo> cores = QueryCpuSetTopology();
                 (nuint pCoreMask, int pCoreCount, int totalCores, bool isHybrid) = CpuTopologyAnalyzer.ComputePCoreMask(cores);
@@ -184,6 +192,13 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
 
         try
         {
+            if (!TryGetProcessCreationTimeTicks(handle, out long currentStartTicks) ||
+                currentStartTicks != saved.StartTimeUtcTicks)
+            {
+                _logger.Warn("Optimizer", $"Skipping scheduling restore for PID {pid}: process creation time changed (PID reused).");
+                return false;
+            }
+
             if (saved.AffinityModified && saved.OriginalAffinityMask != 0)
             {
                 SetProcessAffinityMask(handle, saved.OriginalAffinityMask);
@@ -334,6 +349,26 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
         int processInformationClass,
         ref ProcessPowerThrottlingState processInformation,
         uint processInformationSize);
+
+    private static bool TryGetProcessCreationTimeTicks(nint handle, out long creationTicks)
+    {
+        creationTicks = 0;
+        if (!GetProcessTimes(handle, out long creation, out _, out _, out _))
+        {
+            return false;
+        }
+        creationTicks = creation;
+        return creation > 0;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(
+        nint hProcess,
+        out long lpCreationTime,
+        out long lpExitTime,
+        out long lpKernelTime,
+        out long lpUserTime);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

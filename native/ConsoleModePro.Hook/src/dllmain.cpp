@@ -17,6 +17,7 @@ constexpr int kLateLoadMaxAttempts = 120; // 30 seconds max late-load watch wind
 HANDLE g_init_thread = nullptr;
 HANDLE g_shutdown_event = nullptr;
 std::atomic<bool> g_timer_boosted{false};
+std::atomic<bool> g_module_pinned{false};
 
 DWORD WINAPI HookInitThread(LPVOID) {
     if (timeBeginPeriod(1) == TIMERR_NOERROR) {
@@ -63,10 +64,11 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
             // Pin the hook module for process lifetime so external FreeLibrary calls cannot
             // unmap executable pages while game threads are inside MinHook detours or FramePacer::Pace.
             HMODULE pinned_module = nullptr;
-            GetModuleHandleExW(
+            const BOOL pinned = GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&DllMain),
                 &pinned_module);
+            g_module_pinned.store(pinned != FALSE, std::memory_order_release);
             g_shutdown_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             g_init_thread = CreateThread(nullptr, 0, HookInitThread, nullptr, 0, nullptr);
             break;
@@ -77,9 +79,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
                 SetEvent(g_shutdown_event);
             }
 
-            if (lpvReserved != nullptr) {
-                // Process is terminating (ExitProcess): OS holds the Loader Lock, other threads
-                // may already be terminated, and winmm.dll may already be detached. Windows
+            if (lpvReserved != nullptr || g_module_pinned.load(std::memory_order_acquire)) {
+                // Process is terminating (ExitProcess) or module is pinned for process lifetime:
+                // avoid blocking waits or hook teardown under the Loader Lock. Windows
                 // automatically cleans up process timer resolution on exit.
                 g_timer_boosted.store(false, std::memory_order_relaxed);
                 return TRUE;

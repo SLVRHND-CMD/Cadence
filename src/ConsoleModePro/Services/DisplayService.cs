@@ -342,6 +342,7 @@ public sealed class DisplayService : IDisplayService
         if (commitRes != DISP_CHANGE_SUCCESSFUL)
         {
             _logger.Error("Display", $"Committing primary display switch to '{deviceName}' failed: {DescribeDispChangeResult(commitRes)}.");
+            RollbackStagedPrimaryPositions(positions, positions.Count);
             return false;
         }
 

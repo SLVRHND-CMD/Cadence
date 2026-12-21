@@ -236,6 +236,32 @@ public sealed class ConfigStoreTests : IDisposable
         GameProfile added = target.Single(p => p.ExeName == "newgame.exe");
         Assert.Equal(string.Empty, added.ExePath);
         Assert.Equal(15, added.CustomTargetFps);
+        Assert.False(added.AutoApply);
+    }
+
+    [Fact]
+    public void ProfilePortability_ImportDisablesAutoApplyForNewProfiles_AndPreservesExistingLocalAutoApply()
+    {
+        List<GameProfile> target =
+        [
+            new GameProfile { Id = "local-1", ExeName = "existing.exe", DisplayName = "Existing", AutoApply = false }
+        ];
+
+        const string json = """
+        {
+          "SchemaVersion": 1,
+          "Profiles": [
+            { "ExeName": "existing.exe", "DisplayName": "Existing", "AutoApply": true },
+            { "ExeName": "shared.exe", "DisplayName": "Shared", "AutoApply": true }
+          ]
+        }
+        """;
+
+        ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, target);
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Equal(1, result.UpdatedCount);
+        Assert.False(target.Single(p => p.ExeName == "existing.exe").AutoApply);
+        Assert.False(target.Single(p => p.ExeName == "shared.exe").AutoApply);
     }
 
     [Theory]

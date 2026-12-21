@@ -445,6 +445,10 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
 
             foreach (string file in files)
             {
+                if (IsReparsePointEntry(file))
+                {
+                    continue;
+                }
                 yield return file;
             }
 
@@ -465,6 +469,10 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
 
             foreach (string sub in subDirs)
             {
+                if (IsReparsePointEntry(sub))
+                {
+                    continue;
+                }
                 yield return sub;
                 string dirName = Path.GetFileName(sub);
                 if (!dirName.StartsWith('.') &&
@@ -499,6 +507,10 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
 
             foreach (string file in files)
             {
+                if (IsReparsePointEntry(file))
+                {
+                    continue;
+                }
                 yield return (file, depth);
             }
 
@@ -519,12 +531,28 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
 
             foreach (string sub in subDirs)
             {
+                if (IsReparsePointEntry(sub))
+                {
+                    continue;
+                }
                 string dirName = Path.GetFileName(sub);
                 if (!dirName.StartsWith('.') && !SkippedDirectories.Contains(dirName))
                 {
                     stack.Push((sub, depth + 1));
                 }
             }
+        }
+    }
+
+    private static bool IsReparsePointEntry(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
         }
     }
 
@@ -567,7 +595,7 @@ public sealed partial class SteamLibraryScanner : IGameLibraryScanner
 
     private static string NormalizeIdentifier(string input)
     {
-        Span<char> buf = stackalloc char[input.Length];
+        Span<char> buf = input.Length <= 256 ? stackalloc char[input.Length] : new char[input.Length];
         int len = 0;
         foreach (char c in input)
         {

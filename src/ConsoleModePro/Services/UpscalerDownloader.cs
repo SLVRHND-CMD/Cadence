@@ -94,6 +94,9 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         return null;
     }
 
+    private const int MaxZipEntries = 512;
+    private const long MaxZipUncompressedBytes = 512L * 1024 * 1024;
+
     public static void ExtractZipSafely(string zipPath, string destinationDirectory)
     {
         Directory.CreateDirectory(destinationDirectory);
@@ -103,6 +106,14 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             : destFull + Path.DirectorySeparatorChar;
 
         using ZipArchive archive = ZipFile.OpenRead(zipPath);
+        if (archive.Entries.Count > MaxZipEntries)
+        {
+            throw new InvalidDataException($"Zip archive contains {archive.Entries.Count} entries (limit is {MaxZipEntries}).");
+        }
+
+        long totalBytes = 0;
+        byte[] buffer = new byte[81920];
+
         foreach (ZipArchiveEntry entry in archive.Entries)
         {
             if (string.IsNullOrEmpty(entry.FullName))
@@ -126,13 +137,29 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                 continue;
             }
 
+            if (entry.Length > MaxZipUncompressedBytes || totalBytes + entry.Length > MaxZipUncompressedBytes)
+            {
+                throw new InvalidDataException($"Zip archive exceeds maximum uncompressed size limit ({MaxZipUncompressedBytes / (1024 * 1024)} MB).");
+            }
+
             string? parent = Path.GetDirectoryName(targetFull);
             if (!string.IsNullOrEmpty(parent))
             {
                 Directory.CreateDirectory(parent);
             }
 
-            entry.ExtractToFile(targetFull, overwrite: true);
+            using Stream src = entry.Open();
+            using var dst = new FileStream(targetFull, FileMode.Create, FileAccess.Write, FileShare.None);
+            int read;
+            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                totalBytes += read;
+                if (totalBytes > MaxZipUncompressedBytes)
+                {
+                    throw new InvalidDataException($"Zip archive exceeds maximum uncompressed size limit ({MaxZipUncompressedBytes / (1024 * 1024)} MB).");
+                }
+                dst.Write(buffer, 0, read);
+            }
         }
     }
 
@@ -211,9 +238,12 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         }
                         else
                         {
-                            _logger.Warn(
-                                "Upscaler",
-                                $"Official OptiScaler release '{tag}' did not publish a .sha256 checksum asset for '{assetName}'; proceeding with HTTPS-only GitHub origin verification.");
+                            return new UpscalerDownloadResult(
+                                false,
+                                string.Empty,
+                                tag,
+                                "optiscaler/OptiScaler",
+                                $"Official OptiScaler release '{tag}' did not publish a .sha256 checksum asset for '{assetName}'. Refusing unverified download.");
                         }
 
                         progress?.Report(new UpscalerDownloadProgress("OptiScaler", 85, $"Extracting {assetName}..."));
@@ -609,6 +639,64 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         }
     }
 
+    internal static async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(
+        HttpClient httpClient,
+        Uri initialUri,
+        string userAgent,
+        bool acceptJson,
+        HttpCompletionOption completionOption,
+        CancellationToken ct,
+        int maxRedirects = 5)
+    {
+        Uri currentUri = initialUri;
+        for (int hop = 0; hop <= maxRedirects; hop++)
+        {
+            if (!IsAllowedDownloadUri(currentUri))
+            {
+                throw new InvalidOperationException($"Blocked disallowed redirect host: '{currentUri}'.");
+            }
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            req.Headers.UserAgent.ParseAdd(userAgent);
+            if (acceptJson)
+            {
+                req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            }
+
+            HttpResponseMessage resp = await httpClient.SendAsync(req, completionOption, ct).ConfigureAwait(false);
+            if (resp.RequestMessage?.RequestUri is Uri finalUri && !IsAllowedDownloadUri(finalUri))
+            {
+                resp.Dispose();
+                throw new InvalidOperationException($"Redirected to untrusted host: '{finalUri}'.");
+            }
+
+            if (resp.StatusCode is System.Net.HttpStatusCode.MovedPermanently
+                or System.Net.HttpStatusCode.Found
+                or System.Net.HttpStatusCode.SeeOther
+                or System.Net.HttpStatusCode.TemporaryRedirect
+                or System.Net.HttpStatusCode.PermanentRedirect)
+            {
+                Uri? location = resp.Headers.Location;
+                resp.Dispose();
+                if (location is null)
+                {
+                    throw new InvalidOperationException($"Redirect response from '{currentUri}' was missing a Location header.");
+                }
+
+                currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                if (!IsAllowedDownloadUri(currentUri))
+                {
+                    throw new InvalidOperationException($"Redirected to untrusted host: '{currentUri}'.");
+                }
+                continue;
+            }
+
+            return resp;
+        }
+
+        throw new InvalidOperationException($"Too many redirects while fetching '{initialUri}'.");
+    }
+
     private async Task<string> FetchTextAsync(string url, bool acceptJson, CancellationToken ct)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || !IsAllowedDownloadUri(uri))
@@ -616,18 +704,13 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             throw new InvalidOperationException($"Blocked non-GitHub URL: '{url}'.");
         }
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.UserAgent.ParseAdd("Cadence/1.2");
-        if (acceptJson)
-        {
-            req.Headers.Accept.ParseAdd("application/vnd.github+json");
-        }
-
-        using HttpResponseMessage resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
-        if (resp.RequestMessage?.RequestUri is Uri finalUri && !IsAllowedDownloadUri(finalUri))
-        {
-            throw new InvalidOperationException($"Redirected to untrusted host: '{finalUri}'.");
-        }
+        using HttpResponseMessage resp = await SendWithValidatedRedirectsAsync(
+            _httpClient,
+            uri,
+            "Cadence/1.6.1",
+            acceptJson,
+            HttpCompletionOption.ResponseContentRead,
+            ct).ConfigureAwait(false);
 
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -647,17 +730,13 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             throw new InvalidOperationException($"Blocked download URL: '{url}'.");
         }
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.UserAgent.ParseAdd("Cadence/1.2");
-
-        using HttpResponseMessage resp = await _httpClient
-            .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
-            .ConfigureAwait(false);
-
-        if (resp.RequestMessage?.RequestUri is Uri finalUri && !IsAllowedDownloadUri(finalUri))
-        {
-            throw new InvalidOperationException($"Redirected to untrusted download host: '{finalUri}'.");
-        }
+        using HttpResponseMessage resp = await SendWithValidatedRedirectsAsync(
+            _httpClient,
+            uri,
+            "Cadence/1.6.1",
+            acceptJson: false,
+            HttpCompletionOption.ResponseHeadersRead,
+            ct).ConfigureAwait(false);
 
         resp.EnsureSuccessStatusCode();
 
@@ -909,7 +988,11 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         return string.Equals(actual, expectedHex, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static HttpClient CreateDefaultHttpClient() => new() { Timeout = TimeSpan.FromMinutes(10) };
+    internal static HttpClient CreateDefaultHttpClient(TimeSpan? timeout = null) =>
+        new(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = timeout ?? TimeSpan.FromMinutes(10)
+        };
 
     private static bool CanExtractSevenZipOnSystem() => FindSevenZipOrTarTool() is not null;
 

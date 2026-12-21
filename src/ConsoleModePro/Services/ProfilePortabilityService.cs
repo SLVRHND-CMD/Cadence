@@ -153,11 +153,12 @@ public static class ProfilePortabilityService
             ? Path.GetFileNameWithoutExtension(normalizedExe)
             : raw.DisplayName.Trim();
 
-        // Never trust local filesystem paths or machine-specific device IDs from imported files.
+        // Never trust local filesystem paths, machine-specific device IDs, or auto-injection triggers from imported files.
         clean.ExePath = string.Empty;
         clean.CustomFsr4DllPath = string.Empty;
         clean.TargetDisplayDeviceName = string.Empty;
         clean.TargetAudioDeviceId = string.Empty;
+        clean.AutoApply = false;
 
         clean.CustomTargetFps = Math.Clamp(clean.CustomTargetFps, 15, 360);
         if (!Enum.IsDefined(clean.TargetFpsMode)) clean.TargetFpsMode = TargetFpsMode.Balanced40;
@@ -188,7 +189,6 @@ public static class ProfilePortabilityService
         existing.AllowTearing = sanitized.AllowTearing;
         existing.EnableOverlay = sanitized.EnableOverlay;
         existing.DefaultOverlayHudMode = sanitized.DefaultOverlayHudMode;
-        existing.AutoApply = sanitized.AutoApply;
         existing.EnableOptiScaler = sanitized.EnableOptiScaler;
         existing.EnableDlssSwap = sanitized.EnableDlssSwap;
         existing.Fsr4OverrideVariant = sanitized.Fsr4OverrideVariant;

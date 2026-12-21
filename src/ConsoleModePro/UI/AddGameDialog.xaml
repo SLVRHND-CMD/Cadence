@@ -39,6 +39,7 @@
                             Style="{StaticResource WindowCloseButtonStyle}"
                             HorizontalAlignment="Right"
                             ToolTip="Close"
+                            AutomationProperties.Name="Close Add Game dialog"
                             Click="CancelButton_Click" />
                 </Grid>
             </Border>
@@ -73,23 +74,27 @@
                              Content="Installed Games"
                              GroupName="AddGameSource"
                              Style="{StaticResource SegmentedTabRadioStyle}"
+                             AutomationProperties.Name="Installed Games tab"
                              Margin="0,0,6,0"
                              Checked="SourceTab_Changed" />
                 <RadioButton x:Name="RunningTabRadio"
                              Content="Running Apps"
                              GroupName="AddGameSource"
                              Style="{StaticResource SegmentedTabRadioStyle}"
+                             AutomationProperties.Name="Running Apps tab"
                              Checked="SourceTab_Changed" />
             </StackPanel>
             <Button Grid.Column="1"
                     Content="Refresh"
                     Style="{StaticResource BaseButtonStyle}"
+                    AutomationProperties.Name="Refresh game list"
                     Padding="10,6"
                     Margin="8,0,6,0"
                     Click="RefreshAppsButton_Click" />
             <Button Grid.Column="2"
                     Content="Browse .exe..."
                     Style="{StaticResource BaseButtonStyle}"
+                    AutomationProperties.Name="Browse for game executable"
                     Padding="10,6"
                     Click="BrowseExeButton_Click" />
         </Grid>
@@ -98,6 +103,8 @@
         <Grid Grid.Row="2" Margin="0,0,0,8">
             <TextBox x:Name="SearchTextBox"
                      Style="{StaticResource DarkTextBoxStyle}"
+                     AutomationProperties.Name="Filter games"
+                     AutomationProperties.HelpText="Filter games by name, executable, or store"
                      TextChanged="SearchTextBox_TextChanged" />
             <TextBlock x:Name="SearchPlaceholderText"
                        Text="Filter games by name, .exe, or store..."

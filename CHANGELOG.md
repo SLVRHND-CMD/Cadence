@@ -2,6 +2,18 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.6.1] - 2026-12-21
+
+*(Security, Stability, Accessibility & CI Hardening Patch — [Full release notes](./docs/release-notes/v1.6.1.md))*
+
+### Fixes & Hardening
+- **Native Hook & Driver Safety:** Prevented DX12 command-queue UAF on teardown, fixed Vulkan `ProbeDummyVulkanIcd` null-handle crash and swapchain re-entrancy / `orig_fn` null checks, tracked DXGI `GraphicsApi` per swapchain, removed silent NVAPI global DRS profile mutation fallback, guarded `DllMain` detach on pinned modules, and enabled MSVC `/W4 /sdl /guard:cf` (`/GUARD:CF`).
+- **Security & Reliability:** Enforced fail-closed hook DLL SHA-256 verification with read-locked handle across injection and full-path module matching; added validated manual HTTP redirect handling, missing official OptiScaler `.sha256` fail-closed checks, and zip-bomb limits; upgraded the updater script to atomic `*.new`/`*.old` with rollback and validated cleanup root; disabled `AutoApply` on imported profiles; hardened `UpscalerManager` `.tmp`/source symlink and `ExePath`/`RestoreGame` checks; blocked UNC launches in `GameLauncher`; added `SetPrimaryDisplay` commit rollback, `SteamLibraryScanner` `stackalloc` cap & reparse skipping, `WindowsProcessOptimizer` creation-time PID-reuse check, and double-domain overlay FPS clamping.
+- **UI, Controller & Accessibility:** Added `app.manifest` (`PerMonitorV2` DPI), improved `TextMuted`/`Danger`/`BorderSubtle`/focus-ring/checked-tab contrast, fixed controller `Confirm` on `Expander` headers (`ToggleButton`), and added `AutomationProperties` across chrome and primary controls.
+- **CI & Governance:** SHA-pinned GitHub Actions, job-scoped `contents: write` in `release.yml`, and added `SECURITY.md`.
+
+---
+
 ## [v1.6.0] - 2026-12-21
 
 *(Validation & Polish Release — [Full release notes](./docs/release-notes/v1.6.0.md))*

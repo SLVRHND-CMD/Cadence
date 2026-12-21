@@ -37,6 +37,7 @@ struct SwapChainTrackInfo;
 void ReleaseTrackResources(SwapChainTrackInfo& info);
 
 struct SwapChainTrackInfo {
+    ipc::GraphicsApi api = ipc::GraphicsApi::Unknown;
     uint32_t injected_flags = 0;
     bool has_allow_tearing = false;
     bool flip_upgraded = false;
@@ -197,6 +198,7 @@ void OnTrackedSwapChainDestroyed(uintptr_t swap_chain_ptr) {
 void OnDx12CommandQueueDestroyed(uintptr_t queue_ptr) {
     GlobalDx12QueueRegistry().UnregisterCommandQueue(queue_ptr);
     g_dx12_registry_gen.fetch_add(1, std::memory_order_release);
+    overlay::OnDx12CommandQueueDestroying(reinterpret_cast<void*>(queue_ptr));
 }
 
 void AttachSwapChainDestructionNotifier(IDXGISwapChain* swap_chain) {
@@ -503,6 +505,7 @@ void EnsureTrackedSwapChain(IDXGISwapChain* self, ipc::GraphicsApi api, bool wan
 
     if (needs_insert) {
         auto info = std::make_shared<SwapChainTrackInfo>();
+        info->api = api;
         DXGI_SWAP_CHAIN_DESC desc{};
         if (SUCCEEDED(self->GetDesc(&desc))) {
             info->has_allow_tearing = (desc.Flags & policy::kDxgiFlagAllowTearing) != 0u;
@@ -803,11 +806,23 @@ HRESULT ExecuteDxgiPresentPipeline(
         return call_original_present(sync_interval, flags);
     }
 
-    ipc::GraphicsApi api = static_cast<ipc::GraphicsApi>(g_detected_api.load(std::memory_order_relaxed));
+    ipc::GraphicsApi api = ipc::GraphicsApi::Unknown;
+    if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
+        std::lock_guard<std::mutex> lock(g_track_mutex);
+        auto it = g_tracked_swapchains.find(self);
+        if (it != g_tracked_swapchains.end() && it->second) {
+            api = it->second->api;
+        }
+    }
     if (api == ipc::GraphicsApi::Unknown) {
         api = DetectSwapChainApi(self);
         if (api != ipc::GraphicsApi::Unknown) {
             g_detected_api.store(static_cast<uint32_t>(api), std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lock(g_track_mutex);
+            auto it = g_tracked_swapchains.find(self);
+            if (it != g_tracked_swapchains.end() && it->second) {
+                it->second->api = api;
+            }
         }
     }
 
@@ -1483,6 +1498,7 @@ void Shutdown() {
 
     GlobalDx12QueueRegistry().Clear();
     g_dx12_registry_gen.fetch_add(1, std::memory_order_acq_rel);
+    g_detected_api.store(static_cast<uint32_t>(ipc::GraphicsApi::Unknown), std::memory_order_release);
 }
 
 } // namespace consolemode::dxgi_hook

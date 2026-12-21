@@ -25,7 +25,7 @@ public sealed class UpdateService : IUpdateService
         Func<ProcessStartInfo, bool>? processLauncher = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
-        _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        _httpClient = httpClient ?? UpscalerDownloader.CreateDefaultHttpClient(TimeSpan.FromMinutes(5));
         _currentVersion = currentVersion ?? ResolveCurrentVersion();
         _processLauncher = processLauncher ?? DefaultLaunchProcess;
     }
@@ -306,6 +306,136 @@ public sealed class UpdateService : IUpdateService
         }
     }
 
+    internal static string? ResolveValidatedCleanupRoot(string stagingDir, string tempRoot)
+    {
+        if (string.IsNullOrWhiteSpace(stagingDir) || string.IsNullOrWhiteSpace(tempRoot))
+        {
+            return null;
+        }
+
+        string fullStaging = Path.GetFullPath(stagingDir);
+        string fullTemp = Path.GetFullPath(tempRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string tempPrefix = fullTemp + Path.DirectorySeparatorChar;
+        if (!fullStaging.StartsWith(tempPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string relative = fullStaging[tempPrefix.Length..];
+        int sepIdx = relative.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        string topFolder = sepIdx >= 0 ? relative[..sepIdx] : relative;
+        if (!topFolder.StartsWith("cadence-update-", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return Path.Combine(fullTemp, topFolder);
+    }
+
+    internal static string BuildUpdaterScript(
+        string stagingDir,
+        string installDir,
+        string targetExePath,
+        string launchArgs,
+        int currentPid,
+        string? cleanupRoot)
+    {
+        string escapedStaging = EscapePowerShellSingleQuoted(Path.GetFullPath(stagingDir));
+        string escapedInstall = EscapePowerShellSingleQuoted(Path.GetFullPath(installDir));
+        string escapedTargetExe = EscapePowerShellSingleQuoted(Path.GetFullPath(targetExePath));
+        string escapedArgs = EscapePowerShellSingleQuoted(launchArgs);
+        string cleanupBlock = string.IsNullOrWhiteSpace(cleanupRoot)
+            ? string.Empty
+            : $"Remove-Item -LiteralPath '{EscapePowerShellSingleQuoted(Path.GetFullPath(cleanupRoot))}' -Recurse -Force -ErrorAction SilentlyContinue";
+
+        return $$"""
+            $ErrorActionPreference = 'Stop'
+            $targetPid = {{currentPid}}
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline) {
+                $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+                if (-not $proc) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            Start-Sleep -Milliseconds 350
+
+            $staging = '{{escapedStaging}}'
+            $install = '{{escapedInstall}}'
+            New-Item -ItemType Directory -Path $install -Force | Out-Null
+
+            $stagingFull = [System.IO.Path]::GetFullPath($staging).TrimEnd('\', '/') + '\'
+            $stagedFiles = @(Get-ChildItem -LiteralPath $staging -File -Recurse)
+            $stagedNew = New-Object System.Collections.Generic.List[hashtable]
+            $backups = New-Object System.Collections.Generic.List[hashtable]
+
+            try {
+                # Phase 1: Stage all files recursively to *.new in the install folder.
+                foreach ($file in $stagedFiles) {
+                    $rel = $file.FullName.Substring($stagingFull.Length)
+                    $dest = Join-Path $install $rel
+                    $destDir = Split-Path -Parent $dest
+                    if (-not [string]::IsNullOrWhiteSpace($destDir)) {
+                        New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+                    }
+                    $newPath = "$dest.new"
+                    Copy-Item -LiteralPath $file.FullName -Destination $newPath -Force
+                    $stagedNew.Add(@{ Dest = $dest; NewPath = $newPath; OldPath = "$dest.old" })
+                }
+
+                # Phase 2: Move existing files to *.old and promote *.new -> target atomically.
+                foreach ($entry in $stagedNew) {
+                    $hadExisting = Test-Path -LiteralPath $entry.Dest
+                    if ($hadExisting) {
+                        for ($attempt = 0; $attempt -lt 10; $attempt++) {
+                            try {
+                                Move-Item -LiteralPath $entry.Dest -Destination $entry.OldPath -Force
+                                break
+                            } catch {
+                                if ($attempt -eq 9) { throw }
+                                Start-Sleep -Milliseconds 300
+                            }
+                        }
+                    }
+                    Move-Item -LiteralPath $entry.NewPath -Destination $entry.Dest -Force
+                    $backups.Add(@{ Dest = $entry.Dest; OldPath = $entry.OldPath; HadExisting = $hadExisting })
+                }
+            } catch {
+                # Roll back promoted files and clean up any leftover *.new files.
+                for ($i = $backups.Count - 1; $i -ge 0; $i--) {
+                    $b = $backups[$i]
+                    if ($b.HadExisting -and (Test-Path -LiteralPath $b.OldPath)) {
+                        Move-Item -LiteralPath $b.OldPath -Destination $b.Dest -Force -ErrorAction SilentlyContinue
+                    } elseif (-not $b.HadExisting -and (Test-Path -LiteralPath $b.Dest)) {
+                        Remove-Item -LiteralPath $b.Dest -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                foreach ($entry in $stagedNew) {
+                    if (Test-Path -LiteralPath $entry.NewPath) {
+                        Remove-Item -LiteralPath $entry.NewPath -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                throw
+            }
+
+            foreach ($b in $backups) {
+                if ($b.HadExisting -and (Test-Path -LiteralPath $b.OldPath)) {
+                    Remove-Item -LiteralPath $b.OldPath -Force -ErrorAction SilentlyContinue
+                }
+            }
+
+            $exePath = '{{escapedTargetExe}}'
+            $exeArgs = '{{escapedArgs}}'
+            if ([string]::IsNullOrWhiteSpace($exeArgs)) {
+                Start-Process -FilePath $exePath -WorkingDirectory $install
+            } else {
+                Start-Process -FilePath $exePath -ArgumentList $exeArgs -WorkingDirectory $install
+            }
+
+            {{cleanupBlock}}
+            Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+            """;
+    }
+
     public bool LaunchStagedUpdateAndRequestExit(
         string stagingDir,
         string installDir,
@@ -332,51 +462,14 @@ public sealed class UpdateService : IUpdateService
         string launchArgs = restartMinimizedToTray ? "--tray" : string.Empty;
         string scriptPath = Path.Combine(Path.GetTempPath(), $"cadence-apply-{Guid.NewGuid():N}.ps1");
 
-        string escapedStaging = EscapePowerShellSingleQuoted(Path.GetFullPath(stagingDir));
-        string escapedInstall = EscapePowerShellSingleQuoted(Path.GetFullPath(installDir));
-        string escapedTargetExe = EscapePowerShellSingleQuoted(Path.Combine(Path.GetFullPath(installDir), exeName));
-        string escapedArgs = EscapePowerShellSingleQuoted(launchArgs);
-        string escapedTempRoot = EscapePowerShellSingleQuoted(Path.GetDirectoryName(Path.GetFullPath(stagingDir)) ?? Path.GetFullPath(stagingDir));
-
-        string script = $$"""
-            $ErrorActionPreference = 'Stop'
-            $targetPid = {{currentPid}}
-            $deadline = (Get-Date).AddSeconds(30)
-            while ((Get-Date) -lt $deadline) {
-                $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
-                if (-not $proc) { break }
-                Start-Sleep -Milliseconds 250
-            }
-            Start-Sleep -Milliseconds 350
-
-            $staging = '{{escapedStaging}}'
-            $install = '{{escapedInstall}}'
-            New-Item -ItemType Directory -Path $install -Force | Out-Null
-
-            Get-ChildItem -LiteralPath $staging -File | ForEach-Object {
-                $dest = Join-Path $install $_.Name
-                for ($attempt = 0; $attempt -lt 10; $attempt++) {
-                    try {
-                        Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
-                        break
-                    } catch {
-                        if ($attempt -eq 9) { throw }
-                        Start-Sleep -Milliseconds 300
-                    }
-                }
-            }
-
-            $exePath = '{{escapedTargetExe}}'
-            $exeArgs = '{{escapedArgs}}'
-            if ([string]::IsNullOrWhiteSpace($exeArgs)) {
-                Start-Process -FilePath $exePath -WorkingDirectory $install
-            } else {
-                Start-Process -FilePath $exePath -ArgumentList $exeArgs -WorkingDirectory $install
-            }
-
-            Remove-Item -LiteralPath '{{escapedTempRoot}}' -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-            """;
+        string? cleanupRoot = ResolveValidatedCleanupRoot(stagingDir, Path.GetTempPath());
+        string script = BuildUpdaterScript(
+            stagingDir,
+            installDir,
+            Path.Combine(Path.GetFullPath(installDir), exeName),
+            launchArgs,
+            currentPid,
+            cleanupRoot);
 
         try
         {
@@ -428,18 +521,13 @@ public sealed class UpdateService : IUpdateService
             throw new InvalidOperationException($"Blocked non-GitHub URL: '{url}'.");
         }
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.UserAgent.ParseAdd($"Cadence/{FormatVersion(_currentVersion)}");
-        if (acceptJson)
-        {
-            req.Headers.Accept.ParseAdd("application/vnd.github+json");
-        }
-
-        using HttpResponseMessage resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
-        if (resp.RequestMessage?.RequestUri is Uri finalUri && !UpscalerDownloader.IsAllowedDownloadUri(finalUri))
-        {
-            throw new InvalidOperationException($"Redirected to untrusted host: '{finalUri}'.");
-        }
+        using HttpResponseMessage resp = await UpscalerDownloader.SendWithValidatedRedirectsAsync(
+            _httpClient,
+            uri,
+            $"Cadence/{FormatVersion(_currentVersion)}",
+            acceptJson,
+            HttpCompletionOption.ResponseContentRead,
+            ct).ConfigureAwait(false);
 
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -456,16 +544,13 @@ public sealed class UpdateService : IUpdateService
             throw new InvalidOperationException($"Blocked download URL: '{url}'.");
         }
 
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.UserAgent.ParseAdd($"Cadence/{FormatVersion(_currentVersion)}");
-
-        using HttpResponseMessage resp = await _httpClient
-            .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
-            .ConfigureAwait(false);
-        if (resp.RequestMessage?.RequestUri is Uri finalUri && !UpscalerDownloader.IsAllowedDownloadUri(finalUri))
-        {
-            throw new InvalidOperationException($"Redirected to untrusted download host: '{finalUri}'.");
-        }
+        using HttpResponseMessage resp = await UpscalerDownloader.SendWithValidatedRedirectsAsync(
+            _httpClient,
+            uri,
+            $"Cadence/{FormatVersion(_currentVersion)}",
+            acceptJson: false,
+            HttpCompletionOption.ResponseHeadersRead,
+            ct).ConfigureAwait(false);
 
         resp.EnsureSuccessStatusCode();
 

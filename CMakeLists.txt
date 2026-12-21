@@ -27,6 +27,9 @@ target_include_directories(consolemode_pacer PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Drivers/include
 )
 target_link_libraries(consolemode_pacer PUBLIC Threads::Threads)
+if(MSVC)
+    target_compile_options(consolemode_pacer PRIVATE /W4 /sdl /guard:cf)
+endif()
 
 if(WIN32)
     include(FetchContent)
@@ -131,6 +134,10 @@ if(WIN32)
         winmm
         user32
     )
+    if(MSVC)
+        target_compile_options(ConsoleModeProHook PRIVATE /W4 /sdl /guard:cf)
+        target_link_options(ConsoleModeProHook PRIVATE /GUARD:CF)
+    endif()
 
     add_library(ConsoleModeProDrivers SHARED
         native/ConsoleModePro.Drivers/src/nvapi_vrr_backend.cpp
@@ -160,6 +167,10 @@ if(WIN32)
         ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib
         user32
     )
+    if(MSVC)
+        target_compile_options(ConsoleModeProDrivers PRIVATE /W4 /sdl /guard:cf)
+        target_link_options(ConsoleModeProDrivers PRIVATE /GUARD:CF)
+    endif()
 endif()
 
 include(CTest)

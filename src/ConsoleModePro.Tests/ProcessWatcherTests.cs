@@ -404,7 +404,8 @@ public sealed class ProcessWatcherTests
             {
                 captured = psi;
                 return 4242;
-            });
+            },
+            isReparsePoint: _ => false);
 
         // Direct executable launch sets WorkingDirectory to parent folder
         var directProfile = new GameProfile
@@ -463,6 +464,33 @@ public sealed class ProcessWatcherTests
         GameLaunchResult result = launcher.Launch(profile);
         Assert.False(result.Succeeded);
         Assert.Contains("symlink", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(started);
+    }
+
+    [Fact]
+    public void GameLauncher_Launch_RejectsUncExecutablePath()
+    {
+        bool started = false;
+        var launcher = new GameLauncher(
+            logger: null,
+            fileExists: _ => true,
+            directoryExists: _ => true,
+            processStarter: _ =>
+            {
+                started = true;
+                return 7777;
+            },
+            isReparsePoint: _ => false);
+
+        var profile = new GameProfile
+        {
+            DisplayName = "Remote Share",
+            ExeName = "game.exe",
+            ExePath = @"\\server\share\game.exe"
+        };
+
+        GameLaunchResult result = launcher.Launch(profile);
+        Assert.False(result.Succeeded);
         Assert.False(started);
     }
 }

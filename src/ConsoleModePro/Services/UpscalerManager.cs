@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ConsoleModePro.Models;
 using ConsoleModePro.Services.Interfaces;
@@ -845,7 +846,9 @@ public sealed class UpscalerManager : IUpscalerManager
         }
 
         string exeName = NativeEngineService.NormalizeExeName(profile.ExeName);
-        if (NativeEngineService.CheckProtectedExecutable(exeName))
+        if (NativeEngineService.CheckProtectedExecutable(exeName) ||
+            (!string.IsNullOrWhiteSpace(profile.ExePath) &&
+             NativeEngineService.CheckProtectedExecutable(Path.GetFileName(profile.ExePath))))
         {
             return new UpscalerActionResult(false, $"Blocked: '{exeName}' cannot be modified.");
         }
@@ -1101,7 +1104,11 @@ public sealed class UpscalerManager : IUpscalerManager
         catch (Exception ex)
         {
             List<string> rollbackWarnings = RollbackDeployment(journal);
-            TryDeleteFile(manifestPath + ".tmp");
+            string tmpManifestPath = manifestPath + ".tmp";
+            if (!IsReparsePointOrSymlink(tmpManifestPath))
+            {
+                TryDeleteFile(tmpManifestPath);
+            }
 
             _logger.Error("Upscaler", $"Failed while applying upscaler files for {profile.DisplayName}.", ex);
             string rollbackNote = rollbackWarnings.Count == 0
@@ -1115,6 +1122,14 @@ public sealed class UpscalerManager : IUpscalerManager
     {
         try
         {
+            string exeName = NativeEngineService.NormalizeExeName(profile.ExeName);
+            if (NativeEngineService.CheckProtectedExecutable(exeName) ||
+                (!string.IsNullOrWhiteSpace(profile.ExePath) &&
+                 NativeEngineService.CheckProtectedExecutable(Path.GetFileName(profile.ExePath))))
+            {
+                return new UpscalerActionResult(false, $"Blocked: '{exeName}' cannot be modified.");
+            }
+
             string? gameDir = GetValidGameDirectory(profile);
             if (string.IsNullOrEmpty(gameDir))
             {
@@ -1325,6 +1340,11 @@ public sealed class UpscalerManager : IUpscalerManager
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
             return $"Required {label} file was not found.";
+        }
+
+        if (IsReparsePointOrSymlink(path))
+        {
+            return $"Source {label} file '{Path.GetFileName(path)}' is a symlink or reparse point and cannot be copied.";
         }
 
         try
@@ -1824,14 +1844,34 @@ public sealed class UpscalerManager : IUpscalerManager
     private static void WriteManifestAtomically(string manifestPath, string json)
     {
         string tmpPath = manifestPath + ".tmp";
+        if (IsReparsePointOrSymlink(tmpPath))
+        {
+            throw new IOException($"Blocked unsafe symlink or reparse point at temporary manifest path '{tmpPath}'.");
+        }
+
+        if (File.Exists(tmpPath))
+        {
+            File.Delete(tmpPath);
+        }
+
         try
         {
-            File.WriteAllText(tmpPath, json);
+            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                writer.Write(json);
+                writer.Flush();
+                fs.Flush(flushToDisk: true);
+            }
+
             File.Move(tmpPath, manifestPath, overwrite: true);
         }
         catch
         {
-            TryDeleteFile(tmpPath);
+            if (!IsReparsePointOrSymlink(tmpPath))
+            {
+                TryDeleteFile(tmpPath);
+            }
             throw;
         }
     }

@@ -55,7 +55,7 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 You don't need to install any coding tools, run an installer, or configure extra frame-limiter apps:
 
-1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.5.0-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download.
+1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.6.1-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
    - `Cadence.exe`
    - `ConsoleModePro.Hook.x64.dll`

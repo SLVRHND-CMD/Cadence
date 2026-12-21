@@ -303,22 +303,23 @@ public sealed class GameLauncher : IGameLauncher
 
     private static bool IsAbsolutePath(string path)
     {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            path.StartsWith("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         if (Path.IsPathRooted(path))
         {
             return true;
         }
 
-        // Recognize Windows drive-letter paths (C:\... or C:/...) and UNC paths (\\server\share\...)
-        // consistently even when unit tests execute on Linux.
-        if (path.Length >= 3 &&
-            char.IsAsciiLetter(path[0]) &&
-            path[1] == ':' &&
-            (path[2] == '\\' || path[2] == '/'))
-        {
-            return true;
-        }
-
-        return path.StartsWith(@"\\", StringComparison.Ordinal);
+        // Recognize Windows drive-letter paths (C:\... or C:/...) consistently even when
+        // unit tests execute on Linux. Reject UNC paths (\\server\share\...) to prevent remote binary launch.
+        return path.Length >= 3 &&
+               char.IsAsciiLetter(path[0]) &&
+               path[1] == ':' &&
+               (path[2] == '\\' || path[2] == '/');
     }
 
     private static string GetParentDirectory(string path)

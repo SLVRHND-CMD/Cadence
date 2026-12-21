@@ -78,7 +78,7 @@ public sealed class NativeEngineService : INativeEngineService
     private readonly Func<uint, long, bool> _isProcessAlive;
     private readonly Func<string, bool> _isReparsePoint;
     private readonly Func<string, string?> _computeFileSha256;
-    private readonly bool _requireHookHash;
+    private readonly bool _useCustomHashProvider;
     private readonly HashSet<(uint Pid, long StartTimeUtcTicks)> _injectedProcesses = [];
     private readonly object _sync = new();
 
@@ -134,7 +134,7 @@ public sealed class NativeEngineService : INativeEngineService
         _injectDll = injectDll ?? TryInjectDll;
         _isProcessAlive = isProcessAlive ?? IsProcessAlive;
         _isReparsePoint = isReparsePoint ?? IsReparsePointPath;
-        _requireHookHash = computeFileSha256 is not null;
+        _useCustomHashProvider = computeFileSha256 is not null;
         _computeFileSha256 = computeFileSha256 ?? ComputeFileSha256;
         TryInitializeIpc();
     }
@@ -313,8 +313,14 @@ public sealed class NativeEngineService : INativeEngineService
                     "Refusing to inject hook DLL through a symlink or reparse point.");
             }
 
-            string? currentHash = _computeFileSha256(_hookDllPath);
-            if (_requireHookHash && string.IsNullOrWhiteSpace(currentHash))
+            using FileStream? hookLockStream = _useCustomHashProvider
+                ? null
+                : TryOpenHookReadLockStream(_hookDllPath);
+
+            string? currentHash = _useCustomHashProvider
+                ? _computeFileSha256(_hookDllPath)
+                : (hookLockStream is not null ? ComputeStreamSha256(hookLockStream) : null);
+            if (string.IsNullOrWhiteSpace(currentHash))
             {
                 return new NativeAttachResult(
                     false,
@@ -322,20 +328,17 @@ public sealed class NativeEngineService : INativeEngineService
                     "Could not verify hook DLL integrity hash before injection.");
             }
 
-            if (!string.IsNullOrWhiteSpace(currentHash))
+            if (_verifiedHookDllSha256 is null)
             {
-                if (_verifiedHookDllSha256 is null)
-                {
-                    _verifiedHookDllSha256 = currentHash;
-                }
-                else if (!string.Equals(_verifiedHookDllSha256, currentHash, StringComparison.OrdinalIgnoreCase))
-                {
-                    _logger.Error("NativeEngine", $"Hook DLL hash changed on disk since startup for '{_hookDllPath}'; refusing to inject.");
-                    return new NativeAttachResult(
-                        false,
-                        pid,
-                        "Hook DLL hash changed on disk since startup; refusing to inject.");
-                }
+                _verifiedHookDllSha256 = currentHash;
+            }
+            else if (!string.Equals(_verifiedHookDllSha256, currentHash, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.Error("NativeEngine", $"Hook DLL hash changed on disk since first attach for '{_hookDllPath}'; refusing to inject.");
+                return new NativeAttachResult(
+                    false,
+                    pid,
+                    "Hook DLL hash changed on disk since first attach; refusing to inject.");
             }
 
             WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true, targetSyncInterval: targetSyncInterval, overlayChordPreset: (uint)overlayChordPreset, overlayKeyboardHotkey: (uint)overlayKeyboardHotkey);
@@ -535,16 +538,33 @@ public sealed class NativeEngineService : INativeEngineService
 
         try
         {
-            FileAttributes attrs = File.GetAttributes(path);
-            return (attrs & FileAttributes.ReparsePoint) != 0;
+            string? current = CanonicalizeIfRooted(path);
+            while (!string.IsNullOrWhiteSpace(current))
+            {
+                FileAttributes attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                {
+                    return true;
+                }
+
+                DirectoryInfo? parent = Directory.GetParent(current);
+                if (parent is null || string.Equals(parent.FullName, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                current = parent.FullName;
+            }
+
+            return false;
         }
         catch
         {
-            return false;
+            return true;
         }
     }
 
-    private static string? ComputeFileSha256(string path)
+    private static FileStream? TryOpenHookReadLockStream(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
@@ -553,7 +573,19 @@ public sealed class NativeEngineService : INativeEngineService
 
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ComputeStreamSha256(FileStream stream)
+    {
+        try
+        {
+            stream.Position = 0;
             byte[] hash = SHA256.HashData(stream);
             return Convert.ToHexString(hash);
         }
@@ -561,6 +593,12 @@ public sealed class NativeEngineService : INativeEngineService
         {
             return null;
         }
+    }
+
+    private static string? ComputeFileSha256(string path)
+    {
+        using FileStream? stream = TryOpenHookReadLockStream(path);
+        return stream is not null ? ComputeStreamSha256(stream) : null;
     }
 
     private static string? TryGetProcessImagePath(uint pid)
@@ -721,9 +759,9 @@ public sealed class NativeEngineService : INativeEngineService
         }
 
         string dllFileName = Path.GetFileName(fullDllPath);
-        if (IsModuleLoadedInProcess(pid, dllFileName))
+        if (IsModuleLoadedInProcess(pid, fullDllPath))
         {
-            _logger.Info("NativeEngine", $"Hook DLL '{dllFileName}' is already loaded in PID {pid}; skipping re-injection.");
+            _logger.Info("NativeEngine", $"Hook DLL '{fullDllPath}' is already loaded in PID {pid}; skipping re-injection.");
             return true;
         }
 
@@ -789,7 +827,7 @@ public sealed class NativeEngineService : INativeEngineService
 
             // On x64, GetExitCodeThread truncates 64-bit HMODULEs to 32 bits, so verify module presence
             // via Toolhelp32 snapshot when available (falling back to exit code != 0 only if snapshot fails).
-            if (!IsModuleLoadedInProcess(pid, dllFileName, out bool snapshotSucceeded))
+            if (!IsModuleLoadedInProcess(pid, fullDllPath, out bool snapshotSucceeded))
             {
                 if (snapshotSucceeded || !GetExitCodeThread(hThread, out uint exitCode) || exitCode == 0)
                 {
@@ -850,17 +888,18 @@ public sealed class NativeEngineService : INativeEngineService
         return true;
     }
 
-    private static bool IsModuleLoadedInProcess(uint pid, string moduleFileName) =>
-        IsModuleLoadedInProcess(pid, moduleFileName, out _);
+    private static bool IsModuleLoadedInProcess(uint pid, string expectedFullDllPath) =>
+        IsModuleLoadedInProcess(pid, expectedFullDllPath, out _);
 
-    private static bool IsModuleLoadedInProcess(uint pid, string moduleFileName, out bool snapshotSucceeded)
+    private static bool IsModuleLoadedInProcess(uint pid, string expectedFullDllPath, out bool snapshotSucceeded)
     {
         snapshotSucceeded = false;
-        if (string.IsNullOrWhiteSpace(moduleFileName))
+        if (string.IsNullOrWhiteSpace(expectedFullDllPath))
         {
             return false;
         }
 
+        string canonicalExpected = CanonicalizeIfRooted(expectedFullDllPath);
         nint snapshot = CreateToolhelp32Snapshot(Th32csSnapModule, pid);
         if (snapshot == 0 || snapshot == InvalidHandleValue)
         {
@@ -882,7 +921,8 @@ public sealed class NativeEngineService : INativeEngineService
 
             do
             {
-                if (string.Equals(entry.szModule, moduleFileName, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(entry.szExePath) &&
+                    string.Equals(CanonicalizeIfRooted(entry.szExePath), canonicalExpected, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }

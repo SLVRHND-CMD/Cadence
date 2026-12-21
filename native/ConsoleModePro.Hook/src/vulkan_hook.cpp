@@ -173,14 +173,34 @@ void VulkanOverlayCallback(
         out_config_changed);
 }
 
+thread_local int t_create_swapchain_depth = 0;
+thread_local int t_destroy_swapchain_depth = 0;
+
+struct ScopedCreateSwapchainDepth {
+    int depth_before = 0;
+    ScopedCreateSwapchainDepth() : depth_before(t_create_swapchain_depth++) {}
+    ~ScopedCreateSwapchainDepth() { --t_create_swapchain_depth; }
+};
+
+struct ScopedDestroySwapchainDepth {
+    int depth_before = 0;
+    ScopedDestroySwapchainDepth() : depth_before(t_destroy_swapchain_depth++) {}
+    ~ScopedDestroySwapchainDepth() { --t_destroy_swapchain_depth; }
+};
+
 VkResult HandleVkCreateSwapchain(
     VkDevice device,
     const VkSwapchainCreateInfoKHR* pCreateInfo,
     const VkAllocationCallbacks* pAllocator,
     VkSwapchainKHR* pSwapchain,
     PFN_vkCreateSwapchainKHR orig_fn) {
+    if (orig_fn == nullptr) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    ScopedCreateSwapchainDepth depth_guard;
     const VkResult res = orig_fn(device, pCreateInfo, pAllocator, pSwapchain);
-    if (res != VK_SUCCESS || pCreateInfo == nullptr || pSwapchain == nullptr || *pSwapchain == VK_NULL_HANDLE ||
+    if (depth_guard.depth_before > 0 ||
+        res != VK_SUCCESS || pCreateInfo == nullptr || pSwapchain == nullptr || *pSwapchain == VK_NULL_HANDLE ||
         g_in_internal_vk_create.load(std::memory_order_acquire)) {
         return res;
     }
@@ -236,7 +256,13 @@ void HandleVkDestroySwapchain(
     VkSwapchainKHR swapchain,
     const VkAllocationCallbacks* pAllocator,
     PFN_vkDestroySwapchainKHR orig_fn) {
-    if (swapchain != VK_NULL_HANDLE && !g_in_internal_vk_create.load(std::memory_order_acquire)) {
+    if (orig_fn == nullptr) {
+        return;
+    }
+    ScopedDestroySwapchainDepth depth_guard;
+    if (depth_guard.depth_before == 0 &&
+        swapchain != VK_NULL_HANDLE &&
+        !g_in_internal_vk_create.load(std::memory_order_acquire)) {
         {
             std::lock_guard<std::mutex> lock(g_vk_track_mutex);
             g_swapchains.erase(swapchain);
@@ -251,6 +277,9 @@ VkResult HandleVkQueuePresent(
     VkQueue queue,
     const VkPresentInfoKHR* pPresentInfo,
     PFN_vkQueuePresentKHR orig_fn) {
+    if (orig_fn == nullptr) {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     hook_runtime::ScopedPresentScope scope;
     if (scope.DepthBefore() > 0 ||
         pPresentInfo == nullptr ||
@@ -782,12 +811,17 @@ void ProbeDummyVulkanIcd(HMODULE vulkan_mod, IcdProbeAddresses& out) {
 
     uint32_t phys_count = 0;
     if (raw_enum_phys(dummy_instance, &phys_count, nullptr) == VK_SUCCESS && phys_count > 0) {
-        std::vector<VkPhysicalDevice> phys_devs(phys_count);
-        if (raw_enum_phys(dummy_instance, &phys_count, phys_devs.data()) == VK_SUCCESS || phys_count > 0) {
+        std::vector<VkPhysicalDevice> phys_devs(phys_count, VK_NULL_HANDLE);
+        const VkResult enum_res = raw_enum_phys(dummy_instance, &phys_count, phys_devs.data());
+        if ((enum_res == VK_SUCCESS || enum_res == VK_INCOMPLETE) && phys_count > 0) {
+            const uint32_t clamped_count = std::min(phys_count, static_cast<uint32_t>(phys_devs.size()));
             VkPhysicalDevice chosen_phys = VK_NULL_HANDLE;
             uint32_t chosen_family = 0;
 
-            for (uint32_t p = 0; p < phys_count && chosen_phys == VK_NULL_HANDLE; ++p) {
+            for (uint32_t p = 0; p < clamped_count && chosen_phys == VK_NULL_HANDLE; ++p) {
+                if (phys_devs[p] == VK_NULL_HANDLE) {
+                    continue;
+                }
                 uint32_t q_count = 0;
                 raw_get_qfp(phys_devs[p], &q_count, nullptr);
                 if (q_count == 0) {
@@ -934,6 +968,8 @@ void Shutdown() {
     g_surfaces.clear();
     g_devices.clear();
     g_swapchains.clear();
+    g_device_dispatch.clear();
+    g_queue_to_device.clear();
 }
 
 } // namespace consolemode::vulkan_hook

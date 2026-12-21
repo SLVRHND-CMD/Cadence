@@ -2,26 +2,10 @@
 
 #include <windows.h>
 #include <nvapi.h>
-#include <NvApiDriverSettings.h>
 
 #include <cstring>
 
 namespace consolemode::vrr {
-
-namespace {
-
-struct DrsSessionGuard {
-    NvDRSSessionHandle handle = nullptr;
-
-    ~DrsSessionGuard() {
-        if (handle != nullptr) {
-            NvAPI_DRS_DestroySession(handle);
-            handle = nullptr;
-        }
-    }
-};
-
-} // namespace
 
 NvapiVrrBackend::~NvapiVrrBackend() {
     Shutdown();
@@ -47,8 +31,6 @@ void NvapiVrrBackend::Shutdown() {
         initialized_ = false;
         has_display_id_ = false;
         display_id_ = 0;
-        has_saved_drs_vrr_mode_ = false;
-        saved_drs_vrr_mode_ = 0;
     }
 }
 
@@ -105,82 +87,6 @@ bool NvapiVrrBackend::TrySetAdaptiveSync(bool enabled) {
     return NvAPI_DISP_SetAdaptiveSyncData(display_id_, &data) == NVAPI_OK;
 }
 
-bool NvapiVrrBackend::TryQueryDrsVrrMode(bool& out_enabled) const {
-    if (!initialized_ || !has_display_id_) {
-        return false;
-    }
-
-    DrsSessionGuard session;
-    if (NvAPI_DRS_CreateSession(&session.handle) != NVAPI_OK || session.handle == nullptr) {
-        return false;
-    }
-    if (NvAPI_DRS_LoadSettings(session.handle) != NVAPI_OK) {
-        return false;
-    }
-
-    NvDRSProfileHandle base_profile = nullptr;
-    if (NvAPI_DRS_GetBaseProfile(session.handle, &base_profile) != NVAPI_OK || base_profile == nullptr) {
-        return false;
-    }
-
-    NVDRS_SETTING setting{};
-    setting.version = NVDRS_SETTING_VER;
-    const NvAPI_Status st = NvAPI_DRS_GetSetting(session.handle, base_profile, VRR_MODE_ID, &setting);
-    if (st == NVAPI_OK) {
-        out_enabled = (setting.u32CurrentValue != VRR_MODE_DISABLED);
-        return true;
-    }
-    if (st == NVAPI_SETTING_NOT_FOUND) {
-        out_enabled = true; // Driver default is VRR_MODE_DEFAULT (fullscreen enabled)
-        return true;
-    }
-
-    return false;
-}
-
-bool NvapiVrrBackend::TrySetDrsVrrMode(bool enabled) {
-    if (!initialized_ || !has_display_id_) {
-        return false;
-    }
-
-    DrsSessionGuard session;
-    if (NvAPI_DRS_CreateSession(&session.handle) != NVAPI_OK || session.handle == nullptr) {
-        return false;
-    }
-    if (NvAPI_DRS_LoadSettings(session.handle) != NVAPI_OK) {
-        return false;
-    }
-
-    NvDRSProfileHandle base_profile = nullptr;
-    if (NvAPI_DRS_GetBaseProfile(session.handle, &base_profile) != NVAPI_OK || base_profile == nullptr) {
-        return false;
-    }
-
-    if (!has_saved_drs_vrr_mode_) {
-        NVDRS_SETTING existing{};
-        existing.version = NVDRS_SETTING_VER;
-        if (NvAPI_DRS_GetSetting(session.handle, base_profile, VRR_MODE_ID, &existing) == NVAPI_OK &&
-            existing.u32CurrentValue != VRR_MODE_DISABLED) {
-            saved_drs_vrr_mode_ = existing.u32CurrentValue;
-            has_saved_drs_vrr_mode_ = true;
-        }
-    }
-
-    NVDRS_SETTING setting{};
-    setting.version = NVDRS_SETTING_VER;
-    setting.settingId = VRR_MODE_ID;
-    setting.settingType = NVDRS_DWORD_TYPE;
-    setting.u32CurrentValue = enabled
-        ? (has_saved_drs_vrr_mode_ ? saved_drs_vrr_mode_ : VRR_MODE_FULLSCREEN_ONLY)
-        : VRR_MODE_DISABLED;
-
-    if (NvAPI_DRS_SetSetting(session.handle, base_profile, &setting) != NVAPI_OK) {
-        return false;
-    }
-
-    return NvAPI_DRS_SaveSettings(session.handle) == NVAPI_OK;
-}
-
 bool NvapiVrrBackend::IsSupported() const {
     if (!initialized_) {
         return false;
@@ -210,11 +116,7 @@ bool NvapiVrrBackend::SetEnabled(bool enabled) {
         return false;
     }
 
-    if (TrySetAdaptiveSync(enabled)) {
-        return true;
-    }
-
-    return TrySetDrsVrrMode(enabled);
+    return TrySetAdaptiveSync(enabled);
 }
 
 } // namespace consolemode::vrr

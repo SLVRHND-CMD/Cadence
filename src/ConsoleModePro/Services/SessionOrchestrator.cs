@@ -1050,12 +1050,16 @@ public sealed class SessionOrchestrator : IDisposable
                 else
                 {
                     _activeProfile.TargetFpsMode = TargetFpsMode.Custom;
-                    _activeProfile.CustomTargetFps = Math.Clamp((int)Math.Round(eff), 15, 360);
+                    double clampedEff = double.IsFinite(eff) ? Math.Clamp(eff, 15.0, 360.0) : 60.0;
+                    _activeProfile.CustomTargetFps = (int)Math.Round(clampedEff);
+                    fpsLabel = $"{_activeProfile.CustomTargetFps} FPS";
+                    goto DoneFpsLabel;
                 }
 
                 fpsLabel = over.TargetFps.Denominator == 1
                     ? $"{over.TargetFps.Numerator} FPS"
                     : $"{eff:0.00} FPS";
+                DoneFpsLabel: ;
             }
 
             _effectiveRuntimeFpsMode = _activeProfile.TargetFpsMode;

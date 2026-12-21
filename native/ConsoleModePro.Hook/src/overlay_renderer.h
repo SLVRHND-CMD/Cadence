@@ -42,6 +42,7 @@ struct VulkanOverlayFrameContext {
 };
 
 void OnBeforeResizeBuffers(IDXGISwapChain* swap_chain);
+void OnDx12CommandQueueDestroying(void* queue_ptr);
 void RenderFrame(
     IDXGISwapChain* swap_chain,
     ipc::GraphicsApi api,

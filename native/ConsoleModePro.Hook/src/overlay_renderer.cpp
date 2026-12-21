@@ -1651,6 +1651,17 @@ void OnBeforeResizeBuffers(IDXGISwapChain*) {
     }
 }
 
+void OnDx12CommandQueueDestroying(void* queue_ptr) {
+    if (queue_ptr == nullptr) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_overlay_mutex);
+    if (g_backend == BackendKind::Dx12 && g_dx12_active_queue == queue_ptr) {
+        WaitForDx12Fence(g_dx12_fence_last_value);
+        CleanupBackendLocked();
+    }
+}
+
 void RenderFrame(
     IDXGISwapChain* swap_chain,
     ipc::GraphicsApi api,
@@ -1759,7 +1770,7 @@ void RenderFrame(
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
         g_dx12_cmd_list->ResourceBarrier(1, &barrier);
 
-        if (SUCCEEDED(g_dx12_cmd_list->Close())) {
+        if (g_dx12_active_queue != nullptr && SUCCEEDED(g_dx12_cmd_list->Close())) {
             ID3D12CommandList* cmd_lists[] = { g_dx12_cmd_list };
             {
                 dxgi_hook::ScopedInternalDx12ExecuteGuard exec_guard;

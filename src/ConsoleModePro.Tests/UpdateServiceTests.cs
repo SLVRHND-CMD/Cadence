@@ -220,4 +220,38 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.False(zipSlip.Succeeded);
         Assert.Contains("unsafe", zipSlip.Message, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ResolveValidatedCleanupRoot_HandlesNestedStagingAndRejectsOutsideTemp()
+    {
+        string fakeTemp = Path.Combine(Path.GetTempPath(), "cadence-test-root-" + Guid.NewGuid().ToString("N"));
+        string updateRoot = Path.Combine(fakeTemp, "cadence-update-abc123");
+        string nestedStaging = Path.Combine(updateRoot, "payload", "Cadence-v1.6.1");
+
+        Assert.Equal(updateRoot, UpdateService.ResolveValidatedCleanupRoot(nestedStaging, fakeTemp));
+        Assert.Null(UpdateService.ResolveValidatedCleanupRoot(Path.Combine(fakeTemp, "other-folder", "sub"), fakeTemp));
+        Assert.Null(UpdateService.ResolveValidatedCleanupRoot(Path.Combine(Path.GetTempPath(), "unrelated-dir"), fakeTemp));
+    }
+
+    [Fact]
+    public void BuildUpdaterScript_StagesRecursivelyToNewWithOldRollbackAndValidatedCleanup()
+    {
+        string staging = Path.Combine(Path.GetTempPath(), "cadence-update-test", "payload");
+        string install = Path.Combine(Path.GetTempPath(), "cadence-install-test");
+        string cleanupRoot = Path.Combine(Path.GetTempPath(), "cadence-update-test");
+
+        string script = UpdateService.BuildUpdaterScript(
+            staging,
+            install,
+            Path.Combine(install, "Cadence.exe"),
+            string.Empty,
+            1234,
+            cleanupRoot);
+
+        Assert.Contains("-Recurse", script, StringComparison.Ordinal);
+        Assert.Contains(".new", script, StringComparison.Ordinal);
+        Assert.Contains(".old", script, StringComparison.Ordinal);
+        Assert.Contains("catch {", script, StringComparison.Ordinal);
+        Assert.Contains(cleanupRoot, script, StringComparison.Ordinal);
+    }
 }

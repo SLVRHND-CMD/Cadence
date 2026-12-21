@@ -7,18 +7,18 @@
     <Color x:Key="BgSidebarColor">#20252C</Color>
     <Color x:Key="BgCardColor">#242A32</Color>
     <Color x:Key="BgInputColor">#14181E</Color>
-    <Color x:Key="BorderSubtleColor">#3A434F</Color>
-    <Color x:Key="BorderHighlightColor">#4B5666</Color>
+    <Color x:Key="BorderSubtleColor">#707C8C</Color>
+    <Color x:Key="BorderHighlightColor">#8390A2</Color>
     <Color x:Key="TitleBarStartColor">#264654</Color>
     <Color x:Key="TitleBarEndColor">#1B2D36</Color>
     <Color x:Key="AccentColor">#4CC9D8</Color>
     <Color x:Key="AccentHoverColor">#38B2C2</Color>
     <Color x:Key="SuccessColor">#22C58B</Color>
     <Color x:Key="WarningColor">#EAB308</Color>
-    <Color x:Key="DangerColor">#E05252</Color>
+    <Color x:Key="DangerColor">#E46A6A</Color>
     <Color x:Key="TextPrimaryColor">#EDF1F5</Color>
     <Color x:Key="TextSecondaryColor">#A2AEBC</Color>
-    <Color x:Key="TextMutedColor">#73808F</Color>
+    <Color x:Key="TextMutedColor">#87929F</Color>
 
     <SolidColorBrush x:Key="BgWindowBrush" Color="{StaticResource BgWindowColor}" />
     <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebarColor}" />
@@ -151,7 +151,8 @@
                             <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentHoverBrush}" />
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="#9BE7F0" />
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="#0E171D" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45" />
@@ -304,7 +305,8 @@
                                 <Condition Property="IsChecked" Value="True" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="Track" Property="BorderBrush" Value="#9BE7F0" />
+                            <Setter TargetName="Track" Property="BorderBrush" Value="#0E171D" />
+                            <Setter TargetName="Track" Property="BorderThickness" Value="2" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45" />
@@ -437,14 +439,15 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="TabBorder" Property="Background" Value="{StaticResource AccentBrush}" />
                             <Setter TargetName="TabBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                            <Setter Property="Foreground" Value="#FFFFFF" />
+                            <Setter Property="Foreground" Value="#0E171D" />
                         </Trigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="IsChecked" Value="True" />
                                 <Condition Property="IsKeyboardFocused" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="#9BE7F0" />
+                            <Setter TargetName="TabBorder" Property="BorderBrush" Value="#0E171D" />
+                            <Setter TargetName="TabBorder" Property="BorderThickness" Value="2" />
                         </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

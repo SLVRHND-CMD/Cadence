@@ -105,7 +105,9 @@ public sealed class NativeEngineServiceTests
                 error = "Simulated OpenProcess failure";
                 return false;
             },
-            isProcessAlive: (_, _) => true);
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
 
         NativeAttachResult result = service.AttachAndConfigure(
             "test_game.exe",
@@ -138,7 +140,9 @@ public sealed class NativeEngineServiceTests
                 error = string.Empty;
                 return true;
             },
-            isProcessAlive: (_, _) => true);
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
 
         NativeAttachResult attach = service.AttachAndConfigure(
             "RDR2.exe",
@@ -182,7 +186,9 @@ public sealed class NativeEngineServiceTests
             fileExists: _ => true,
             findProcessIdentity: _ => (5555u, 1111L),
             injectDll: (uint _, string _, out string err) => { err = ""; return true; },
-            isProcessAlive: (_, _) => true);
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
 
         Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(40, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
 
@@ -260,7 +266,9 @@ public sealed class NativeEngineServiceTests
             fileExists: _ => true,
             findProcessIdentity: _ => (8888u, 2222L),
             injectDll: (uint _, string _, out string err) => { err = ""; return true; },
-            isProcessAlive: (_, _) => true);
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
 
         Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
 
@@ -282,6 +290,33 @@ public sealed class NativeEngineServiceTests
         Assert.NotNull(status.LatestOverlayOverride);
         Assert.Equal(NativePacingMode.HybridWait, status.LatestOverlayOverride!.PacingMode);
         Assert.Equal(NativeOverlayHudMode.Mini, status.LatestOverlayOverride.HudMode);
+    }
+
+    [Fact]
+    public void AttachAndConfigure_FailsClosedWhenHookHashUnavailable()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        int injectCount = 0;
+        using var service = new NativeEngineService(
+            logger: null,
+            hookDllPath: @"C:\App\DoesNotExist.Hook.x64.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (1234u, 555L),
+            injectDll: (uint _, string _, out string err) => { injectCount++; err = ""; return true; },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: null);
+
+        NativeAttachResult result = service.AttachAndConfigure(
+            "game.exe",
+            new RationalFps(60, 1),
+            NativePacingMode.HybridWait,
+            NativeFeatureFlags.EnableOverlay);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("integrity hash", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, injectCount);
     }
 
     [Fact]
@@ -391,7 +426,9 @@ public sealed class NativeEngineServiceTests
             fileExists: _ => true,
             findProcessIdentity: _ => (7777u, 999L),
             injectDll: (uint _, string _, out string error) => { error = string.Empty; return true; },
-            isProcessAlive: (_, _) => true);
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
 
         Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.EnableOverlay).Succeeded);
         Assert.Equal(0u, ipcStore.Current.ConfigSequence % 2u);
@@ -426,7 +463,8 @@ public sealed class NativeEngineServiceTests
             findProcessIdentity: _ => (7777u, 100L),
             injectDll: (uint _, string _, out string err) => { err = string.Empty; return true; },
             isProcessAlive: (_, _) => true,
-            isReparsePoint: _ => false);
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
 
         NativeFeatureFlags expectedFlags = NativeFeatureFlags.FlagGpuFencePacing |
                                            NativeFeatureFlags.FlagVrrMode |
