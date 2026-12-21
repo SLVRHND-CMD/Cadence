@@ -100,6 +100,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
         const uint32_t pacing_mode = block_->pacing_mode;
         const uint32_t flags = block_->flags;
         const uint32_t target_sync_interval = block_->target_sync_interval;
+        const uint32_t overlay_chord_preset = block_->overlay_chord_preset;
 
         std::atomic_thread_fence(std::memory_order_acquire);
         const uint32_t seq2 = seq_ref.load(std::memory_order_acquire);
@@ -112,6 +113,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
                 snapshot.pacing_mode = static_cast<ipc::PacingMode>(pacing_mode);
                 snapshot.flags = flags;
                 snapshot.target_sync_interval = target_sync_interval;
+                snapshot.overlay_chord_preset = overlay_chord_preset;
             }
             return snapshot;
         }

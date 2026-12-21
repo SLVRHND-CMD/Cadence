@@ -48,6 +48,8 @@ bool WantGpuFencePacing();
 bool WantVrrMode();
 bool WantFrameGenAware();
 uint32_t TargetSyncInterval();
+uint32_t OverlayChordPreset();
+bool UsePlayStationGlyphs();
 
 bool ShouldSkipPresentForFrameGen();
 bool UsePipelinedGpuSync();

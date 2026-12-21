@@ -15,6 +15,7 @@ struct HookConfigSnapshot {
     ipc::PacingMode pacing_mode = ipc::PacingMode::HybridWait;
     uint32_t flags = ipc::FlagNone;
     uint32_t target_sync_interval = 0;
+    uint32_t overlay_chord_preset = 0;
     bool applies_to_this_process = false;
 };
 
