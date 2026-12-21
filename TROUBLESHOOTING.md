@@ -1,0 +1,83 @@
+# Cadence Troubleshooting Guide
+
+Common fixes and diagnostic steps for **Cadence** *(formerly ConsoleMode Pro)*. For setup basics, see [README.md](./README.md).
+
+---
+
+## 1. In-Game Overlay Doesn't Appear
+
+1. **Check the HUD toggle & global switch:**
+   - Press **`Alt + O`** in-game to make sure the FPS bar wasn't toggled off.
+   - Open **Advanced Settings → App Settings** and confirm **Enable in-game overlay for all games** is checked.
+   - Confirm the per-game overlay style under **Advanced Settings → Display & Sync** is not set to **Hidden**.
+2. **Controller shortcut doesn't open the Quick Menu:**
+   - On Windows, the **Guide** button often opens Xbox Game Bar before Cadence sees it. Use **`LB + RB + View`** instead, or switch to one of the other **5 overlay menu chord presets** under **Advanced Settings → App Settings**.
+   - On keyboard, press **`Alt + Insert`**.
+3. **Overlay missing in Vulkan, OpenGL, DX11, or DX12 games:**
+   - Confirm the game shows as **attached** in Cadence's Control Center status / **Recent Activity** log.
+   - Try switching the game between **Borderless Fullscreen** and **Exclusive Fullscreen** (some drivers and Vulkan swapchains behave differently on resize or Alt-Tab).
+   - Temporarily close or disable conflicting overlays/hooks (e.g., **RTSS**, **MSI Afterburner**, **Special K**, or recording hooks) that may intercept the same swapchain.
+4. **Still hidden in a Vulkan game:**
+   - Keep `ConsoleModePro.Hook.x64.dll` and `ConsoleModePro.Drivers.x64.dll` in the exact same folder as `Cadence.exe`, and check `%AppData%\ConsoleModePro\logs\` for the latest session log.
+
+---
+
+## 2. Game Crashes on Launch or Won't Attach
+
+1. **Verify anti-cheat compatibility:**
+   - Cadence injects a native graphics hook DLL and is designed **only for single-player / offline games without anti-cheat**. Do **not** use it with online multiplayer games protected by Vanguard, Easy Anti-Cheat, BattlEye, or Ricochet.
+   - Even if no anti-cheat warning appears, some single-player games ship with always-on anti-cheat or aggressive integrity checks.
+2. **Check Antivirus / Windows Defender exclusions:**
+   - If your antivirus quarantined `ConsoleModePro.Hook.x64.dll` or `ConsoleModePro.Drivers.x64.dll`, restore it and verify all three release files sit together in the same folder. Add an exclusion for your Cadence folder only if you verified the release against `SHA256SUMS.txt`.
+3. **Elevation (Run as Administrator):**
+   - Normally you should **not** run Cadence as Administrator. Only right-click and choose **Run as administrator** if the target game itself runs elevated (otherwise Windows blocks attachment).
+4. **Launcher stubs & splash screens:**
+   - If a game starts through a launcher stub or splash screen, use **▶ Launch Game** (or wait for the actual game window to open and click **Apply Now**). Check the game's executable path under **Advanced Settings** to make sure it points to the real game binary (e.g., `*-Win64-Shipping.exe` for Unreal Engine games).
+
+---
+
+## 3. Windows SmartScreen or "Unrecognized App" Warning
+
+Because Cadence is a free open-source tool without a paid code-signing certificate, Windows SmartScreen can flag a newly published release.
+
+1. Download **only** from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) along with `SHA256SUMS.txt`.
+2. Verify the ZIP checksum in PowerShell:
+   ```powershell
+   Get-FileHash Cadence-v1.3.1-win-x64.zip -Algorithm SHA256
+   ```
+   *(Replace the filename with the version you downloaded and compare against `SHA256SUMS.txt`.)*
+3. If the hash matches, click **More info → Run anyway** on the SmartScreen prompt and keep all extracted files together in a normal folder (avoid running directly from inside the `.zip`).
+
+---
+
+## 4. Refresh Rate, HDR, or Audio Didn't Restore
+
+Cadence writes `%AppData%\ConsoleModePro\recovery.json` atomically before changing your display refresh rate, primary monitor, HDR state, audio output, or VRR setting.
+
+- **After a game crash or app crash:** Re-open **Cadence**. Startup recovery reads `recovery.json` and automatically restores your previous settings in reverse order.
+- **After a Windows reboot:** Cadence restores persistent **Audio**, **HDR**, and **VRR** states, and intentionally skips transient refresh-rate and primary-display switches to avoid applying stale display modes from a previous boot.
+- **After unplugging a TV or second monitor:** If the original display identity no longer matches, Cadence safely skips applying a mismatched refresh rate and clears the stale recovery entry so you aren't stuck on an invalid mode.
+- **Manual fallback:** You can always reset your refresh rate, primary display, HDR toggle, and default audio device directly in **Windows Settings → System → Display / Sound**.
+
+---
+
+## 5. OptiScaler / AMD FSR 4 Stopped Working After a Game Update
+
+Updating `Cadence.exe` never deletes or modifies files inside your game folders. If OptiScaler or FSR 4 stops loading, a **game update** or **Steam "Verify integrity of game files"** likely overwrote `dxgi.dll` or `amd_fidelityfx_upscaler_dx12.dll`.
+
+1. Open the game profile in Cadence and expand **AMD FSR 4 & Upscaler Boost**.
+2. Click **Verify Files** to compare installed files against their saved fingerprints.
+3. Click **Repair / Re-apply Files** — Cadence restores the missing/overwritten DLLs while preserving your personal tweaks inside `OptiScaler.ini`.
+4. To remove OptiScaler/FSR 4 completely from a game folder, click **Restore Original Files** (restores the `.cmpro.orig` backups).
+
+---
+
+## 6. Reporting an Issue
+
+When opening a bug report or asking for help:
+
+1. **Export a Stability Guard report:** Click **Export Report…** to save a self-contained dark **`.html`** report (or `.md` / `.txt`).
+   - Reports do **not** include personal file paths, Windows usernames, or machine names.
+   - Review the **Top Background Process** field before posting publicly if you prefer to omit running app names.
+2. **Locate diagnostic logs:** Click **Advanced Settings → App Settings → Open Logs Folder** (or open `%AppData%\ConsoleModePro\logs\`). Logs rotate automatically every 7 days.
+3. Include your **Cadence version**, **Windows version**, **GPU vendor/driver**, **graphics API** (DX11/DX12/Vulkan/OpenGL), **display mode & refresh rate**, and whether VRR/HDR was active.

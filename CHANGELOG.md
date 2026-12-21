@@ -2,6 +2,36 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.3.1] - 2026-12-21
+
+*(Patch release — [Full release notes](./docs/release-notes/v1.3.1.md))*
+
+### Fixes
+- **In-App Updater Button Now Enables Immediately:** Fixed `CheckForUpdatesAsync` refreshing the update banner while `_updateBusy` was still `true`, so **Install & Restart** is clickable immediately once an update check completes without minimizing to tray first.
+
+---
+
+## [v1.3.0] - 2026-12-21
+
+*(Console Motion, Couch PC & Multi-Storefront Update — [Full release notes](./docs/release-notes/v1.3.0.md))*
+
+### Console Motion & VRR Pacing Engine
+- **GPU-Fence Pacing, Custom FPS & Exact Fixed-Hz Sync:** Improved frame-pacing smoothness across 30, 40, and Custom FPS targets (including 45 FPS) with DXGI `SyncInterval` matching on Fixed-Hz displays and VRR LFC ceiling alignment (e.g., picking 120 Hz or 180 Hz when available for sub-48 FPS targets).
+- **VRR-Safe Cap & Frame Gen Coordination:** Added one-click VRR-Safe Cap and Frame Generation coordination flags, plus live scanout jitter, judder count, and GPU wait telemetry.
+- **Smarter Stability Guard:** Added shader-compilation and traversal spike filtering to prevent premature auto-tier step-downs, paired with hysteresis step-up cooldowns.
+
+### Couch PC Experience
+- **Multi-Monitor / TV & Audio Output Targeting:** Added per-game target display selection (with optional temporary primary-monitor switching) and default Windows audio output endpoint targeting, applied in staged order and restored in reverse order.
+- **Per-Game Windows HDR Auto-Toggle:** Added `Unchanged`, `Force On`, and `Force Off` HDR control via Win32 DisplayConfig Advanced Color (automatically skipped on SDR displays).
+- **Crash & Reboot Safe Recovery:** Failed launches, cancellations, and hook-attach failures roll back staged display, HDR, and audio changes; after a reboot, persistent Audio, HDR, and VRR states restore while skipping transient refresh-rate and primary-display switches.
+- **Controller-First UI & PlayStation Glyphs:** Added XInput navigation to the main Cadence launcher, live Xbox / PlayStation (DualSense) glyph switching, and 5 customizable overlay menu chord presets.
+
+### Multi-Storefront Discovery & HTML Reports
+- **5-Storefront Auto-Discovery:** Expanded **Add Game** scanning to **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / PC Game Pass**, and **Playnite** (with Steam winning on duplicates).
+- **Self-Contained HTML Session Reports:** Export Stability Guard diagnostics as a dark offline `.html` report with inline SVG progress bars, KPI cards, and system telemetry (Markdown and text exports remain available).
+
+---
+
 ## [v1.2.0] - 2026-12-20
 
 ### Rebrand, Retro Theme & Icon

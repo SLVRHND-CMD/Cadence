@@ -1,4 +1,4 @@
-# ConsoleMode Pro Workspace Rules
+# Cadence Workspace Rules (formerly ConsoleMode Pro)
 
 ## Safety & Hardware Guardrails
 - Never change live monitor refresh rates (`ChangeDisplaySettingsExW`) or inject DLLs into live system/user processes during builds or automated tests without explicit user approval.
