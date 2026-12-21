@@ -305,6 +305,18 @@ bool PollKeyboardHotkey() {
     return key_down;
 }
 
+const char* OverlayKeyboardHotkeyLabel(uint32_t raw_hotkey) {
+    switch (static_cast<ipc::OverlayKeyboardHotkey>(raw_hotkey)) {
+        case ipc::OverlayKeyboardHotkey::AltEnd:
+            return "Alt+End";
+        case ipc::OverlayKeyboardHotkey::AltF8:
+            return "Alt+F8";
+        case ipc::OverlayKeyboardHotkey::AltC:
+        default:
+            return "Alt+C";
+    }
+}
+
 bool PollHudToggleHotkey() {
     const HWND fg = GetForegroundWindow();
     if (fg == nullptr) {
@@ -1217,8 +1229,9 @@ void DrawOverlayUi(
 
         const bool ps_glyphs = hook_runtime::UsePlayStationGlyphs();
         const char* chord_label = OverlayChordLabel(hook_runtime::OverlayChordPreset(), ps_glyphs);
+        const char* hotkey_label = OverlayKeyboardHotkeyLabel(hook_runtime::OverlayKeyboardHotkey());
         char menu_title[96]{};
-        std::snprintf(menu_title, sizeof(menu_title), "Cadence  [%s | Alt+Ins]###CadenceMenu", chord_label);
+        std::snprintf(menu_title, sizeof(menu_title), "Cadence  [%s | %s]###CadenceMenu", chord_label, hotkey_label);
         if (ImGui::Begin(menu_title, nullptr, kMenuFlags)) {
             ImGui::Text("API: %s   |   %.1f FPS   |   %.2f ms", ApiDisplayName(api), live_fps, live_ms);
             ImGui::Text("Avg: %.2f ms   P99: %.2f ms   Max: %.2f ms",
