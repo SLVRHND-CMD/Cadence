@@ -1229,4 +1229,316 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(new RationalFps(116, 1), vrrEngine.AttachCalls[^1].Fps);
         Assert.Equal(0u, vrrEngine.LastAttachSyncInterval);
     }
+
+    private sealed class CouchDisplayService : IDisplayService
+    {
+        public List<string> Events { get; } = [];
+        public List<DisplayInfo> Displays { get; set; } = [];
+        public Dictionary<string, DisplayCapabilities> CapsByDevice { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, bool?> HdrByDevice { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string PrimaryDevice { get; set; } = @"\\.\DISPLAY1";
+
+        public DisplayCapabilities GetPrimaryDisplayCapabilities() =>
+            CapsByDevice.TryGetValue(PrimaryDevice, out DisplayCapabilities? caps)
+                ? caps
+                : new DisplayCapabilities { DeviceName = PrimaryDevice, CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+
+        public IReadOnlyList<DisplayInfo> GetAvailableDisplays() => Displays;
+
+        public DisplayCapabilities GetDisplayCapabilities(string? deviceName)
+        {
+            string key = string.IsNullOrWhiteSpace(deviceName) ? PrimaryDevice : deviceName;
+            return CapsByDevice.TryGetValue(key, out DisplayCapabilities? caps) ? caps : GetPrimaryDisplayCapabilities();
+        }
+
+        public bool SetRefreshRate(int refreshRateHz) => SetRefreshRate(PrimaryDevice, refreshRateHz);
+
+        public bool SetRefreshRate(string? deviceName, int refreshRateHz)
+        {
+            string key = string.IsNullOrWhiteSpace(deviceName) ? PrimaryDevice : deviceName;
+            Events.Add($"Hz:{key}:{refreshRateHz}");
+            return true;
+        }
+
+        public bool SetPrimaryDisplay(string deviceName)
+        {
+            Events.Add($"Primary:{deviceName}");
+            PrimaryDevice = deviceName;
+            return true;
+        }
+
+        public bool? GetHdrEnabled(string? deviceName)
+        {
+            string key = string.IsNullOrWhiteSpace(deviceName) ? PrimaryDevice : deviceName;
+            return HdrByDevice.TryGetValue(key, out bool? val) ? val : null;
+        }
+
+        public bool SetHdrEnabled(string? deviceName, bool enabled)
+        {
+            string key = string.IsNullOrWhiteSpace(deviceName) ? PrimaryDevice : deviceName;
+            Events.Add($"Hdr:{key}:{enabled}");
+            HdrByDevice[key] = enabled;
+            return true;
+        }
+    }
+
+    private sealed class FakeAudioService(List<string> events) : IAudioEndpointService
+    {
+        public List<AudioEndpointInfo> Devices { get; set; } =
+        [
+            new("audio-desk", "Desk Speakers", true),
+            new("audio-tv", "Living Room TV", false)
+        ];
+        public string DefaultId { get; set; } = "audio-desk";
+
+        public IReadOnlyList<AudioEndpointInfo> GetOutputDevices() => Devices;
+        public string? GetDefaultOutputDeviceId() => DefaultId;
+
+        public bool SetDefaultOutputDevice(string deviceId)
+        {
+            events.Add($"Audio:{deviceId}");
+            DefaultId = deviceId;
+            return true;
+        }
+    }
+
+    private sealed class FailingLauncher : IGameLauncher
+    {
+        public GameLaunchResult Launch(GameProfile profile) => new(false, 0, "Simulated launch failure");
+        public bool IsProcessRunning(string exeName) => false;
+    }
+
+    [Fact]
+    public void ActivateProfile_DisconnectedTargetDisplay_FallsBackToPrimaryWithoutPrimarySwitch()
+    {
+        // Review Focus #1
+        var display = new CouchDisplayService
+        {
+            Displays = [new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false)]
+        };
+        var engine = new FakeNativeEngine();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Missing TV Test",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = true
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.DoesNotContain(display.Events, e => e.StartsWith("Primary:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LaunchAndActivate_WhenLaunchFails_StagesBeforeLaunchAndRollsBackInReverseOrder()
+    {
+        // Review Focus #2
+        var display = new CouchDisplayService
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "OLED TV", false, 3840, 2160, 144, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY1"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY1", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY2", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.HdrByDevice[@"\\.\DISPLAY2"] = false;
+
+        var audio = new FakeAudioService(display.Events);
+        var store = new InMemoryConfigStore();
+        var engine = new FakeNativeEngine();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store,
+            audioService: audio);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = true,
+            HdrMode = ProfileHdrMode.ForceOn,
+            TargetAudioDeviceId = "audio-tv"
+        };
+
+        bool ok = await orch.LaunchAndActivateAsync(profile, new FailingLauncher(), TimeSpan.FromSeconds(1));
+        Assert.False(ok);
+        Assert.Null(store.Recovery);
+        Assert.Equal(
+            [
+                @"Primary:\\.\DISPLAY2",
+                @"Hz:\\.\DISPLAY2:120",
+                @"Hdr:\\.\DISPLAY2:True",
+                "Audio:audio-tv",
+                "Audio:audio-desk",
+                @"Hdr:\\.\DISPLAY2:False",
+                @"Hz:\\.\DISPLAY2:144",
+                @"Primary:\\.\DISPLAY1"
+            ],
+            display.Events);
+    }
+
+    [Fact]
+    public void ActivateProfile_WhenAttachFails_RollsBackAllStagedEnvironmentChanges()
+    {
+        // Review Focus #3
+        var display = new CouchDisplayService
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "OLED TV", false, 3840, 2160, 144, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY2", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.HdrByDevice[@"\\.\DISPLAY2"] = false;
+        var audio = new FakeAudioService(display.Events);
+        var store = new InMemoryConfigStore();
+        var engine = new FakeNativeEngine { ShouldFailAttach = true };
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store,
+            audioService: audio);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = true,
+            HdrMode = ProfileHdrMode.ForceOn,
+            TargetAudioDeviceId = "audio-tv"
+        };
+
+        Assert.False(orch.ActivateProfile(profile, isManual: true));
+        Assert.Equal(SessionState.Idle, orch.State);
+        Assert.Null(store.Recovery);
+        Assert.Equal(@"\\.\DISPLAY1", display.PrimaryDevice);
+        Assert.False(display.HdrByDevice[@"\\.\DISPLAY2"]);
+        Assert.Equal("audio-desk", audio.DefaultId);
+    }
+
+    [Fact]
+    public void ActivateProfile_HdrForceOnOnSdrDisplay_SkipsHdrToggleCleanly()
+    {
+        // Review Focus #4
+        var display = new CouchDisplayService
+        {
+            Displays = [new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p SDR", true, 1920, 1080, 144, false, false)]
+        };
+        display.HdrByDevice[@"\\.\DISPLAY1"] = null;
+        var store = new InMemoryConfigStore();
+        using var orch = new SessionOrchestrator(
+            display,
+            new FakeNativeEngine(),
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store);
+
+        var profile = new GameProfile
+        {
+            ExeName = "sdrgame.exe",
+            DisplayName = "SDR Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            HdrMode = ProfileHdrMode.ForceOn
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.DoesNotContain(display.Events, e => e.StartsWith("Hdr:", StringComparison.Ordinal));
+        Assert.False(store.Recovery?.HdrWasChanged);
+    }
+
+    [Fact]
+    public void RecoverIfNeeded_PreviousBoot_RestoresAudioAndHdrButSkipsHzAndPrimary()
+    {
+        var display = new CouchDisplayService();
+        var audio = new FakeAudioService(display.Events) { DefaultId = "audio-tv" };
+        var savedBoot = new DateTime(2026, 12, 20, 1, 0, 0, DateTimeKind.Utc);
+        var currentBoot = savedBoot.AddHours(2);
+        var store = new InMemoryConfigStore
+        {
+            Recovery = new RecoveryState
+            {
+                ActiveExeName = "tvgame.exe",
+                BootTimestampUtc = savedBoot,
+                DisplayDeviceName = @"\\.\DISPLAY2",
+                RefreshRateWasChanged = true,
+                OriginalRefreshRateHz = 144,
+                PrimaryDisplayWasChanged = true,
+                OriginalPrimaryDisplayDeviceName = @"\\.\DISPLAY1",
+                HdrWasChanged = true,
+                HdrDisplayDeviceName = @"\\.\DISPLAY2",
+                OriginalHdrEnabled = false,
+                AudioDeviceWasChanged = true,
+                OriginalAudioDeviceId = "audio-desk"
+            }
+        };
+
+        using var orch = new SessionOrchestrator(
+            display,
+            new FakeNativeEngine(),
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store,
+            bootTimestampProvider: () => currentBoot,
+            audioService: audio);
+
+        orch.RecoverIfNeeded();
+        Assert.Equal(["Audio:audio-desk", @"Hdr:\\.\DISPLAY2:False"], display.Events);
+        Assert.Null(store.Recovery);
+    }
+
+    [Fact]
+    public void RefreshActiveGlobalSettings_PushesPlayStationGlyphsAndOverlayChordLive()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine();
+        var store = new InMemoryConfigStore();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store);
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Live Glyphs",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.False(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagPlayStationGlyphs));
+        Assert.Equal(OverlayChordPreset.Default, engine.LastAttachChordPreset);
+
+        store.Config.Global.ControllerGlyphs = ControllerGlyphStyle.PlayStation;
+        store.Config.Global.OverlayChordPreset = OverlayChordPreset.TriggerBack;
+        Assert.True(orch.RefreshActiveGlobalSettings());
+        Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagPlayStationGlyphs));
+        Assert.Equal(OverlayChordPreset.TriggerBack, engine.LastUpdateChordPreset);
+    }
 }
