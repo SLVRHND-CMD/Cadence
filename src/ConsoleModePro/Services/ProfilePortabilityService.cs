@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ConsoleModePro.Models;
@@ -13,17 +14,21 @@ public sealed record ProfileImportResult(
 
 public sealed class ProfileExportBundle
 {
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = ProfilePortabilityService.CurrentSchemaVersion;
     public DateTime ExportedAtUtc { get; set; } = DateTime.UtcNow;
     public List<GameProfile> Profiles { get; set; } = [];
 }
 
 /// <summary>
-/// Exports and imports portable game profiles as JSON while stripping machine-local paths/device IDs
-/// and rejecting protected Windows/system executables.
+/// Exports and imports portable game profiles as JSON while stripping machine-local paths/device IDs,
+/// enforcing schema version and safety limits, deduplicating entries, and rejecting protected executables.
 /// </summary>
 public static class ProfilePortabilityService
 {
+    public const int CurrentSchemaVersion = 1;
+    public const int MaxImportBytes = 5 * 1024 * 1024;
+    public const int MaxImportProfiles = 500;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -34,7 +39,7 @@ public static class ProfilePortabilityService
     {
         var bundle = new ProfileExportBundle
         {
-            SchemaVersion = 1,
+            SchemaVersion = CurrentSchemaVersion,
             ExportedAtUtc = DateTime.UtcNow,
             Profiles = profiles
                 .Where(p => p is not null)
@@ -52,9 +57,20 @@ public static class ProfilePortabilityService
             return new ProfileImportResult(0, 0, 0, ["Import file is empty."]);
         }
 
-        List<GameProfile> incoming = ParseIncomingProfiles(json);
-        int imported = 0;
-        int updated = 0;
+        if (Encoding.UTF8.GetByteCount(json) > MaxImportBytes)
+        {
+            throw new InvalidDataException($"Import file exceeds the {MaxImportBytes / (1024 * 1024)} MB safety limit.");
+        }
+
+        List<GameProfile?> incoming = ParseIncomingProfiles(json);
+        if (incoming.Count > MaxImportProfiles)
+        {
+            throw new InvalidDataException($"Import file contains {incoming.Count} profiles, exceeding the {MaxImportProfiles}-profile safety limit.");
+        }
+
+        // Stage validated operations first so targetProfiles is never partially mutated if parsing/validation fails.
+        List<(GameProfile? Existing, GameProfile Sanitized)> staged = [];
+        HashSet<string> seenExecutables = new(StringComparer.OrdinalIgnoreCase);
         int skipped = 0;
         List<string> warnings = [];
 
@@ -81,6 +97,13 @@ public static class ProfilePortabilityService
                 continue;
             }
 
+            if (!seenExecutables.Add(normalizedExe))
+            {
+                skipped++;
+                warnings.Add($"Skipped duplicate profile entry for '{normalizedExe}'.");
+                continue;
+            }
+
             GameProfile sanitized = SanitizePortableProfile(raw, normalizedExe);
             GameProfile? existing = targetProfiles.FirstOrDefault(p =>
                 string.Equals(
@@ -88,6 +111,13 @@ public static class ProfilePortabilityService
                     normalizedExe,
                     StringComparison.OrdinalIgnoreCase));
 
+            staged.Add((existing, sanitized));
+        }
+
+        int imported = 0;
+        int updated = 0;
+        foreach ((GameProfile? existing, GameProfile sanitized) in staged)
+        {
             if (existing is not null)
             {
                 ApplyPortableSettings(existing, sanitized);
@@ -171,18 +201,39 @@ public static class ProfilePortabilityService
         existing.HdrMode = sanitized.HdrMode;
     }
 
-    private static List<GameProfile> ParseIncomingProfiles(string json)
+    private static List<GameProfile?> ParseIncomingProfiles(string json)
     {
         using JsonDocument doc = JsonDocument.Parse(json);
         if (doc.RootElement.ValueKind == JsonValueKind.Array)
         {
-            return JsonSerializer.Deserialize<List<GameProfile>>(json, JsonOptions) ?? [];
+            // Legacy raw JSON array format retained for backward compatibility.
+            return JsonSerializer.Deserialize<List<GameProfile?>>(json, JsonOptions) ?? [];
         }
 
         if (doc.RootElement.ValueKind == JsonValueKind.Object)
         {
+            if (!doc.RootElement.TryGetProperty("SchemaVersion", out JsonElement schemaElem) ||
+                schemaElem.ValueKind != JsonValueKind.Number ||
+                !schemaElem.TryGetInt32(out int schemaVersion) ||
+                schemaVersion < 1)
+            {
+                throw new InvalidDataException("Profile export bundle is missing a valid SchemaVersion.");
+            }
+
+            if (schemaVersion > CurrentSchemaVersion)
+            {
+                throw new InvalidDataException(
+                    $"Unsupported profile export schema version {schemaVersion}. Cadence supports schema version {CurrentSchemaVersion}.");
+            }
+
+            if (!doc.RootElement.TryGetProperty("Profiles", out JsonElement profilesElem) ||
+                profilesElem.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("Profile export bundle is missing a valid 'Profiles' array.");
+            }
+
             ProfileExportBundle? bundle = JsonSerializer.Deserialize<ProfileExportBundle>(json, JsonOptions);
-            return bundle?.Profiles ?? [];
+            return bundle?.Profiles?.Cast<GameProfile?>().ToList() ?? [];
         }
 
         throw new JsonException("Expected a Cadence profile export object or JSON array.");

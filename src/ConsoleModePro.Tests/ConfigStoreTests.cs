@@ -237,4 +237,93 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(string.Empty, added.ExePath);
         Assert.Equal(15, added.CustomTargetFps);
     }
+
+    [Theory]
+    [InlineData("""{ "SchemaVersion": 2, "Profiles": [ { "ExeName": "future.exe" } ] }""")]
+    [InlineData("""{ "SchemaVersion": 0, "Profiles": [ { "ExeName": "zero.exe" } ] }""")]
+    [InlineData("""{ "Profiles": [ { "ExeName": "missing_version.exe" } ] }""")]
+    public void ProfilePortability_RejectsUnsupportedOrMissingSchemaVersionWithoutMutatingTarget(string json)
+    {
+        List<GameProfile> target =
+        [
+            new GameProfile { Id = "orig-id", ExeName = "keep.exe", DisplayName = "Keep" }
+        ];
+
+        Assert.Throws<InvalidDataException>(() => ProfilePortabilityService.ImportProfilesFromJson(json, target));
+        Assert.Single(target);
+        Assert.Equal("keep.exe", target[0].ExeName);
+    }
+
+    [Fact]
+    public void ProfilePortability_LegacyRawArrayImportStillSupported()
+    {
+        List<GameProfile> target = [];
+        string json = """[ { "ExeName": "legacy.exe", "DisplayName": "Legacy Game", "CustomTargetFps": 40 } ]""";
+
+        ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, target);
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Single(target);
+        Assert.Equal("legacy.exe", target[0].ExeName);
+    }
+
+    [Fact]
+    public void ProfilePortability_RejectsOversizedPayloadAndTooManyProfiles()
+    {
+        List<GameProfile> target =
+        [
+            new GameProfile { Id = "orig-id", ExeName = "keep.exe", DisplayName = "Keep" }
+        ];
+
+        string oversizedJson = "{" + new string(' ', ProfilePortabilityService.MaxImportBytes) + "}";
+        Assert.Throws<InvalidDataException>(() => ProfilePortabilityService.ImportProfilesFromJson(oversizedJson, target));
+
+        var manyProfiles = Enumerable.Range(0, ProfilePortabilityService.MaxImportProfiles + 1)
+            .Select(i => new GameProfile { ExeName = $"game{i}.exe", DisplayName = $"Game {i}" })
+            .ToList();
+        string tooManyJson = ProfilePortabilityService.ExportProfilesToJson(manyProfiles);
+        Assert.Throws<InvalidDataException>(() => ProfilePortabilityService.ImportProfilesFromJson(tooManyJson, target));
+
+        Assert.Single(target);
+        Assert.Equal("keep.exe", target[0].ExeName);
+    }
+
+    [Fact]
+    public void ProfilePortability_DeduplicatesExecutableEntriesWithinSingleImport()
+    {
+        List<GameProfile> target = [];
+        string json = """
+        {
+          "SchemaVersion": 1,
+          "Profiles": [
+            { "ExeName": "dupe.exe", "DisplayName": "First Entry", "CustomTargetFps": 40 },
+            { "ExeName": "DUPE.EXE", "DisplayName": "Second Entry", "CustomTargetFps": 60 }
+          ]
+        }
+        """;
+
+        ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, target);
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Equal(0, result.UpdatedCount);
+        Assert.Equal(1, result.SkippedCount);
+        Assert.Contains(result.Warnings, w => w.Contains("duplicate", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(target);
+        Assert.Equal("First Entry", target[0].DisplayName);
+        Assert.Equal(40, target[0].CustomTargetFps);
+    }
+
+    [Theory]
+    [InlineData("\"hello\"")]
+    [InlineData("123")]
+    [InlineData("true")]
+    public void ProfilePortability_RejectsInvalidRootJsonTypeWithoutMutatingTarget(string json)
+    {
+        List<GameProfile> target =
+        [
+            new GameProfile { Id = "orig-id", ExeName = "keep.exe", DisplayName = "Keep" }
+        ];
+
+        Assert.Throws<System.Text.Json.JsonException>(() => ProfilePortabilityService.ImportProfilesFromJson(json, target));
+        Assert.Single(target);
+        Assert.Equal("keep.exe", target[0].ExeName);
+    }
 }

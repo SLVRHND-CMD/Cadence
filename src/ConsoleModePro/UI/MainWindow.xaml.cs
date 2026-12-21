@@ -1407,11 +1407,20 @@ public partial class MainWindow : Window
 
         try
         {
+            var fileInfo = new FileInfo(dlg.FileName);
+            if (fileInfo.Length > ProfilePortabilityService.MaxImportBytes)
+            {
+                throw new InvalidDataException($"Import file exceeds the {ProfilePortabilityService.MaxImportBytes / (1024 * 1024)} MB safety limit.");
+            }
+
             string json = File.ReadAllText(dlg.FileName);
             ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, _config.Profiles);
-            _configStore.SaveConfig(_config);
-            _orchestrator.SyncWatchedProcesses();
-            ReloadProfilesList(ProfilesListBox.SelectedIndex >= 0 ? ProfilesListBox.SelectedIndex : 0);
+            if (result.ImportedCount > 0 || result.UpdatedCount > 0)
+            {
+                _configStore.SaveConfig(_config);
+                _orchestrator.SyncWatchedProcesses();
+                ReloadProfilesList(ProfilesListBox.SelectedIndex >= 0 ? ProfilesListBox.SelectedIndex : 0);
+            }
 
             string warningText = result.Warnings.Count > 0
                 ? $"\n\nWarnings:\n- {string.Join("\n- ", result.Warnings.Take(5))}"
