@@ -109,8 +109,52 @@ public sealed class DisplayCapabilities
         return Math.Clamp(activeHz - margin, 15, 360);
     }
 
-    public int? GetBestVrrCeilingHz(TargetFpsMode mode)
+    private static int NormalizeNominalHz(int hz) => hz switch
     {
+        59 => 60,
+        119 => 120,
+        179 => 180,
+        239 => 240,
+        _ => hz
+    };
+
+    public int? GetBestVrrCeilingHz(TargetFpsMode mode, int customTargetFps = 0)
+    {
+        if (mode == TargetFpsMode.Custom)
+        {
+            int targetFps = GetTargetFps(mode, customTargetFps);
+            if (targetFps is <= 0 or >= 48)
+            {
+                return null;
+            }
+
+            int currentNominal = NormalizeNominalHz(CurrentRefreshRateHz);
+            if (currentNominal >= targetFps * 2 && currentNominal % targetFps == 0)
+            {
+                return null;
+            }
+
+            int bestCandidate = 0;
+            int bestNominal = 0;
+            foreach (int candidate in SupportedRefreshRatesHz)
+            {
+                int nominal = NormalizeNominalHz(candidate);
+                if (nominal < targetFps * 2 || nominal % targetFps != 0)
+                {
+                    continue;
+                }
+
+                // Prefer the highest clean LFC ceiling; on NTSC alias tie (e.g. 180 vs 179), prefer exact integer nominal.
+                if (nominal > bestNominal || (nominal == bestNominal && candidate == nominal && bestCandidate != bestNominal))
+                {
+                    bestCandidate = candidate;
+                    bestNominal = nominal;
+                }
+            }
+
+            return bestCandidate > 0 ? bestCandidate : null;
+        }
+
         if (mode is not (TargetFpsMode.Cinematic30 or TargetFpsMode.Balanced40))
         {
             return null;
@@ -136,23 +180,15 @@ public sealed class DisplayCapabilities
         return null;
     }
 
-    public static uint ComputeFixedSyncInterval(TargetFpsMode mode, int activeHz)
+    public static uint ComputeFixedSyncInterval(TargetFpsMode mode, int activeHz, int customTargetFps = 0)
     {
-        int targetFps = GetTargetFps(mode);
+        int targetFps = GetTargetFps(mode, customTargetFps);
         if (targetFps <= 0 || activeHz <= 0)
         {
             return 0u;
         }
 
-        int normalizedHz = activeHz switch
-        {
-            59 => 60,
-            119 => 120,
-            179 => 180,
-            239 => 240,
-            _ => activeHz
-        };
-
+        int normalizedHz = NormalizeNominalHz(activeHz);
         if (normalizedHz % targetFps != 0)
         {
             return 0u;
