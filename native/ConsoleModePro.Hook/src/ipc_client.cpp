@@ -1,6 +1,12 @@
-#include "ipc_client.h"
+#include "consolemode/ipc_client.h"
 
 #include <atomic>
+#include <chrono>
+#include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace consolemode {
 
@@ -8,41 +14,109 @@ IpcClient::~IpcClient() {
     Disconnect();
 }
 
+ipc::PacingMode IpcClient::SanitizePacingMode(uint32_t raw_mode) {
+    switch (static_cast<ipc::PacingMode>(raw_mode)) {
+        case ipc::PacingMode::HybridWait:
+        case ipc::PacingMode::WaitableSwapChain:
+        case ipc::PacingMode::BusyWait:
+            return static_cast<ipc::PacingMode>(raw_mode);
+        default:
+            return ipc::PacingMode::HybridWait;
+    }
+}
+
+uint32_t IpcClient::SanitizeFeatureFlags(uint32_t raw_flags) {
+    return raw_flags & ipc::kKnownFeatureFlagsMask;
+}
+
+uint32_t IpcClient::SanitizeOverlayChordPreset(uint32_t raw_preset) {
+    return raw_preset <= static_cast<uint32_t>(ipc::OverlayChordPreset::GuideConfirm)
+        ? raw_preset
+        : static_cast<uint32_t>(ipc::OverlayChordPreset::Default);
+}
+
+uint32_t IpcClient::SanitizeOverlayKeyboardHotkey(uint32_t raw_hotkey) {
+    return raw_hotkey <= static_cast<uint32_t>(ipc::OverlayKeyboardHotkey::AltF8)
+        ? raw_hotkey
+        : static_cast<uint32_t>(ipc::OverlayKeyboardHotkey::AltC);
+}
+
+ipc::StabilityVerdictCode IpcClient::SanitizeStabilityVerdict(uint32_t raw_code) {
+    return raw_code <= static_cast<uint32_t>(ipc::StabilityVerdictCode::ScanoutCadenceDrift)
+        ? static_cast<ipc::StabilityVerdictCode>(raw_code)
+        : ipc::StabilityVerdictCode::Unknown;
+}
+
+uint64_t IpcClient::NowMs() const {
+    if (timestamp_provider_) {
+        return timestamp_provider_();
+    }
+#ifdef _WIN32
+    return GetTickCount64();
+#else
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+#endif
+}
+
 bool IpcClient::Connect() {
     if (block_ != nullptr) {
         return true;
     }
 
+#ifdef _WIN32
     current_pid_ = GetCurrentProcessId();
-    mapping_handle_ = OpenFileMappingW(
+    HANDLE mapping = OpenFileMappingW(
         FILE_MAP_READ | FILE_MAP_WRITE,
         FALSE,
         ipc::kSharedMemoryName);
-    if (mapping_handle_ == nullptr) {
+    if (mapping == nullptr) {
         return false;
     }
 
     void* view = MapViewOfFile(
-        mapping_handle_,
+        mapping,
         FILE_MAP_READ | FILE_MAP_WRITE,
         0,
         0,
         sizeof(ipc::IpcBlock));
     if (view == nullptr) {
-        CloseHandle(mapping_handle_);
-        mapping_handle_ = nullptr;
+        CloseHandle(mapping);
         return false;
     }
 
     auto* candidate = static_cast<volatile ipc::IpcBlock*>(view);
     if (candidate->magic != ipc::kIpcMagic || candidate->version != ipc::kIpcVersion) {
         UnmapViewOfFile(view);
-        CloseHandle(mapping_handle_);
-        mapping_handle_ = nullptr;
+        CloseHandle(mapping);
         return false;
     }
 
+    mapping_handle_ = mapping;
     block_ = candidate;
+    owns_mapping_ = true;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool IpcClient::AttachExternalBlock(
+    ipc::IpcBlock* block,
+    uint32_t current_pid,
+    TimestampProvider timestamp_provider) {
+    Disconnect();
+
+    if (block == nullptr || block->magic != ipc::kIpcMagic || block->version != ipc::kIpcVersion) {
+        return false;
+    }
+
+    block_ = block;
+    current_pid_ = current_pid;
+    owns_mapping_ = false;
+    mapping_handle_ = nullptr;
+    timestamp_provider_ = std::move(timestamp_provider);
     return true;
 }
 
@@ -67,14 +141,23 @@ void IpcClient::Disconnect() {
             block_->gpu_wait_time_us = 0;
             block_->active_sync_interval = 0;
         }
-        UnmapViewOfFile(const_cast<ipc::IpcBlock*>(block_));
+#ifdef _WIN32
+        if (owns_mapping_) {
+            UnmapViewOfFile(const_cast<ipc::IpcBlock*>(block_));
+        }
+#endif
         block_ = nullptr;
     }
 
-    if (mapping_handle_ != nullptr) {
-        CloseHandle(mapping_handle_);
-        mapping_handle_ = nullptr;
+#ifdef _WIN32
+    if (owns_mapping_ && mapping_handle_ != nullptr) {
+        CloseHandle(static_cast<HANDLE>(mapping_handle_));
     }
+#endif
+    mapping_handle_ = nullptr;
+    owns_mapping_ = false;
+    current_pid_ = 0;
+    timestamp_provider_ = {};
 }
 
 HookConfigSnapshot IpcClient::ReadConfig() {
@@ -111,11 +194,11 @@ HookConfigSnapshot IpcClient::ReadConfig() {
             if (snapshot.applies_to_this_process) {
                 snapshot.target_fps_num = fps_num;
                 snapshot.target_fps_den = fps_den == 0 ? 1u : fps_den;
-                snapshot.pacing_mode = static_cast<ipc::PacingMode>(pacing_mode);
-                snapshot.flags = flags;
+                snapshot.pacing_mode = SanitizePacingMode(pacing_mode);
+                snapshot.flags = SanitizeFeatureFlags(flags);
                 snapshot.target_sync_interval = target_sync_interval;
-                snapshot.overlay_chord_preset = overlay_chord_preset;
-                snapshot.overlay_keyboard_hotkey = overlay_keyboard_hotkey;
+                snapshot.overlay_chord_preset = SanitizeOverlayChordPreset(overlay_chord_preset);
+                snapshot.overlay_keyboard_hotkey = SanitizeOverlayKeyboardHotkey(overlay_keyboard_hotkey);
             }
             return snapshot;
         }
@@ -136,7 +219,7 @@ StabilityOverlaySnapshot IpcClient::ReadStabilitySnapshot() {
         return snap;
     }
 
-    snap.verdict = static_cast<ipc::StabilityVerdictCode>(block_->stability_status_code);
+    snap.verdict = SanitizeStabilityVerdict(block_->stability_status_code);
     snap.stability_flags = block_->stability_flags;
     snap.recommended_fps = block_->stability_recommended_fps;
     for (size_t i = 0; i < sizeof(snap.culprit); ++i) {
@@ -173,7 +256,7 @@ void IpcClient::WriteTelemetry(
     block_->gpu_wait_time_us = telemetry.gpu_wait_time_us;
     block_->active_sync_interval = telemetry.active_sync_interval;
     std::atomic_thread_fence(std::memory_order_release);
-    block_->heartbeat_ms = GetTickCount64();
+    block_->heartbeat_ms = NowMs();
 }
 
 void IpcClient::WriteOverlayOverride(

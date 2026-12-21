@@ -92,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build & Test Platform-Independent C++20 Frame Pacer
+      - name: Build & Test Platform-Independent C++20 Native Core
         run: |
           cmake -B build-native -DCMAKE_BUILD_TYPE=Release
           cmake --build build-native

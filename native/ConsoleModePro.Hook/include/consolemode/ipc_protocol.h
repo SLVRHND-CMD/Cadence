@@ -75,6 +75,17 @@ enum FeatureFlags : uint32_t {
     FlagPlayStationGlyphs = 1u << 8,
 };
 
+inline constexpr uint32_t kKnownFeatureFlagsMask =
+    FlagForceFlipModel |
+    FlagAllowTearing |
+    FlagEnableOverlay |
+    FlagGpuFencePacing |
+    FlagVrrMode |
+    FlagOverlayStartHidden |
+    FlagOverlayGraphMode |
+    FlagFrameGenAware |
+    FlagPlayStationGlyphs;
+
 #pragma pack(push, 8)
 struct IpcBlock {
     // Host-written configuration (bytes 0..31)

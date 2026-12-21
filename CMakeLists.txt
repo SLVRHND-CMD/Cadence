@@ -11,10 +11,12 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-# Platform-independent frame pacing, swapchain policy, overlay state, arbiter, VRR controller & IPC protocol library
+# Platform-independent frame pacing, swapchain policy, overlay state, arbiter, IPC client, VRR controller & IPC protocol library
+find_package(Threads REQUIRED)
 add_library(consolemode_pacer STATIC
     native/ConsoleModePro.Hook/src/dx12_queue_registry.cpp
     native/ConsoleModePro.Hook/src/frame_pacer.cpp
+    native/ConsoleModePro.Hook/src/ipc_client.cpp
     native/ConsoleModePro.Hook/src/swapchain_policy.cpp
     native/ConsoleModePro.Hook/src/overlay_state.cpp
     native/ConsoleModePro.Hook/src/present_arbiter.cpp
@@ -24,6 +26,7 @@ target_include_directories(consolemode_pacer PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Hook/include
     ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Drivers/include
 )
+target_link_libraries(consolemode_pacer PUBLIC Threads::Threads)
 
 if(WIN32)
     include(FetchContent)
@@ -95,7 +98,6 @@ if(WIN32)
 
     add_library(ConsoleModeProHook SHARED
         native/ConsoleModePro.Hook/src/dllmain.cpp
-        native/ConsoleModePro.Hook/src/ipc_client.cpp
         native/ConsoleModePro.Hook/src/hook_runtime.cpp
         native/ConsoleModePro.Hook/src/dxgi_hook.cpp
         native/ConsoleModePro.Hook/src/opengl_hook.cpp
@@ -162,9 +164,17 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(frame_pacer_tests
-        native/tests/frame_pacer_tests.cpp
+    foreach(test_name
+        frame_pacer_tests
+        swapchain_policy_tests
+        present_arbiter_tests
+        dx12_queue_registry_tests
+        ipc_client_tests
     )
-    target_link_libraries(frame_pacer_tests PRIVATE consolemode_pacer)
-    add_test(NAME frame_pacer_tests COMMAND frame_pacer_tests)
+        add_executable(${test_name}
+            native/tests/${test_name}.cpp
+        )
+        target_link_libraries(${test_name} PRIVATE consolemode_pacer)
+        add_test(NAME ${test_name} COMMAND ${test_name})
+    endforeach()
 endif()
