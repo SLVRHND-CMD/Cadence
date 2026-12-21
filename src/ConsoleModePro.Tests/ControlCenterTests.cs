@@ -632,6 +632,21 @@ public sealed class ControlCenterTests
         Assert.Equal("LG OLED (3840×2160 @ 120Hz) [HDR]", MainWindow.FormatDisplayOptionLabel(hdr));
     }
 
+    [Theory]
+    [InlineData(true, false, SessionState.Idle, true)]
+    [InlineData(false, false, SessionState.Idle, false)]
+    [InlineData(true, true, SessionState.Idle, false)]
+    [InlineData(true, false, SessionState.ActiveManual, false)]
+    [InlineData(true, false, SessionState.ActiveAuto, false)]
+    public void MainWindow_CanInstallUpdate_RequiresUpdateAvailableNotBusyAndIdleSession(
+        bool hasAvailableUpdate,
+        bool updateBusy,
+        SessionState sessionState,
+        bool expected)
+    {
+        Assert.Equal(expected, MainWindow.CanInstallUpdate(hasAvailableUpdate, updateBusy, sessionState));
+    }
+
     private sealed class ConfigurableVrr(string summary, bool isSupported, bool enabled) : IVrrProvider
     {
         public GpuVrrVendor Vendor => isSupported ? GpuVrrVendor.Amd : GpuVrrVendor.None;

@@ -1523,7 +1523,6 @@ public partial class MainWindow : Window
             {
                 _availableUpdate = result;
                 UpdateStatusText.Text = $"Update {result.LatestVersion} available";
-                RefreshUpdateBannerState();
             }
             else if (manual)
             {
@@ -1540,9 +1539,13 @@ public partial class MainWindow : Window
             if (!Dispatcher.HasShutdownStarted)
             {
                 CheckForUpdatesButton.IsEnabled = true;
+                RefreshUpdateBannerState();
             }
         }
     }
+
+    internal static bool CanInstallUpdate(bool hasAvailableUpdate, bool updateBusy, SessionState sessionState)
+        => hasAvailableUpdate && !updateBusy && sessionState == SessionState.Idle;
 
     private void RefreshUpdateBannerState()
     {
@@ -1561,7 +1564,10 @@ public partial class MainWindow : Window
 
         UpdateBannerText.Text = $"Update {_availableUpdate.LatestVersion} Ready";
         bool gameActive = _orchestrator.State != SessionState.Idle;
-        InstallUpdateButton.IsEnabled = !gameActive;
+        InstallUpdateButton.IsEnabled = CanInstallUpdate(
+            hasAvailableUpdate: _availableUpdate.UpdateAvailable,
+            updateBusy: _updateBusy,
+            sessionState: _orchestrator.State);
         if (gameActive)
         {
             UpdateBannerNoteText.Text = "Close your active game session to install this update.";
