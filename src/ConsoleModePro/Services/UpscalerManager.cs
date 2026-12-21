@@ -49,9 +49,10 @@ public sealed class UpscalerManager : IUpscalerManager
     private readonly Func<bool> _amdDriverFsr4Probe;
     private readonly Action<string, string, bool> _fileCopyAction;
     private readonly Action<string, string> _manifestWriteAction;
+    private readonly Func<string, string> _fileVersionReader;
 
     public UpscalerManager(IAppLogger? logger = null, Func<bool>? amdDriverFsr4Probe = null)
-        : this(logger, amdDriverFsr4Probe, fileCopyAction: null, manifestWriteAction: null)
+        : this(logger, amdDriverFsr4Probe, fileCopyAction: null, manifestWriteAction: null, fileVersionReader: null)
     {
     }
 
@@ -59,12 +60,14 @@ public sealed class UpscalerManager : IUpscalerManager
         IAppLogger? logger,
         Func<bool>? amdDriverFsr4Probe,
         Action<string, string, bool>? fileCopyAction,
-        Action<string, string>? manifestWriteAction = null)
+        Action<string, string>? manifestWriteAction = null,
+        Func<string, string>? fileVersionReader = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
         _amdDriverFsr4Probe = amdDriverFsr4Probe ?? ProbeSystemAmdFsr4Driver;
         _fileCopyAction = fileCopyAction ?? ((src, dst, overwrite) => File.Copy(src, dst, overwrite));
         _manifestWriteAction = manifestWriteAction ?? WriteManifestAtomically;
+        _fileVersionReader = fileVersionReader ?? TryReadFileVersion;
     }
 
     public GameUpscalerInspection InspectGame(GameProfile profile)
@@ -133,7 +136,7 @@ public sealed class UpscalerManager : IUpscalerManager
             else if (DlssDllNames.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 hasDlss = true;
-                var info = new DlssDllInfo(name, rel, TryReadFileVersion(filePath));
+                var info = new DlssDllInfo(name, rel, _fileVersionReader(filePath));
                 if (!dlssIndexByName.TryGetValue(name, out int existingIdx))
                 {
                     dlssIndexByName[name] = detectedDlss.Count;
@@ -226,6 +229,275 @@ public sealed class UpscalerManager : IUpscalerManager
             detectedDlss,
             compatStatus,
             compatGuidance);
+    }
+
+    private const string DlssCompatibilityNote =
+        "Matching filenames do not prove compatibility with this specific game build or its paired DLSS components. Originals are backed up as .cmpro.orig before swapping.";
+
+    public DlssSwapPreview PreviewDlssSwap(GameProfile profile, GlobalSettings global)
+    {
+        string? gameDir = GetValidGameDirectory(profile);
+        if (string.IsNullOrEmpty(gameDir))
+        {
+            return new DlssSwapPreview(
+                HasGameDirectory: false,
+                HasDlssLibraryDirectory: false,
+                BlockedByAntiCheat: false,
+                IsIncompleteSet: false,
+                MatchedSwapCount: 0,
+                MissingReplacementCount: 0,
+                Headline: "Locate the game's .exe first to preview NVIDIA DLSS swaps.",
+                CompatibilityNote: DlssCompatibilityNote,
+                Items: [],
+                Warnings: []);
+        }
+
+        GameUpscalerInspection inspection = InspectGame(profile);
+        bool hasLibraryDir = !string.IsNullOrWhiteSpace(global.DlssLibraryDirectory) &&
+                             Directory.Exists(global.DlssLibraryDirectory);
+        bool blockedByAntiCheat = inspection.DetectedAntiCheatFiles.Count > 0;
+        IReadOnlyList<DlssDllInfo> gameDlss = inspection.DetectedDlssDlls ?? [];
+
+        if (gameDlss.Count == 0)
+        {
+            return new DlssSwapPreview(
+                HasGameDirectory: true,
+                HasDlssLibraryDirectory: hasLibraryDir,
+                BlockedByAntiCheat: blockedByAntiCheat,
+                IsIncompleteSet: false,
+                MatchedSwapCount: 0,
+                MissingReplacementCount: 0,
+                Headline: "No NVIDIA DLSS DLLs detected in this game folder.",
+                CompatibilityNote: DlssCompatibilityNote,
+                Items: [],
+                Warnings: blockedByAntiCheat
+                    ? ["Blocked: anti-cheat files were detected in this game folder. Do not swap DLLs."]
+                    : []);
+        }
+
+        List<DlssSwapPlanItem> items = [];
+        List<string> warnings = [];
+        int matchedCount = 0;
+        int missingCount = 0;
+
+        if (blockedByAntiCheat)
+        {
+            warnings.Add($"Blocked: anti-cheat files detected ({string.Join(", ", inspection.DetectedAntiCheatFiles.Take(2))}). Do not swap DLLs.");
+        }
+
+        foreach (DlssDllInfo gameDll in gameDlss)
+        {
+            string installedVersion = string.IsNullOrWhiteSpace(gameDll.FileVersion) ? "unknown" : gameDll.FileVersion;
+            bool hasExistingBackup =
+                TryResolveSafeGamePath(gameDir, gameDll.RelativePath + BackupSuffix, requireRelativeInput: true, out string backupPath, out _) &&
+                File.Exists(backupPath);
+            string backupAction = hasExistingBackup
+                ? "keep existing .cmpro.orig backup"
+                : "create .cmpro.orig backup";
+
+            if (!hasLibraryDir)
+            {
+                missingCount++;
+                items.Add(new DlssSwapPlanItem(
+                    FileName: gameDll.FileName,
+                    TargetRelativePath: gameDll.RelativePath,
+                    InstalledVersion: installedVersion,
+                    ReplacementVersion: "none",
+                    SourcePath: string.Empty,
+                    HasExistingBackup: hasExistingBackup,
+                    WillSwap: false,
+                    VersionComparison: DlssVersionComparison.MissingReplacement,
+                    ActionSummary: $"Keep installed {gameDll.FileName} (v{installedVersion}) — no local DLSS library folder selected",
+                    Warning: "Select a local NVIDIA DLSS library folder to preview replacement versions."));
+                continue;
+            }
+
+            string candidate = Path.Combine(global.DlssLibraryDirectory, gameDll.FileName);
+            if (!File.Exists(candidate))
+            {
+                missingCount++;
+                string missingWarn = $"No replacement '{gameDll.FileName}' found in your local DLSS library folder.";
+                warnings.Add(missingWarn);
+                items.Add(new DlssSwapPlanItem(
+                    FileName: gameDll.FileName,
+                    TargetRelativePath: gameDll.RelativePath,
+                    InstalledVersion: installedVersion,
+                    ReplacementVersion: "missing",
+                    SourcePath: string.Empty,
+                    HasExistingBackup: hasExistingBackup,
+                    WillSwap: false,
+                    VersionComparison: DlssVersionComparison.MissingReplacement,
+                    ActionSummary: $"Skip {gameDll.RelativePath} (v{installedVersion}) — missing from library",
+                    Warning: missingWarn));
+                continue;
+            }
+
+            string? sourceError = ValidateSourceFile(candidate, $"NVIDIA DLSS DLL '{gameDll.FileName}'");
+            if (sourceError is not null)
+            {
+                missingCount++;
+                warnings.Add(sourceError);
+                items.Add(new DlssSwapPlanItem(
+                    FileName: gameDll.FileName,
+                    TargetRelativePath: gameDll.RelativePath,
+                    InstalledVersion: installedVersion,
+                    ReplacementVersion: "unreadable",
+                    SourcePath: candidate,
+                    HasExistingBackup: hasExistingBackup,
+                    WillSwap: false,
+                    VersionComparison: DlssVersionComparison.Unknown,
+                    ActionSummary: $"Skip {gameDll.RelativePath} — replacement file invalid",
+                    Warning: sourceError));
+                continue;
+            }
+
+            string replacementVersion = _fileVersionReader(candidate);
+            if (string.IsNullOrWhiteSpace(replacementVersion))
+            {
+                replacementVersion = "unknown";
+            }
+
+            DlssVersionComparison comparison = CompareDlssVersions(installedVersion, replacementVersion);
+            string itemWarning = comparison switch
+            {
+                DlssVersionComparison.Downgrade =>
+                    $"Downgrade warning: '{gameDll.FileName}' replacement (v{replacementVersion}) is older than installed (v{installedVersion}).",
+                DlssVersionComparison.Unknown =>
+                    $"Version warning: could not compare '{gameDll.FileName}' version (installed: {installedVersion}, replacement: {replacementVersion}).",
+                _ => string.Empty
+            };
+
+            if (!string.IsNullOrEmpty(itemWarning))
+            {
+                warnings.Add(itemWarning);
+            }
+
+            matchedCount++;
+            bool willSwap = !blockedByAntiCheat;
+            string verb = willSwap ? "Swap" : "Blocked";
+            string actionSummary = $"{verb} {gameDll.RelativePath}: v{installedVersion} → v{replacementVersion} ({backupAction})";
+
+            items.Add(new DlssSwapPlanItem(
+                FileName: gameDll.FileName,
+                TargetRelativePath: gameDll.RelativePath,
+                InstalledVersion: installedVersion,
+                ReplacementVersion: replacementVersion,
+                SourcePath: candidate,
+                HasExistingBackup: hasExistingBackup,
+                WillSwap: willSwap,
+                VersionComparison: comparison,
+                ActionSummary: actionSummary,
+                Warning: itemWarning));
+        }
+
+        bool isIncompleteSet = matchedCount > 0 && missingCount > 0;
+        if (isIncompleteSet)
+        {
+            warnings.Add(
+                $"Incomplete DLSS DLL set: {matchedCount} of {gameDlss.Count} detected DLL(s) will be swapped. Mixing mismatched DLSS component versions can cause crashes or graphical artifacts.");
+        }
+
+        string headline = blockedByAntiCheat
+            ? "DLSS swap blocked — anti-cheat files detected"
+            : !hasLibraryDir
+                ? $"Detected {gameDlss.Count} DLSS DLL(s) — set your local DLSS library folder to preview swaps"
+                : matchedCount == 0
+                    ? $"Detected {gameDlss.Count} DLSS DLL(s), but no matching files were found in your library"
+                    : isIncompleteSet
+                        ? $"Partial preview: {matchedCount} of {gameDlss.Count} DLSS DLL(s) matched (incomplete set)"
+                        : $"Ready to swap {matchedCount} DLSS DLL(s)";
+
+        return new DlssSwapPreview(
+            HasGameDirectory: true,
+            HasDlssLibraryDirectory: hasLibraryDir,
+            BlockedByAntiCheat: blockedByAntiCheat,
+            IsIncompleteSet: isIncompleteSet,
+            MatchedSwapCount: matchedCount,
+            MissingReplacementCount: missingCount,
+            Headline: headline,
+            CompatibilityNote: DlssCompatibilityNote,
+            Items: items,
+            Warnings: warnings);
+    }
+
+    internal static DlssVersionComparison CompareDlssVersions(string? installedVersion, string? replacementVersion)
+    {
+        if (!TryParseDlssVersion(installedVersion, out int[] installed) ||
+            !TryParseDlssVersion(replacementVersion, out int[] replacement))
+        {
+            return DlssVersionComparison.Unknown;
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            int instPart = i < installed.Length ? installed[i] : 0;
+            int replPart = i < replacement.Length ? replacement[i] : 0;
+            if (replPart > instPart)
+            {
+                return DlssVersionComparison.Upgrade;
+            }
+            if (replPart < instPart)
+            {
+                return DlssVersionComparison.Downgrade;
+            }
+        }
+
+        return DlssVersionComparison.Same;
+    }
+
+    private static bool TryParseDlssVersion(string? raw, out int[] parts)
+    {
+        parts = [];
+        if (string.IsNullOrWhiteSpace(raw) ||
+            string.Equals(raw.Trim(), "unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Handle dot or comma-separated PE version strings (e.g. "3.7.20.0" or "3, 7, 20, 0")
+        // and strip any trailing build suffixes after whitespace/parenthesis.
+        string cleaned = raw.Trim();
+        int cut = cleaned.IndexOfAny(['(', '[']);
+        if (cut >= 0)
+        {
+            cleaned = cleaned[..cut].Trim();
+        }
+
+        string[] tokens = cleaned.Split(['.', ',', ' '], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length == 0)
+        {
+            return false;
+        }
+
+        List<int> parsed = [];
+        foreach (string token in tokens)
+        {
+            if (parsed.Count >= 4)
+            {
+                break;
+            }
+
+            if (int.TryParse(token, out int val) && val >= 0)
+            {
+                parsed.Add(val);
+            }
+            else if (parsed.Count == 0)
+            {
+                return false;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (parsed.Count == 0)
+        {
+            return false;
+        }
+
+        parts = [.. parsed];
+        return true;
     }
 
     public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global)

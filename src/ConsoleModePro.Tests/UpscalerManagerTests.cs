@@ -1142,4 +1142,151 @@ public sealed class UpscalerManagerTests : IDisposable
         Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, "nvngx_dlss.dll:ads", requireRelativeInput: true, out _, out _));
         Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, @"C:\evil.dll", requireRelativeInput: true, out _, out _));
     }
+
+    [Fact]
+    public void CompareDlssVersions_HandlesUpgradeSameDowngradeCommaAndUnknown()
+    {
+        Assert.Equal(DlssVersionComparison.Upgrade, UpscalerManager.CompareDlssVersions("3.5.0.0", "3.10.2.0"));
+        Assert.Equal(DlssVersionComparison.Upgrade, UpscalerManager.CompareDlssVersions("3, 7, 10, 0", "3.7.20.0"));
+        Assert.Equal(DlssVersionComparison.Same, UpscalerManager.CompareDlssVersions("3.7.20", "3.7.20.0"));
+        Assert.Equal(DlssVersionComparison.Downgrade, UpscalerManager.CompareDlssVersions("3.10.2.0", "3.7.20.0"));
+        Assert.Equal(DlssVersionComparison.Unknown, UpscalerManager.CompareDlssVersions("unknown", "3.7.20.0"));
+        Assert.Equal(DlssVersionComparison.Unknown, UpscalerManager.CompareDlssVersions("3.7.20.0", ""));
+        Assert.Equal(DlssVersionComparison.Unknown, UpscalerManager.CompareDlssVersions("invalid", "3.7.20.0"));
+    }
+
+    [Fact]
+    public void PreviewDlssSwap_ReportsVersionsWarningsBackupStatusAndIncompleteSet()
+    {
+        string gameDir = CreateSubDir("dlss_preview_game");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        string gameSr = Path.Combine(gameDir, "nvngx_dlss.dll");
+        string gameFg = Path.Combine(gameDir, "nvngx_dlssg.dll");
+        string gameRr = Path.Combine(gameDir, "nvngx_dlssd.dll");
+        File.WriteAllText(gameSr, "game-sr");
+        File.WriteAllText(gameFg, "game-fg");
+        File.WriteAllText(gameRr, "game-rr");
+        File.WriteAllText(gameSr + UpscalerManager.BackupSuffix, "orig-sr-backup");
+
+        string libDir = CreateSubDir("dlss_preview_lib");
+        string libSr = Path.Combine(libDir, "nvngx_dlss.dll");
+        string libFg = Path.Combine(libDir, "nvngx_dlssg.dll");
+        File.WriteAllText(libSr, "lib-sr");
+        File.WriteAllText(libFg, "lib-fg");
+        // Intentionally omit nvngx_dlssd.dll to verify incomplete-set detection.
+
+        var versionMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [gameSr] = "3.7.0.0",
+            [libSr] = "3.10.0.0",   // Upgrade
+            [gameFg] = "3.8.0.0",
+            [libFg] = "3.5.0.0",    // Downgrade
+            [gameRr] = "unknown"    // Missing replacement
+        };
+
+        var manager = new UpscalerManager(
+            logger: null,
+            amdDriverFsr4Probe: () => false,
+            fileCopyAction: null,
+            manifestWriteAction: null,
+            fileVersionReader: path => versionMap.GetValueOrDefault(path, "unknown"));
+
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "DLSS Preview Game", EnableDlssSwap = true };
+        var global = new GlobalSettings { DlssLibraryDirectory = libDir };
+
+        DlssSwapPreview preview = manager.PreviewDlssSwap(profile, global);
+
+        Assert.True(preview.HasGameDirectory);
+        Assert.True(preview.HasDlssLibraryDirectory);
+        Assert.False(preview.BlockedByAntiCheat);
+        Assert.True(preview.IsIncompleteSet);
+        Assert.Equal(2, preview.MatchedSwapCount);
+        Assert.Equal(1, preview.MissingReplacementCount);
+        Assert.Contains("do not prove compatibility", preview.CompatibilityNote, StringComparison.OrdinalIgnoreCase);
+
+        DlssSwapPlanItem sr = Assert.Single(preview.Items, i => i.FileName == "nvngx_dlss.dll");
+        Assert.Equal(DlssVersionComparison.Upgrade, sr.VersionComparison);
+        Assert.True(sr.HasExistingBackup);
+        Assert.True(sr.WillSwap);
+        Assert.Contains("keep existing .cmpro.orig backup", sr.ActionSummary);
+
+        DlssSwapPlanItem fg = Assert.Single(preview.Items, i => i.FileName == "nvngx_dlssg.dll");
+        Assert.Equal(DlssVersionComparison.Downgrade, fg.VersionComparison);
+        Assert.False(fg.HasExistingBackup);
+        Assert.Contains("create .cmpro.orig backup", fg.ActionSummary);
+        Assert.Contains("Downgrade warning", fg.Warning, StringComparison.OrdinalIgnoreCase);
+
+        DlssSwapPlanItem rr = Assert.Single(preview.Items, i => i.FileName == "nvngx_dlssd.dll");
+        Assert.Equal(DlssVersionComparison.MissingReplacement, rr.VersionComparison);
+        Assert.False(rr.WillSwap);
+
+        Assert.Contains(preview.Warnings, w => w.Contains("Incomplete DLSS DLL set", StringComparison.OrdinalIgnoreCase));
+
+        // Unknown version triggers version warning
+        versionMap[libSr] = "unknown";
+        DlssSwapPreview unknownPreview = manager.PreviewDlssSwap(profile, global);
+        DlssSwapPlanItem srUnknown = Assert.Single(unknownPreview.Items, i => i.FileName == "nvngx_dlss.dll");
+        Assert.Equal(DlssVersionComparison.Unknown, srUnknown.VersionComparison);
+        Assert.Contains("could not compare", srUnknown.Warning, StringComparison.OrdinalIgnoreCase);
+
+        // Anti-cheat blocks swapping while still returning honest note/warnings
+        string acDir = CreateSubDir("dlss_preview_game", "EasyAntiCheat");
+        File.WriteAllText(Path.Combine(acDir, "EasyAntiCheat_EOS.dll"), "eac");
+        DlssSwapPreview blockedPreview = manager.PreviewDlssSwap(profile, global);
+        Assert.True(blockedPreview.BlockedByAntiCheat);
+        Assert.All(blockedPreview.Items, item => Assert.False(item.WillSwap));
+    }
+
+    [Fact]
+    public void ApplyToGame_MultiDlssMidSwapFailure_RollsBackWithoutMixedSet()
+    {
+        string gameDir = CreateSubDir("dlss_rollback_game");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        string gameSr = Path.Combine(gameDir, "nvngx_dlss.dll");
+        string gameFg = Path.Combine(gameDir, "nvngx_dlssg.dll");
+        File.WriteAllText(gameSr, "ORIG-SR");
+        File.WriteAllText(gameFg, "ORIG-FG");
+
+        string libDir = CreateSubDir("dlss_rollback_lib");
+        File.WriteAllText(Path.Combine(libDir, "nvngx_dlss.dll"), "NEW-SR");
+        File.WriteAllText(Path.Combine(libDir, "nvngx_dlssg.dll"), "NEW-FG");
+
+        int deployWrites = 0;
+        var manager = new UpscalerManager(
+            logger: null,
+            amdDriverFsr4Probe: () => false,
+            fileCopyAction: (src, dst, overwrite) =>
+            {
+                if (overwrite)
+                {
+                    deployWrites++;
+                    if (deployWrites == 2)
+                    {
+                        throw new IOException("Simulated second DLSS DLL copy failure.");
+                    }
+                }
+                File.Copy(src, dst, overwrite);
+            });
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "DLSS Rollback Game",
+            EnableDlssSwap = true
+        };
+        var global = new GlobalSettings { DlssLibraryDirectory = libDir };
+
+        UpscalerActionResult result = manager.ApplyToGame(profile, global);
+        Assert.False(result.Succeeded);
+        Assert.Contains("rolled back", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("ORIG-SR", File.ReadAllText(gameSr));
+        Assert.Equal("ORIG-FG", File.ReadAllText(gameFg));
+        Assert.False(File.Exists(gameSr + UpscalerManager.BackupSuffix));
+        Assert.False(File.Exists(gameFg + UpscalerManager.BackupSuffix));
+        Assert.False(File.Exists(Path.Combine(gameDir, UpscalerManager.ManifestFileName)));
+    }
 }

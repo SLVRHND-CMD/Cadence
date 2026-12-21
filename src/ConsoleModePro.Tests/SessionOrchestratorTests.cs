@@ -1061,6 +1061,8 @@ public sealed class SessionOrchestratorTests
     {
         public GameUpscalerInspection InspectGame(GameProfile profile) =>
             new(true, "C:\\Game", false, string.Empty, false, false, true, [], true, "ok", hasManagedFg);
+        public DlssSwapPreview PreviewDlssSwap(GameProfile profile, GlobalSettings global) =>
+            new(true, false, false, false, 0, 0, "ok", string.Empty, [], []);
         public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global) =>
             new(UpscalerVerificationHealth.Healthy, true, false, "ok", "ok", []);
         public string? ResolveOverrideDllPath(GameProfile profile, GlobalSettings global) => null;

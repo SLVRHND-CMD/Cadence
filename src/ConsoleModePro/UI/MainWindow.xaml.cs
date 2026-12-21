@@ -1891,6 +1891,28 @@ public partial class MainWindow : Window
         }
 
         SaveEditorToSelectedProfile();
+        if (profile.EnableDlssSwap)
+        {
+            DlssSwapPreview preview = _upscalerManager.PreviewDlssSwap(profile, _config.Global);
+            if (!preview.BlockedByAntiCheat && preview.MatchedSwapCount > 0)
+            {
+                string confirmText = BuildDlssApplyConfirmationMessage(preview);
+                MessageBoxImage confirmIcon = preview.Warnings.Count > 0
+                    ? MessageBoxImage.Warning
+                    : MessageBoxImage.Question;
+                MessageBoxResult answer = MessageBox.Show(
+                    this,
+                    confirmText,
+                    "Confirm NVIDIA DLSS Swap",
+                    MessageBoxButton.YesNo,
+                    confirmIcon);
+                if (answer != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
+        }
+
         UpscalerActionResult result = _upscalerManager.ApplyToGame(profile, _config.Global);
         RefreshUpscalerInspection();
 
@@ -1985,6 +2007,7 @@ public partial class MainWindow : Window
             ApplyOptiScalerCompatBanner(
                 OptiScalerCompatibility.Unknown,
                 "Locate the game's .exe first to check if OptiScaler is likely to work.");
+            ApplyDlssSwapPreview(null, showWhenEmpty: false);
             UpscalerVerifyDetailText.Text = string.Empty;
             UpscalerVerifyDetailText.Visibility = Visibility.Collapsed;
             ApplyUpscalerButton.Content = "Apply Upscaler Files";
@@ -2003,13 +2026,15 @@ public partial class MainWindow : Window
 
         GameUpscalerInspection inspection;
         UpscalerVerificationReport verify;
+        DlssSwapPreview dlssPreview;
         try
         {
-            (inspection, verify) = await Task.Run(() =>
+            (inspection, verify, dlssPreview) = await Task.Run(() =>
             {
                 GameUpscalerInspection insp = _upscalerManager.InspectGame(profileSnapshot);
                 UpscalerVerificationReport ver = _upscalerManager.VerifyGame(profileSnapshot, globalSnapshot);
-                return (insp, ver);
+                DlssSwapPreview dlss = _upscalerManager.PreviewDlssSwap(profileSnapshot, globalSnapshot);
+                return (insp, ver, dlss);
             }, ct);
         }
         catch (OperationCanceledException)
@@ -2035,6 +2060,7 @@ public partial class MainWindow : Window
 
         UpscalerStatusText.Text = inspection.Summary;
         ApplyOptiScalerCompatBanner(inspection.OptiScalerCompatibility, inspection.OptiScalerGuidance);
+        ApplyDlssSwapPreview(dlssPreview, showWhenEmpty: current.EnableDlssSwap);
 
         if (verify.HasManagedDeployment || verify.Health != UpscalerVerificationHealth.NotConfigured)
         {
@@ -2063,6 +2089,88 @@ public partial class MainWindow : Window
         ApplyUpscalerButton.IsEnabled = inspection.HasGameDirectory && !hasAntiCheat;
         VerifyUpscalerButton.IsEnabled = inspection.HasGameDirectory;
         RestoreUpscalerButton.IsEnabled = inspection.HasManagedDeployment;
+    }
+
+    private void ApplyDlssSwapPreview(DlssSwapPreview? preview, bool showWhenEmpty)
+    {
+        if (DlssPreviewBanner is null ||
+            DlssPreviewHeaderText is null ||
+            DlssPreviewItemsText is null ||
+            DlssPreviewWarningsText is null ||
+            DlssPreviewCompatNoteText is null)
+        {
+            return;
+        }
+
+        if (preview is null || (preview.Items.Count == 0 && !showWhenEmpty))
+        {
+            DlssPreviewBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DlssPreviewHeaderText.Text = preview.Headline;
+        if (preview.Items.Count > 0)
+        {
+            DlssPreviewItemsText.Text = string.Join("\n", preview.Items.Select(FormatDlssSwapPreviewItem));
+            DlssPreviewItemsText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DlssPreviewItemsText.Text = string.Empty;
+            DlssPreviewItemsText.Visibility = Visibility.Collapsed;
+        }
+
+        if (preview.Warnings.Count > 0)
+        {
+            DlssPreviewWarningsText.Text = string.Join("\n", preview.Warnings.Select(w => $"⚠ {w}"));
+            DlssPreviewWarningsText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DlssPreviewWarningsText.Text = string.Empty;
+            DlssPreviewWarningsText.Visibility = Visibility.Collapsed;
+        }
+
+        DlssPreviewCompatNoteText.Text = preview.CompatibilityNote;
+        DlssPreviewBanner.BorderBrush = (Brush)FindResource(
+            preview.BlockedByAntiCheat || preview.Warnings.Count > 0 ? "WarningBrush" : "BorderSubtleBrush");
+        DlssPreviewBanner.Visibility = Visibility.Visible;
+    }
+
+    internal static string FormatDlssSwapPreviewItem(DlssSwapPlanItem item)
+    {
+        string badge = item.VersionComparison switch
+        {
+            DlssVersionComparison.Upgrade => "↑",
+            DlssVersionComparison.Same => "=",
+            DlssVersionComparison.Downgrade => "↓",
+            DlssVersionComparison.MissingReplacement => "–",
+            _ => "?"
+        };
+        return $"[{badge}] {item.ActionSummary}";
+    }
+
+    internal static string BuildDlssApplyConfirmationMessage(DlssSwapPreview preview)
+    {
+        List<string> lines =
+        [
+            preview.Headline,
+            string.Empty,
+            .. preview.Items.Select(FormatDlssSwapPreviewItem)
+        ];
+
+        if (preview.Warnings.Count > 0)
+        {
+            lines.Add(string.Empty);
+            lines.Add("Warnings:");
+            lines.AddRange(preview.Warnings.Select(w => $"• {w}"));
+        }
+
+        lines.Add(string.Empty);
+        lines.Add(preview.CompatibilityNote);
+        lines.Add(string.Empty);
+        lines.Add("Apply these changes now?");
+        return string.Join("\n", lines);
     }
 
     private void ApplyOptiScalerCompatBanner(OptiScalerCompatibility status, string guidance)

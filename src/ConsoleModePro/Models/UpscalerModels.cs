@@ -108,3 +108,36 @@ public sealed record UpscalerVerificationReport(
     string Headline,
     string Detail,
     IReadOnlyList<UpscalerFileCheckResult> Files);
+
+public enum DlssVersionComparison
+{
+    Upgrade,
+    Same,
+    Downgrade,
+    Unknown,
+    MissingReplacement
+}
+
+public sealed record DlssSwapPlanItem(
+    string FileName,
+    string TargetRelativePath,
+    string InstalledVersion,
+    string ReplacementVersion,
+    string SourcePath,
+    bool HasExistingBackup,
+    bool WillSwap,
+    DlssVersionComparison VersionComparison,
+    string ActionSummary,
+    string Warning = "");
+
+public sealed record DlssSwapPreview(
+    bool HasGameDirectory,
+    bool HasDlssLibraryDirectory,
+    bool BlockedByAntiCheat,
+    bool IsIncompleteSet,
+    int MatchedSwapCount,
+    int MissingReplacementCount,
+    string Headline,
+    string CompatibilityNote,
+    IReadOnlyList<DlssSwapPlanItem> Items,
+    IReadOnlyList<string> Warnings);
