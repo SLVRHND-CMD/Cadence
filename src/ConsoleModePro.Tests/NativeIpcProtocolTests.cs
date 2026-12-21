@@ -38,7 +38,12 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(144, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityFlags)).ToInt32());
         Assert.Equal(148, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityRecommendedFps)).ToInt32());
         Assert.Equal(152, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilityCulprit)).ToInt32());
-        Assert.Equal(184, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
+        Assert.Equal(184, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.TargetSyncInterval)).ToInt32());
+        Assert.Equal(188, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ScanoutJudderCount)).ToInt32());
+        Assert.Equal(192, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ScanoutJitterUs)).ToInt32());
+        Assert.Equal(196, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.GpuWaitTimeUs)).ToInt32());
+        Assert.Equal(200, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ActiveSyncInterval)).ToInt32());
+        Assert.Equal(204, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
 
         Assert.Equal(0, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.StatusCode)).ToInt32());
         Assert.Equal(4, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Flags)).ToInt32());
@@ -84,8 +89,11 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(1u << 0, (uint)NativeFeatureFlags.ForceFlipModel);
         Assert.Equal(1u << 1, (uint)NativeFeatureFlags.AllowTearing);
         Assert.Equal(1u << 2, (uint)NativeFeatureFlags.EnableOverlay);
+        Assert.Equal(1u << 3, (uint)NativeFeatureFlags.FlagGpuFencePacing);
+        Assert.Equal(1u << 4, (uint)NativeFeatureFlags.FlagVrrMode);
         Assert.Equal(1u << 5, (uint)NativeFeatureFlags.OverlayStartHidden);
         Assert.Equal(1u << 6, (uint)NativeFeatureFlags.OverlayGraphMode);
+        Assert.Equal(1u << 7, (uint)NativeFeatureFlags.FlagFrameGenAware);
     }
 
     [Fact]
@@ -98,6 +106,7 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(4u, (uint)StabilityVerdict.BackgroundInterference);
         Assert.Equal(5u, (uint)StabilityVerdict.MemoryOrPagingHitch);
         Assert.Equal(6u, (uint)StabilityVerdict.PacingJitter);
+        Assert.Equal(7u, (uint)StabilityVerdict.ScanoutCadenceDrift);
 
         Assert.Equal(0u, (uint)StabilityOptimizationFlags.None);
         Assert.Equal(1u << 0, (uint)StabilityOptimizationFlags.CpuAffinityOptimized);

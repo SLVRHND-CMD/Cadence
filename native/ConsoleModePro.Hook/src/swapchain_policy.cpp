@@ -6,11 +6,40 @@ SwapChainUpgradeDecision EvaluateSwapChainUpgrade(const SwapChainUpgradeRequest&
     SwapChainUpgradeDecision decision{};
     decision.target_buffer_count = req.buffer_count;
 
+    if (!req.windowed || (!req.is_dx11 && !req.is_dx12)) {
+        return decision;
+    }
+
+    if (req.is_dx12) {
+        if (!req.want_allow_tearing && !req.want_waitable_object) {
+            return decision;
+        }
+
+        decision.use_flip_discard = false;
+        decision.target_buffer_count = req.buffer_count < 2u ? 2u : req.buffer_count;
+
+        if (req.want_allow_tearing && req.tearing_supported) {
+            decision.add_allow_tearing = true;
+            if ((req.current_flags & kDxgiFlagAllowTearing) == 0u) {
+                decision.injected_flags_mask |= kDxgiFlagAllowTearing;
+            }
+        }
+
+        if (req.want_waitable_object) {
+            decision.add_waitable_object = true;
+            if ((req.current_flags & kDxgiFlagFrameLatencyWaitableObject) == 0u) {
+                decision.injected_flags_mask |= kDxgiFlagFrameLatencyWaitableObject;
+            }
+        }
+
+        decision.should_upgrade = decision.injected_flags_mask != 0u ||
+                                  decision.target_buffer_count != req.buffer_count;
+        return decision;
+    }
+
     // Flip model upgrades are strictly scoped to windowed, non-MSAA DX11 swapchains
     // with compatible non-sRGB formats.
-    if (!req.is_dx11 ||
-        !req.windowed ||
-        req.sample_count > 1u ||
+    if (req.sample_count > 1u ||
         req.is_srgb_format ||
         !req.is_flip_compatible_format) {
         return decision;
@@ -50,6 +79,29 @@ SwapChainUpgradeDecision EvaluateSwapChainUpgrade(const SwapChainUpgradeRequest&
 
 uint32_t ComputeResizeBuffersFlags(uint32_t game_flags, uint32_t injected_flags_mask) {
     return game_flags | injected_flags_mask;
+}
+
+uint32_t ComputeEffectiveSyncInterval(
+    uint32_t raw_sync_interval,
+    uint32_t target_sync_interval,
+    bool want_vrr_mode,
+    bool want_allow_tearing,
+    bool has_allow_tearing,
+    bool is_fullscreen,
+    uint32_t present_flags) {
+    if ((present_flags & kDxgiPresentTest) != 0u) {
+        return raw_sync_interval;
+    }
+
+    if (want_vrr_mode && want_allow_tearing && has_allow_tearing && !is_fullscreen) {
+        return 0u;
+    }
+
+    if (!want_vrr_mode && target_sync_interval >= 1u && target_sync_interval <= 4u) {
+        return target_sync_interval;
+    }
+
+    return raw_sync_interval;
 }
 
 bool ShouldInjectPresentTearing(

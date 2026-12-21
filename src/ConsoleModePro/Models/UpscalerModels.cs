@@ -20,7 +20,8 @@ public sealed record GameUpscalerInspection(
     bool OptiScalerInstalled,
     IReadOnlyList<string> DetectedAntiCheatFiles,
     bool HasManagedDeployment,
-    string Summary);
+    string Summary,
+    bool HasManagedFrameGenDll = false);
 
 public sealed record UpscalerActionResult(bool Succeeded, string Message);
 

@@ -34,9 +34,9 @@ public sealed class StabilityGuardTests
 
         public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
         public NativeEngineStatus GetStatus() => new(true, "hook.dll", true, 7777, NativeGraphicsApi.Vulkan, 40.0, 25.0, true);
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null) =>
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0) =>
             new(true, 7777, "Attached");
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags)
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0)
         {
             UpdateCalls.Add((targetFps, pacingMode, flags));
             return true;
@@ -391,5 +391,166 @@ public sealed class StabilityGuardTests
         Assert.NotNull(guard.LastSessionSummary);
         Assert.Equal("RDR2.exe", guard.LastSessionSummary!.ExeName);
         Assert.True(sysProvider.ResetCalls >= 2);
+    }
+
+    [Fact]
+    public void BottleneckAnalyzer_ShaderSpike_IsFilteredAndFreezesAutoTierStreak()
+    {
+        var analyzer = new BottleneckAnalyzer();
+        var autoTier = new AutoTierController();
+        var caps = new DisplayCapabilities
+        {
+            CurrentRefreshRateHz = 120,
+            SupportedRefreshRatesHz = [60, 120]
+        };
+        autoTier.Reset(TargetFpsMode.Performance60, 60);
+        DateTimeOffset t = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
+
+        // Warm up with 12 clean 10 ms frames at 60 FPS (median 10.0 <= 85% of 16.67 ms = 14.17 ms)
+        for (int i = 0; i < 12; i++)
+        {
+            var clean = new FrameStabilitySnapshot(
+                FrameCount: (ulong)(i + 1) * 60,
+                LastWorkTimeMs: 10.0,
+                AvgWorkTimeMs: 10.0,
+                P99FrameTimeMs: 12.0,
+                OnePercentLowFps: 59.0,
+                HitchCount: 0,
+                BudgetOverrunCount: 0,
+                HeadroomPercent: 40.0,
+                JitterMs: 0.4);
+            analyzer.Evaluate(clean, Sys(), 60, StabilityOptimizationFlags.None, t.AddSeconds(i));
+        }
+
+        // Build an active overload streak of 3 (below threshold 6)
+        for (int i = 0; i < 3; i++)
+        {
+            var over = new FrameStabilitySnapshot(
+                FrameCount: 2000UL + (ulong)i * 60,
+                LastWorkTimeMs: 20.0,
+                AvgWorkTimeMs: 20.0,
+                P99FrameTimeMs: 22.0,
+                OnePercentLowFps: 45.0,
+                HitchCount: 0,
+                BudgetOverrunCount: (uint)(i + 1) * 20,
+                HeadroomPercent: 0.0,
+                JitterMs: 1.5);
+            Assert.Equal(AutoTierAction.None, autoTier.Evaluate(t.AddSeconds(20 + i), over, 0.5, 0, caps, SyncStrategy.FixedIntegerRefresh, enabled: true).Action);
+        }
+
+        // Inject a 2-frame shader-compilation spike while rolling median work stays 10.0 ms
+        var spike = new FrameStabilitySnapshot(
+            FrameCount: 12 * 60 + 60,
+            LastWorkTimeMs: 28.0,
+            AvgWorkTimeMs: 10.2,
+            P99FrameTimeMs: 28.0,
+            OnePercentLowFps: 35.7,
+            HitchCount: 2,
+            BudgetOverrunCount: 1,
+            HeadroomPercent: 38.0,
+            JitterMs: 2.2);
+        StabilityDiagnosis diag = analyzer.Evaluate(spike, Sys(), 60, StabilityOptimizationFlags.None, t.AddSeconds(13));
+        Assert.True(analyzer.LastSampleWasShaderSpike);
+        Assert.Equal(StabilityVerdict.Stable, diag.Verdict);
+        Assert.Contains("Transient shader/traversal spike filtered", diag.Detail);
+
+        // Spike must freeze _overloadStreak at 3 (not step down, not wipe streak)
+        AutoTierDecision spikeDecision = autoTier.Evaluate(t.AddSeconds(23), spike, 0.5, 2, caps, SyncStrategy.FixedIntegerRefresh, enabled: true, isShaderSpike: true);
+        Assert.Equal(AutoTierAction.None, spikeDecision.Action);
+
+        // 3 more genuine overload frames (3 + 3 = 6) now trigger step-down, proving streak was frozen (not reset to 0)
+        AutoTierDecision last = AutoTierDecision.NoChange(TargetFpsMode.Performance60, false);
+        for (int i = 0; i < 3; i++)
+        {
+            var over = new FrameStabilitySnapshot(
+                FrameCount: 3000UL + (ulong)i * 60,
+                LastWorkTimeMs: 20.0,
+                AvgWorkTimeMs: 20.0,
+                P99FrameTimeMs: 22.0,
+                OnePercentLowFps: 45.0,
+                HitchCount: 0,
+                BudgetOverrunCount: (uint)(i + 1) * 20,
+                HeadroomPercent: 0.0,
+                JitterMs: 1.5);
+            last = autoTier.Evaluate(t.AddSeconds(24 + i), over, 0.5, 0, caps, SyncStrategy.FixedIntegerRefresh, enabled: true);
+        }
+        Assert.Equal(AutoTierAction.StepDown, last.Action);
+    }
+
+    [Fact]
+    public void BottleneckAnalyzer_ScanoutCadenceDrift_RespectsPrecedence()
+    {
+        DateTimeOffset t = new(2026, 12, 20, 11, 0, 0, TimeSpan.Zero);
+
+        FrameStabilitySnapshot MakeSnap(ulong frameCount, uint judder) => new(
+            FrameCount: frameCount,
+            LastWorkTimeMs: 12.0,
+            AvgWorkTimeMs: 12.0,
+            P99FrameTimeMs: 25.0,
+            OnePercentLowFps: 40.0,
+            HitchCount: 0,
+            BudgetOverrunCount: 0,
+            HeadroomPercent: 52.0,
+            JitterMs: 0.3,
+            ScanoutJudderCount: judder,
+            ScanoutJitterMs: 4.5,
+            GpuWaitTimeMs: 8.2,
+            ActiveSyncInterval: 0u);
+
+        // 1. CPU flat, scanout jitter high, no background/memory stall -> ScanoutCadenceDrift
+        var a1 = new BottleneckAnalyzer();
+        StabilityDiagnosis d1 = default!;
+        for (int i = 1; i <= 4; i++)
+        {
+            d1 = a1.Evaluate(MakeSnap((ulong)i * 40, (uint)i * 2), Sys(), 40, StabilityOptimizationFlags.None, t.AddSeconds(i));
+        }
+        Assert.Equal(StabilityVerdict.ScanoutCadenceDrift, d1.Verdict);
+
+        // 2. Background hog takes precedence over ScanoutCadenceDrift (Review Focus #5)
+        var a2 = new BottleneckAnalyzer();
+        StabilityDiagnosis d2 = default!;
+        for (int i = 1; i <= 4; i++)
+        {
+            d2 = a2.Evaluate(MakeSnap((ulong)i * 40, (uint)i * 2), Sys(topBg: "MsMpEng.exe", topBgCpu: 20.0), 40, StabilityOptimizationFlags.None, t.AddSeconds(i));
+        }
+        Assert.Equal(StabilityVerdict.BackgroundInterference, d2.Verdict);
+
+        // 3. VRAM saturation takes precedence over ScanoutCadenceDrift (Review Focus #5)
+        var a3 = new BottleneckAnalyzer();
+        StabilityDiagnosis d3 = default!;
+        for (int i = 1; i <= 4; i++)
+        {
+            d3 = a3.Evaluate(MakeSnap((ulong)i * 40, (uint)i * 2), Sys(vramPct: 96.0), 40, StabilityOptimizationFlags.None, t.AddSeconds(i));
+        }
+        Assert.Equal(StabilityVerdict.MemoryOrPagingHitch, d3.Verdict);
+    }
+
+    [Fact]
+    public void StabilityGuardService_ReportMarkdown_IncludesScanoutAndGpuFields()
+    {
+        var display = new FakeDisplay();
+        var engine = new FakeEngine();
+        var watcher = new FakeWatcher();
+        var config = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, new NoOpVrrProvider(), config);
+        using var guard = new StabilityGuardService(orchestrator, engine, display, new StubSystemTelemetryProvider { NextSample = Sys() }, sampleSynchronously: true);
+
+        Assert.True(orchestrator.ActivateProfile(new GameProfile { ExeName = "game.exe", DisplayName = "Scanout Test", TargetFpsMode = TargetFpsMode.Balanced40 }, isManual: true));
+        DateTimeOffset t = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        for (int i = 1; i <= 4; i++)
+        {
+            var status = new NativeEngineStatus(
+                true, "hook.dll", true, 7777, NativeGraphicsApi.DirectX12, 40.0, 25.0, true,
+                StabilityTelemetry: new FrameStabilitySnapshot(
+                    (ulong)i * 40, 12.0, 12.0, 25.0, 40.0, 0, 0, 52.0, 0.3,
+                    ScanoutJudderCount: (uint)i, ScanoutJitterMs: 3.4, GpuWaitTimeMs: 7.1, ActiveSyncInterval: 3u));
+            guard.ProcessTick(status, t.AddSeconds(i));
+        }
+
+        string md = guard.BuildDiagnosticReportMarkdown();
+        Assert.Contains("Scanout Jitter", md);
+        Assert.Contains("Scanout Judder", md);
+        Assert.Contains("GPU Wait", md);
+        Assert.Contains("SyncInterval", md);
     }
 }

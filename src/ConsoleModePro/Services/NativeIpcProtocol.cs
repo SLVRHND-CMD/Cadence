@@ -26,8 +26,11 @@ public enum NativeFeatureFlags : uint
     ForceFlipModel = 1u << 0,
     AllowTearing = 1u << 1,
     EnableOverlay = 1u << 2,
+    FlagGpuFencePacing = 1u << 3,
+    FlagVrrMode = 1u << 4,
     OverlayStartHidden = 1u << 5,
-    OverlayGraphMode = 1u << 6
+    OverlayGraphMode = 1u << 6,
+    FlagFrameGenAware = 1u << 7
 }
 
 /// <summary>
@@ -105,6 +108,7 @@ public unsafe struct NativeIpcBlock
     public const int OverlayCommandSequenceOffset = 72;
     public const int OverlayVisibleOffset = 92;
     public const int StabilityPayloadOffset = 140;
+    public const int TargetSyncIntervalOffset = 184;
 
     [FieldOffset(0)] public uint Magic;
     [FieldOffset(4)] public uint Version;
@@ -144,7 +148,13 @@ public unsafe struct NativeIpcBlock
     [FieldOffset(148)] public uint StabilityRecommendedFps;
     [FieldOffset(152)] public fixed byte StabilityCulprit[32];
 
-    [FieldOffset(184)] public fixed byte Reserved[72];
+    [FieldOffset(184)] public uint TargetSyncInterval;
+    [FieldOffset(188)] public uint ScanoutJudderCount;
+    [FieldOffset(192)] public uint ScanoutJitterUs;
+    [FieldOffset(196)] public uint GpuWaitTimeUs;
+    [FieldOffset(200)] public uint ActiveSyncInterval;
+
+    [FieldOffset(204)] public fixed byte Reserved[52];
 
     public void ApplyHostConfigPayload(uint configSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
     {

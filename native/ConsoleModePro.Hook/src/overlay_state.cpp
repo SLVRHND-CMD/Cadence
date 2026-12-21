@@ -198,6 +198,8 @@ const char* OverlayState::VerdictLabel(ipc::StabilityVerdictCode code) {
             return "VRAM/RAM Hitch";
         case ipc::StabilityVerdictCode::PacingJitter:
             return "Pacing Jitter";
+        case ipc::StabilityVerdictCode::ScanoutCadenceDrift:
+            return "Scanout Drift";
         case ipc::StabilityVerdictCode::Unknown:
         default:
             return "Analyzing";

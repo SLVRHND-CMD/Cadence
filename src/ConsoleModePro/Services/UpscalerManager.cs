@@ -137,12 +137,28 @@ public sealed class UpscalerManager : IUpscalerManager
 
         string manifestPath = Path.Combine(gameDir, ManifestFileName);
         bool hasManagedDeployment = File.Exists(manifestPath);
-        if (hasManagedDeployment && TryLoadManifest(manifestPath, out _) is { OptiScalerDeployed: true })
+        bool hasManagedFrameGenDll = false;
+        if (hasManagedDeployment && TryLoadManifest(manifestPath, out _) is { OptiScalerDeployed: true } manifest)
         {
             if (File.Exists(Path.Combine(gameDir, "dxgi.dll")) ||
                 File.Exists(Path.Combine(gameDir, "OptiScaler.dll")))
             {
                 optiInstalled = true;
+            }
+
+            if (manifest.Files is not null)
+            {
+                hasManagedFrameGenDll = manifest.Files.Any(entry =>
+                {
+                    if (entry is null || string.IsNullOrWhiteSpace(entry.RelativePath))
+                    {
+                        return false;
+                    }
+
+                    string fileName = Path.GetFileName(entry.RelativePath);
+                    return string.Equals(fileName, "dlssg_to_fsr3_amd_is_better.dll", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(fileName, "nvngx_dlssg.dll", StringComparison.OrdinalIgnoreCase);
+                });
             }
         }
 
@@ -166,7 +182,8 @@ public sealed class UpscalerManager : IUpscalerManager
             optiInstalled,
             antiCheat,
             hasManagedDeployment,
-            summary);
+            summary,
+            hasManagedFrameGenDll);
     }
 
     public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global)

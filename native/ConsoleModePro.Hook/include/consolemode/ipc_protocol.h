@@ -37,6 +37,7 @@ enum class StabilityVerdictCode : uint32_t {
     BackgroundInterference = 4,
     MemoryOrPagingHitch = 5,
     PacingJitter = 6,
+    ScanoutCadenceDrift = 7,
 };
 
 enum StabilityStatusFlags : uint32_t {
@@ -52,8 +53,11 @@ enum FeatureFlags : uint32_t {
     FlagForceFlipModel = 1u << 0,
     FlagAllowTearing = 1u << 1,
     FlagEnableOverlay = 1u << 2,
+    FlagGpuFencePacing = 1u << 3,
+    FlagVrrMode = 1u << 4,
     FlagOverlayStartHidden = 1u << 5,
     FlagOverlayGraphMode = 1u << 6,
+    FlagFrameGenAware = 1u << 7,
 };
 
 #pragma pack(push, 8)
@@ -101,8 +105,15 @@ struct IpcBlock {
     uint32_t stability_recommended_fps;
     char stability_culprit[32];
 
-    // Reserved for future milestones (bytes 184..255)
-    uint8_t reserved[72];
+    // VRR & scanout telemetry extensions (bytes 184..203)
+    uint32_t target_sync_interval;   // Host-written inside config_sequence seqlock
+    uint32_t scanout_judder_count;   // Hook-written
+    uint32_t scanout_jitter_us;      // Hook-written
+    uint32_t gpu_wait_time_us;       // Hook-written
+    uint32_t active_sync_interval;   // Hook-written
+
+    // Reserved for future milestones (bytes 204..255)
+    uint8_t reserved[52];
 };
 #pragma pack(pop)
 
@@ -133,6 +144,11 @@ static_assert(offsetof(IpcBlock, stability_status_code) == 140);
 static_assert(offsetof(IpcBlock, stability_flags) == 144);
 static_assert(offsetof(IpcBlock, stability_recommended_fps) == 148);
 static_assert(offsetof(IpcBlock, stability_culprit) == 152);
-static_assert(offsetof(IpcBlock, reserved) == 184);
+static_assert(offsetof(IpcBlock, target_sync_interval) == 184);
+static_assert(offsetof(IpcBlock, scanout_judder_count) == 188);
+static_assert(offsetof(IpcBlock, scanout_jitter_us) == 192);
+static_assert(offsetof(IpcBlock, gpu_wait_time_us) == 196);
+static_assert(offsetof(IpcBlock, active_sync_interval) == 200);
+static_assert(offsetof(IpcBlock, reserved) == 204);
 
 } // namespace consolemode::ipc

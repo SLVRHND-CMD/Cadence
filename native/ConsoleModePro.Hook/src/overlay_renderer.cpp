@@ -1031,6 +1031,7 @@ ImVec4 StabilityVerdictColor(ipc::StabilityVerdictCode code) {
         case ipc::StabilityVerdictCode::Stable:
             return ImVec4(0.06f, 0.78f, 0.51f, 1.00f);
         case ipc::StabilityVerdictCode::PacingJitter:
+        case ipc::StabilityVerdictCode::ScanoutCadenceDrift:
             return ImVec4(0.96f, 0.62f, 0.04f, 1.00f);
         case ipc::StabilityVerdictCode::GpuBound:
         case ipc::StabilityVerdictCode::CpuBound:
@@ -1166,6 +1167,18 @@ void DrawOverlayUi(
                     telemetry.hitch_count,
                     telemetry.budget_overrun_count,
                     jitter_ms);
+                const float scanout_jitter_ms = static_cast<float>(telemetry.scanout_jitter_us) / 1000.0f;
+                const bool gpu_paced = (active_flags & ipc::FlagGpuFencePacing) != 0u;
+                char sync_buf[24]{};
+                if (telemetry.active_sync_interval == 0u) {
+                    std::snprintf(sync_buf, sizeof(sync_buf), "VRR");
+                } else {
+                    std::snprintf(sync_buf, sizeof(sync_buf), "Sync %u", telemetry.active_sync_interval);
+                }
+                ImGui::Text("Scanout: %.1f ms  |  %s  |  Pace: %s",
+                    scanout_jitter_ms,
+                    sync_buf,
+                    gpu_paced ? "GPU" : "CPU");
                 if (boost_summary[0] != '\0') {
                     ImGui::Text("Boosts: %s", boost_summary);
                 }
@@ -1266,6 +1279,10 @@ void DrawOverlayUi(
                 telemetry.hitch_count,
                 telemetry.budget_overrun_count,
                 jitter_ms);
+            ImGui::Text("Scanout: %.1f ms  |  Judder: %u  |  GPU Wait: %.1f ms",
+                static_cast<float>(telemetry.scanout_jitter_us) / 1000.0f,
+                telemetry.scanout_judder_count,
+                static_cast<float>(telemetry.gpu_wait_time_us) / 1000.0f);
             ImGui::TextUnformatted("Diagnosis: ");
             ImGui::SameLine(0.0f, 0.0f);
             ImGui::TextColored(verdict_color, "%s", verdict_label);

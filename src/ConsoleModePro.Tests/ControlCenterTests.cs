@@ -40,12 +40,12 @@ public sealed class ControlCenterTests
         public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
         public NativeEngineStatus GetStatus() =>
             new(HookPresent, "hook.dll", Ipc, Telemetry ? 4321u : 0u, Api, 40, 25, Telemetry);
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0)
         {
             AttachCalls.Add(exeName);
             return new NativeAttachResult(true, 4321, "Attached");
         }
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags) => true;
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0) => true;
         public bool UpdateStabilityStatus(StabilityVerdict verdict, StabilityOptimizationFlags flags, uint recommendedFps, string? culpritProcessName) => true;
         public void ClearActiveConfig() { }
         public void Dispose() { }
@@ -569,6 +569,42 @@ public sealed class ControlCenterTests
         Assert.Contains("Red Dead Redemption 2", lastText);
         Assert.Contains("2 hitch(es)", lastText);
         Assert.Equal("WarningBrush", lastBrush);
+
+        var scanoutDiag = stableDiag with
+        {
+            Verdict = StabilityVerdict.ScanoutCadenceDrift,
+            Headline = "Display scanout cadence drift"
+        };
+        var (scanoutText, scanoutBrush) = MainWindow.FormatStabilityHeader(scanoutDiag, null);
+        Assert.Contains("Display scanout cadence drift", scanoutText);
+        Assert.Equal("WarningBrush", scanoutBrush);
+    }
+
+    [Fact]
+    public void MainWindow_FormatStabilityMetrics_IncludesScanoutJitterAndSyncMode()
+    {
+        var vrrSnap = new FrameStabilitySnapshot(120, 14.0, 14.0, 25.0, 39.2, 0, 0, 44.0, 0.3,
+            ScanoutJudderCount: 2, ScanoutJitterMs: 1.45, GpuWaitTimeMs: 2.1, ActiveSyncInterval: 0);
+        var vrrDiag = new StabilityDiagnosis(
+            StabilityVerdict.ScanoutCadenceDrift,
+            "Display scanout cadence drift",
+            "Detail",
+            "Tip",
+            null,
+            null,
+            StabilityOptimizationFlags.None,
+            95.0,
+            1,
+            vrrSnap,
+            null,
+            DateTimeOffset.UtcNow);
+
+        string vrrMetrics = MainWindow.FormatStabilityMetrics(vrrDiag);
+        Assert.Contains("Scanout Jitter: 1.45 ms (VRR)", vrrMetrics);
+
+        var fixedSnap = vrrSnap with { ScanoutJitterMs = 0.25, ActiveSyncInterval = 3 };
+        string fixedMetrics = MainWindow.FormatStabilityMetrics(vrrDiag with { LatestFrame = fixedSnap });
+        Assert.Contains("Scanout Jitter: 0.25 ms (Sync 3)", fixedMetrics);
     }
 
     private sealed class ConfigurableVrr(string summary, bool isSupported, bool enabled) : IVrrProvider

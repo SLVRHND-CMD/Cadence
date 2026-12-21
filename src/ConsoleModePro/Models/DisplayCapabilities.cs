@@ -98,6 +98,70 @@ public sealed class DisplayCapabilities
         }
     }
 
+    public static int ComputeVrrSafeCapFps(int activeHz)
+    {
+        if (activeHz <= 0)
+        {
+            return 15;
+        }
+
+        int margin = (int)Math.Ceiling((activeHz * activeHz) / 4096.0);
+        return Math.Clamp(activeHz - margin, 15, 360);
+    }
+
+    public int? GetBestVrrCeilingHz(TargetFpsMode mode)
+    {
+        if (mode is not (TargetFpsMode.Cinematic30 or TargetFpsMode.Balanced40))
+        {
+            return null;
+        }
+
+        bool alreadyClean = mode == TargetFpsMode.Cinematic30
+            ? Is30Multiple(CurrentRefreshRateHz)
+            : Is40Multiple(CurrentRefreshRateHz);
+        if (alreadyClean)
+        {
+            return null;
+        }
+
+        int[] preferred = [240, 239, 120, 119];
+        foreach (int candidate in preferred)
+        {
+            if (SupportedRefreshRatesHz.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    public static uint ComputeFixedSyncInterval(TargetFpsMode mode, int activeHz)
+    {
+        int targetFps = GetTargetFps(mode);
+        if (targetFps <= 0 || activeHz <= 0)
+        {
+            return 0u;
+        }
+
+        int normalizedHz = activeHz switch
+        {
+            59 => 60,
+            119 => 120,
+            179 => 180,
+            239 => 240,
+            _ => activeHz
+        };
+
+        if (normalizedHz % targetFps != 0)
+        {
+            return 0u;
+        }
+
+        int divisor = normalizedHz / targetFps;
+        return divisor is >= 1 and <= 4 ? (uint)divisor : 0u;
+    }
+
     public RationalFps GetTargetRationalFps(
         TargetFpsMode mode,
         int customTargetFps,
