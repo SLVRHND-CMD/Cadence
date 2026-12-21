@@ -43,7 +43,7 @@ Because Cadence is a free open-source tool without a paid code-signing certifica
 1. Download **only** from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) along with `SHA256SUMS.txt`.
 2. Verify the ZIP checksum in PowerShell:
    ```powershell
-   Get-FileHash Cadence-v1.5.1-win-x64.zip -Algorithm SHA256
+   Get-FileHash Cadence-v1.6.0-win-x64.zip -Algorithm SHA256
    ```
    *(Replace the filename with the version you downloaded and compare against `SHA256SUMS.txt`.)*
 3. If the hash matches, click **More info → Run anyway** on the SmartScreen prompt and keep all extracted files together in a normal folder (avoid running directly from inside the `.zip`).
@@ -78,7 +78,11 @@ Updating `Cadence.exe` never deletes or modifies files inside your game folders.
 
 Cadence never bundles or downloads proprietary NVIDIA DLLs; swaps always come from a local folder you select.
 
-- **"No matching NVIDIA DLSS DLLs found":** Confirm your selected local DLSS library folder directly contains matching filenames (`nvngx_dlss.dll`, `nvngx_dlssg.dll`, or `nvngx_dlssd.dll`) matching the DLLs detected inside the game folder.
+- **No matching NVIDIA DLSS DLLs found:** Confirm your selected local DLSS library folder directly contains matching filenames (`nvngx_dlss.dll`, `nvngx_dlssg.dll`, or `nvngx_dlssd.dll`) matching the DLLs detected inside the game folder.
+- **Downgrade, unknown-version, or incomplete-set warnings:** Starting in **v1.6.0**, Cadence previews every planned DLL swap (installed version → replacement version and `.cmpro.orig` backup action) before applying.
+  - A **downgrade warning** means the replacement DLL in your local folder is older than the game's installed file.
+  - An **unknown-version warning** means the PE file version could not be read or compared reliably.
+  - An **incomplete DLL set warning** means only some of the game's detected DLSS DLLs matched your local folder; mixing component versions can cause crashes or visual artifacts.
 - **Version mismatches or instability after swapping:** Matching filenames do not guarantee compatibility with every game build or paired DLSS component. If a game crashes or shows artifacts after a swap, click **Restore Original Files** (or verify game files in your launcher).
 - **Blocked: unsafe link, junction, traversal, or stream path:** Starting in **v1.5.1**, Cadence rejects reparse points, junctions, symbolic links, `..` traversal segments, rooted paths, and alternate data streams inside the game folder during scanning, applying, verifying, and restoring. This keeps all DLL operations strictly inside the target game directory.
   - Legitimate symlinked Steam/Epic/GOG library roots *above* the game directory still work.
@@ -89,12 +93,21 @@ Cadence never bundles or downloads proprietary NVIDIA DLLs; swaps always come fr
 
 ---
 
-## 7. Reporting an Issue
+## 7. Profile Import / Export Issues
+
+- **Unsupported schema version:** Cadence rejects profile bundles with an unrecognized future `SchemaVersion` instead of guessing how to interpret them. Update Cadence or export from a matching version.
+- **File size or profile count limits:** Imports enforce a 5 MB file-size limit and a 500-profile limit. Failed imports are atomic — your existing profiles remain untouched.
+- **Duplicate executables or protected system apps:** Duplicate executable entries within a single import are deduplicated predictably, and protected Windows system executables are always skipped. Machine-local executable paths, display IDs, and audio endpoint IDs are stripped on export and preserved locally when updating an existing profile.
+
+---
+
+## 8. Reporting an Issue
 
 When opening a bug report or asking for help:
 
-1. **Export a Stability Guard report:** Click **Export Report…** to save a self-contained dark **`.html`** report (or `.md` / `.txt`).
-   - Reports do **not** include personal file paths, Windows usernames, or machine names.
-   - Review the **Top Background Process** field before posting publicly if you prefer to omit running app names (or enable **Hide top background process name in exported session reports** in **App Settings**).
-2. **Locate diagnostic logs:** Click **Advanced Settings → App Settings → Open Logs Folder** (or open `%AppData%\ConsoleModePro\logs\`). Logs rotate automatically every 7 days.
-3. Include your **Cadence version**, **Windows version**, **GPU vendor/driver**, **graphics API** (DX11/DX12/Vulkan/OpenGL), **display mode & refresh rate**, and whether VRR/HDR was active.
+1. **Copy a one-click Diagnostic Summary:** Click **Copy Summary** in the **Stability Guard** section to copy a concise, paste-ready summary containing your Cadence version, attach state (**Blocked Executable**, **Attach Failed**, **Hook Loaded (No Telemetry Yet)**, **Unrecognized Graphics API**, **Active**, or **Game Session Ended**), graphics API, FPS/sync mode, target display, and VRR/HDR/audio flags.
+2. **Export a full Stability Guard report:** Click **Export Report…** to save a self-contained dark **`.html`** report (with collapsible **Technical Details**), **`.md`**, or plain-text **`.txt`**.
+   - Reports do **not** include personal file paths, Windows usernames, machine names, or raw audio endpoint IDs.
+   - Review the **Top Background Process** field before posting publicly if you prefer to omit running app names (enable **Hide top background process name in exported session reports** in **App Settings** to redact it across HTML, Markdown, text, and **Copy Summary**).
+3. **Locate diagnostic logs:** Click **Advanced Settings → App Settings → Open Logs Folder** (or open `%AppData%\ConsoleModePro\logs\`). Logs rotate automatically every 7 days.
+4. Include your **Windows version**, **GPU vendor/driver**, and monitor refresh rate/VRR range if not already captured in the summary.

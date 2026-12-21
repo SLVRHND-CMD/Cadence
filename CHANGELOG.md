@@ -2,6 +2,18 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.6.0] - 2026-12-21
+
+*(Validation & Polish Release — [Full release notes](./docs/release-notes/v1.6.0.md))*
+
+### Native Testing, DLSS Swapper UX & Diagnostics
+- **Expanded Native C++20 Tests & CI:** Added 4 dedicated deterministic CTest targets (`swapchain_policy_tests`, `present_arbiter_tests`, `dx12_queue_registry_tests`, `ipc_client_tests`) alongside `frame_pacer_tests`, made `IpcClient` platform-independent with an external-block test seam and enum/flag sanitization, and wired all 5 targets into Windows and Linux CI.
+- **NVIDIA DLSS Swapper Preview & Warnings:** Added installed vs. replacement DLL version comparison, downgrade / unknown-version / incomplete-set warnings, a live pre-apply change preview banner, honest compatibility notes, and a pre-apply confirmation dialog before swapping.
+- **Richer Diagnostics, Copy Summary & Export Privacy:** Added one-click **Copy Summary**, plain-text report export (`.txt`), collapsible **Technical Details** in HTML exports, Cadence version / FPS / sync / display / VRR / HDR / audio metadata, distinct attach/session states, and privacy tests covering HTML, Markdown, text, and summary exports (verifying background process redaction and zero leakage of local paths, usernames, or machine names).
+- **Compatibility Matrix & Docs:** Separated automated CI coverage from physical hardware validation status (marking untested GPU/API combinations explicitly as **Not Yet Validated**) and updated troubleshooting for DLSS warnings, profile import/export, and issue reporting.
+
+---
+
 ## [v1.5.1] - 2026-12-21
 
 *(Safety & Reliability Patch — [Full release notes](./docs/release-notes/v1.5.1.md))*

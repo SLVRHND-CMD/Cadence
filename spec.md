@@ -61,6 +61,13 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 - **Profile Import / Export (`ProfilePortabilityService`):** Validated portable JSON import/export that strips machine-local paths/device IDs, clamps/sanitizes enums, preserves local paths on update, and rejects protected executables.
 - **Session Report Privacy Toggle:** `RedactBackgroundProcessInReports` replaces `TopBackgroundProcessName` with `[Redacted]` in both HTML and Markdown exports.
 
+### Milestone 7 — Reliability, Native Test Expansion, DLSS Preview & Diagnostics (`v1.5.1` – `v1.6.0`, *Code/Tests Implemented; Hardware Matrix In Progress*)
+- **v1.5.1 Hardening:** Game-folder reparse-point/symlink/traversal boundary enforcement in `UpscalerManager`, dynamic overlay hotkey labels, and atomic schema-checked `ProfilePortabilityService` imports.
+- **Native C++20 Test Expansion:** Platform-independent `IpcClient` (`include/consolemode/ipc_client.h`) with `AttachExternalBlock` test seam and enum/flag sanitization; 5 deterministic CTest targets (`frame_pacer_tests`, `swapchain_policy_tests`, `present_arbiter_tests`, `dx12_queue_registry_tests`, `ipc_client_tests`) wired into Windows & Linux CI.
+- **NVIDIA DLSS Swapper UX:** Pre-apply change preview (`PreviewDlssSwap`) displaying installed vs. replacement DLL versions, backup actions, downgrade/unknown-version/incomplete-set warnings, compatibility disclaimers, and confirmation prompt before swapping.
+- **Diagnostic Completeness & Privacy:** Enriched HTML (collapsible Technical Details), Markdown, plain-text, and one-click **Copy Summary** exports with Cadence version, distinct attach/session states (`BlockedExecutable`, `AttachFailed`, `HookLoadedNoTelemetry`, `GraphicsApiUnrecognized`, `ActiveTelemetry`, `SessionEnded`), FPS/sync settings, target display, and VRR/HDR/audio flags; redaction and path/host scrubbing tested across all 4 formats.
+- **Hardware Validation Tracking:** Physical AMD/NVIDIA/Intel-fallback and DX11/DX12/Vulkan/OpenGL validation rows explicitly separated from CI coverage and tracked as **Not Yet Validated** in `docs/COMPATIBILITY_MATRIX.md` until dated hardware logs are recorded.
+
 ### Future / Exploratory *(Not Implemented)*
 - **Intel IGCL** hardware VRR control.
 - **ETW (Event Tracing for Windows)** zero-delay process interception before first swapchain creation.
@@ -73,28 +80,28 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 ```text
 Cadence/
 ├── ConsoleModePro.sln
-├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + C++ unit tests
+├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 5 C++ CTest targets
 ├── TROUBLESHOOTING.md                   # User-facing troubleshooting & recovery guide
 ├── docs/
-│   ├── COMPATIBILITY_MATRIX.md          # Manual physical-hardware validation protocol & results log
+│   ├── COMPATIBILITY_MATRIX.md          # Automated CI vs. physical hardware validation matrix & log
 │   ├── media/                           # README visual mockups & architecture diagram
-│   └── release-notes/                   # Detailed GitHub release notes (v1.1.0 – v1.5.0)
+│   └── release-notes/                   # Detailed GitHub release notes (v1.1.0 – v1.6.0)
 ├── native/
 │   ├── ConsoleModePro.Hook/
 │   │   ├── include/consolemode/
 │   │   │   ├── ipc_protocol.h           # Packed binary shared-memory IPC layout (C++ <-> C#)
+│   │   │   ├── ipc_client.h             # Platform-independent IPC client & test seam
 │   │   │   └── frame_pacer.h            # Sub-ms rational frame pacer & telemetry tracker
 │   │   └── src/
 │   │       ├── frame_pacer.cpp          # Platform-independent pacing & hitch recovery
-│   │       ├── ipc_client.h/.cpp        # Windows Memory-Mapped File IPC client
+│   │       ├── ipc_client.cpp           # Shared-memory IPC client (Windows MMF + external test seam)
 │   │       ├── dxgi_hook.h/.cpp         # DX11 & DX12 IDXGISwapChain Present/Create hooks
 │   │       ├── vulkan_hook.h/.cpp       # Vulkan vkQueuePresentKHR hooks
 │   │       ├── opengl_hook.h/.cpp       # OpenGL wglSwapBuffers hooks
 │   │       ├── overlay_renderer.cpp     # Dear ImGui HUD & Quick Access Menu
 │   │       └── dllmain.cpp              # Hook bootstrap, timer resolution, clean unload
 │   ├── ConsoleModePro.Drivers/          # Native NVAPI (G-Sync) & ADLX (FreeSync) VRR driver DLL
-│   └── tests/
-│       └── frame_pacer_tests.cpp        # C++20 unit tests (CTest, runs on Windows & Linux)
+│   └── tests/                           # 5 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client)
 ├── src/
 │   ├── ConsoleModePro/                  # .NET 10 WPF x64 App (UI, Tray, Orchestrator, Injector)
 │   │   ├── Assets/                      # Cadence.png & Cadence.ico

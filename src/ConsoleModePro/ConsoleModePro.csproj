@@ -12,9 +12,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>Cadence</AssemblyName>
     <RootNamespace>ConsoleModePro</RootNamespace>
-    <Version>1.5.1</Version>
-    <AssemblyVersion>1.5.1.0</AssemblyVersion>
-    <FileVersion>1.5.1.0</FileVersion>
+    <Version>1.6.0</Version>
+    <AssemblyVersion>1.6.0.0</AssemblyVersion>
+    <FileVersion>1.6.0.0</FileVersion>
     <Product>Cadence</Product>
     <Description>Standalone Windows x64 retro-minimalist console frame pacing, overlay, VRR, and upscaler manager</Description>
     <ApplicationIcon>Assets\Cadence.ico</ApplicationIcon>

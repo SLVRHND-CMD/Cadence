@@ -13,13 +13,29 @@ Copy this block for each test rig:
 | Field | Value |
 | :--- | :--- |
 | **Date** | `YYYY-MM-DD` |
-| **Cadence Version / Commit** | `v1.5.1` / `<commit>` |
+| **Cadence Version / Commit** | `v1.6.0` / `<commit>` |
 | **Windows Version / Build** | e.g., Windows 11 24H2 (`26100.xxxx`) |
 | **CPU** | e.g., Ryzen 7 7800X3D / Core i7-13700K |
 | **GPU & Driver Version** | e.g., RX 7800 XT (Adrenalin xx.x.x) / RTX 4070 (Game Ready xxx.xx) |
 | **Display(s) & VRR Range** | e.g., OLED TV 4K 120 Hz (HDMI 2.1, 40–120 Hz VRR) |
 | **Audio Output(s)** | e.g., Desk Headset + TV HDMI eARC |
 | **Controller** | e.g., Xbox Wireless / DualSense (XInput bridge) |
+
+---
+
+## Automated CI vs. Physical Hardware Validation Status
+
+| Area | Automated CI Coverage | Physical Hardware Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **Native C++20 Core (`frame_pacer`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`)** | 5 deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
+| **.NET 10 Control Center, Diagnostics, Upscaler & Portability** | Mocked xUnit suite (`ConsoleModePro.Tests`) | N/A (mocked hardware) | Privacy, DLSS preview, rollback & schema validation covered |
+| **AMD Radeon (ADLX / FreeSync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Adrenalin driver, display & VRR range below |
+| **NVIDIA GeForce (NVAPI / G-Sync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Game Ready driver, display & VRR range below |
+| **Intel Graphics (Fixed-Hz Fallback)** | Safe no-op fallback verified | **Not Yet Validated** | Intel IGCL hardware VRR is **not implemented** |
+| **DirectX 11 (Hook, Resize, Flip Model)** | `swapchain_policy_tests` | **Not Yet Validated** | Test borderless, exclusive fullscreen, Alt-Tab & resize |
+| **DirectX 12 (Hook & Queue Registry)** | `dx12_queue_registry_tests` | **Not Yet Validated** | Verify multi-queue games & no device-removed errors |
+| **Vulkan (`vkQueuePresentKHR`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify DXGI-interop suppression & Alt-Tab recovery |
+| **OpenGL (`wglSwapBuffers`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify pacing stability & overlay coexistence |
 
 ---
 
@@ -68,7 +84,7 @@ Test representative combinations supported by your display:
 ### 6. Optional AMD FSR 4, NVIDIA DLSS & OptiScaler Management
 - [ ] **Download & SHA-256 Verify:** Downloads from upstream GitHub release into `%AppData%\ConsoleModePro\Upscalers\` and verifies checksums.
 - [ ] **Apply & Backup:** Creates `.cmpro.orig` backups; blocks install if anti-cheat files are present *(heuristic check only)*.
-- [ ] **NVIDIA DLSS Swap & Version Display:** Swaps matching `nvngx_dlss*.dll` files from a user-selected local library folder with `.cmpro.orig` backups and preserves existing backups across repeated applies.
+- [ ] **NVIDIA DLSS Swap, Version Preview & Warnings:** Displays installed vs. replacement `nvngx_dlss*.dll` versions, flags downgrades, unknown versions, and incomplete sets, shows a pre-apply change preview, creates `.cmpro.orig` backups, and preserves existing backups across repeated applies.
 - [ ] **Verify & Repair Files:** Flags overwritten/missing DLLs after a game update and repairs while preserving user `OptiScaler.ini` edits.
 - [ ] **Manifest Recovery & Rollback:** Failed multi-file apply rolls back cleanly; damaged/corrupted `.consolemode-upscaler-manifest.json` leaves `.cmpro.orig` backups intact with clear recovery guidance.
 - [ ] **Filesystem-Boundary & Reparse-Point Guard:** Symlinks/junctions inside the game folder are skipped/rejected during scan, deploy, verify, and restore; unsafe manifest paths (`..`, rooted, `:`) are rejected without touching external files; symlinked library roots *above* the game folder keep working.
