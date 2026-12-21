@@ -236,7 +236,9 @@ public sealed class SessionOrchestratorTests
         Assert.Single(engine.UpdateCalls);
         Assert.Equal(new RationalFps(48, 1), engine.UpdateCalls[0].Fps);
         Assert.Equal(NativePacingMode.BusyWait, engine.UpdateCalls[0].Mode);
-        Assert.Equal(NativeFeatureFlags.ForceFlipModel | NativeFeatureFlags.EnableOverlay, engine.UpdateCalls[0].Flags);
+        Assert.Equal(
+            NativeFeatureFlags.ForceFlipModel | NativeFeatureFlags.EnableOverlay | NativeFeatureFlags.FlagGpuFencePacing,
+            engine.UpdateCalls[0].Flags);
         Assert.Equal(SessionState.ActiveManual, orchestrator.State);
     }
 
