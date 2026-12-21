@@ -44,6 +44,8 @@ public sealed class SessionOrchestratorTests
         public List<(RationalFps Fps, NativePacingMode Mode, NativeFeatureFlags Flags)> UpdateCalls { get; } = [];
         public uint LastAttachSyncInterval { get; private set; }
         public uint LastUpdateSyncInterval { get; private set; }
+        public OverlayChordPreset LastAttachChordPreset { get; private set; }
+        public OverlayChordPreset LastUpdateChordPreset { get; private set; }
         public int ClearCalls { get; private set; }
         public bool ShouldFailAttach { get; set; }
 
@@ -51,10 +53,11 @@ public sealed class SessionOrchestratorTests
 
         public NativeEngineStatus GetStatus() => new(true, "ConsoleModePro.Hook.x64.dll", true, 0, NativeGraphicsApi.DirectX12, 40.0, 25.0, false, NativeFeatureFlags.ForceFlipModel);
 
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
         {
             AttachCalls.Add((exeName, targetFps, pacingMode, flags));
             LastAttachSyncInterval = targetSyncInterval;
+            LastAttachChordPreset = overlayChordPreset;
             return ShouldFailAttach
                 ? new NativeAttachResult(false, 0, "Simulated attach failure")
                 : new NativeAttachResult(true, 1234, "Attached");
@@ -62,10 +65,11 @@ public sealed class SessionOrchestratorTests
 
         public List<(StabilityVerdict Verdict, StabilityOptimizationFlags Flags, uint RecommendedFps, string? Culprit)> StabilityCalls { get; } = [];
 
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0)
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
         {
             UpdateCalls.Add((targetFps, pacingMode, flags));
             LastUpdateSyncInterval = targetSyncInterval;
+            LastUpdateChordPreset = overlayChordPreset;
             return true;
         }
 

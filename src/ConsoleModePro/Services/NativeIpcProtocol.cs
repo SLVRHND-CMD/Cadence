@@ -30,7 +30,8 @@ public enum NativeFeatureFlags : uint
     FlagVrrMode = 1u << 4,
     OverlayStartHidden = 1u << 5,
     OverlayGraphMode = 1u << 6,
-    FlagFrameGenAware = 1u << 7
+    FlagFrameGenAware = 1u << 7,
+    FlagPlayStationGlyphs = 1u << 8
 }
 
 /// <summary>
@@ -109,6 +110,7 @@ public unsafe struct NativeIpcBlock
     public const int OverlayVisibleOffset = 92;
     public const int StabilityPayloadOffset = 140;
     public const int TargetSyncIntervalOffset = 184;
+    public const int OverlayChordPresetOffset = 204;
 
     [FieldOffset(0)] public uint Magic;
     [FieldOffset(4)] public uint Version;
@@ -154,7 +156,9 @@ public unsafe struct NativeIpcBlock
     [FieldOffset(196)] public uint GpuWaitTimeUs;
     [FieldOffset(200)] public uint ActiveSyncInterval;
 
-    [FieldOffset(204)] public fixed byte Reserved[52];
+    [FieldOffset(204)] public uint OverlayChordPreset;
+
+    [FieldOffset(208)] public fixed byte Reserved[48];
 
     public void ApplyHostConfigPayload(uint configSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
     {

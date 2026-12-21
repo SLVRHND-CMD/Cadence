@@ -48,6 +48,14 @@ enum StabilityStatusFlags : uint32_t {
     StabilityFlagAutoTierSteppedDown = 1u << 3,
 };
 
+enum class OverlayChordPreset : uint32_t {
+    Default = 0,
+    BumperBack = 1,
+    BumperStart = 2,
+    TriggerBack = 3,
+    GuideConfirm = 4,
+};
+
 enum FeatureFlags : uint32_t {
     FlagNone = 0,
     FlagForceFlipModel = 1u << 0,
@@ -58,6 +66,7 @@ enum FeatureFlags : uint32_t {
     FlagOverlayStartHidden = 1u << 5,
     FlagOverlayGraphMode = 1u << 6,
     FlagFrameGenAware = 1u << 7,
+    FlagPlayStationGlyphs = 1u << 8,
 };
 
 #pragma pack(push, 8)
@@ -112,8 +121,11 @@ struct IpcBlock {
     uint32_t gpu_wait_time_us;       // Hook-written
     uint32_t active_sync_interval;   // Hook-written
 
-    // Reserved for future milestones (bytes 204..255)
-    uint8_t reserved[52];
+    // Couch PC overlay configuration (bytes 204..207)
+    uint32_t overlay_chord_preset;   // Host-written inside config_sequence seqlock
+
+    // Reserved for future milestones (bytes 208..255)
+    uint8_t reserved[48];
 };
 #pragma pack(pop)
 
@@ -149,6 +161,7 @@ static_assert(offsetof(IpcBlock, scanout_judder_count) == 188);
 static_assert(offsetof(IpcBlock, scanout_jitter_us) == 192);
 static_assert(offsetof(IpcBlock, gpu_wait_time_us) == 196);
 static_assert(offsetof(IpcBlock, active_sync_interval) == 200);
-static_assert(offsetof(IpcBlock, reserved) == 204);
+static_assert(offsetof(IpcBlock, overlay_chord_preset) == 204);
+static_assert(offsetof(IpcBlock, reserved) == 208);
 
 } // namespace consolemode::ipc

@@ -656,10 +656,17 @@ void TestIpcVrrExtensions() {
     static_assert(offsetof(consolemode::ipc::IpcBlock, scanout_jitter_us) == 192);
     static_assert(offsetof(consolemode::ipc::IpcBlock, gpu_wait_time_us) == 196);
     static_assert(offsetof(consolemode::ipc::IpcBlock, active_sync_interval) == 200);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, reserved) == 204);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, overlay_chord_preset) == 204);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, reserved) == 208);
     Expect(consolemode::ipc::FlagGpuFencePacing == (1u << 3), "FlagGpuFencePacing bit 3");
     Expect(consolemode::ipc::FlagVrrMode == (1u << 4), "FlagVrrMode bit 4");
     Expect(consolemode::ipc::FlagFrameGenAware == (1u << 7), "FlagFrameGenAware bit 7");
+    Expect(consolemode::ipc::FlagPlayStationGlyphs == (1u << 8), "FlagPlayStationGlyphs bit 8");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::Default) == 0u, "OverlayChordPreset::Default == 0");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::BumperBack) == 1u, "OverlayChordPreset::BumperBack == 1");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::BumperStart) == 2u, "OverlayChordPreset::BumperStart == 2");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::TriggerBack) == 3u, "OverlayChordPreset::TriggerBack == 3");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::GuideConfirm) == 4u, "OverlayChordPreset::GuideConfirm == 4");
     Expect(static_cast<uint32_t>(consolemode::ipc::StabilityVerdictCode::ScanoutCadenceDrift) == 7u, "ScanoutCadenceDrift == 7");
 }
 
