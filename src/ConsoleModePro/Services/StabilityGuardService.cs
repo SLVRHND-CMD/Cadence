@@ -267,6 +267,124 @@ public sealed class StabilityGuardService : IDisposable
         return sb.ToString();
     }
 
+    public string BuildDiagnosticReportHtml()
+    {
+        static string E(string? value) => System.Net.WebUtility.HtmlEncode(value ?? string.Empty);
+
+        static string SvgBar(string label, double percent, string fillHex)
+        {
+            double clamped = double.IsFinite(percent) ? Math.Clamp(percent, 0.0, 100.0) : 0.0;
+            string width = clamped.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+            return $"<div class=\"bar-wrap\"><div class=\"bar-head\"><span>{E(label)}</span><span>{clamped:0.0}%</span></div>" +
+                   $"<svg viewBox=\"0 0 100 8\" preserveAspectRatio=\"none\" class=\"bar-svg\" role=\"img\" aria-label=\"{E(label)} {clamped:0.0} percent\">" +
+                   $"<rect x=\"0\" y=\"0\" width=\"100\" height=\"8\" rx=\"2\" fill=\"#232c33\" />" +
+                   $"<rect x=\"0\" y=\"0\" width=\"{width}\" height=\"8\" rx=\"2\" fill=\"{fillHex}\" /></svg></div>";
+        }
+
+        static string KpiCard(string label, string value, string sub = "")
+        {
+            string subHtml = string.IsNullOrWhiteSpace(sub) ? string.Empty : $"<div class=\"kpi-sub\">{E(sub)}</div>";
+            return $"<div class=\"kpi\"><div class=\"kpi-label\">{E(label)}</div><div class=\"kpi-val\">{E(value)}</div>{subHtml}</div>";
+        }
+
+        static string VerdictColor(StabilityVerdict verdict) => verdict switch
+        {
+            StabilityVerdict.Stable => "#22c55e",
+            StabilityVerdict.Unknown => "#38bdf8",
+            StabilityVerdict.PacingJitter or StabilityVerdict.ScanoutCadenceDrift => "#f59e0b",
+            _ => "#ef4444"
+        };
+
+        var sb = new StringBuilder();
+        sb.AppendLine("<!DOCTYPE html>");
+        sb.AppendLine("<html lang=\"en\"><head><meta charset=\"utf-8\" />");
+        sb.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />");
+        sb.AppendLine("<title>Cadence — Stability Guard Session Report</title>");
+        sb.AppendLine("<style>");
+        sb.AppendLine(":root{--bg:#11161b;--card:#182026;--border:#2b3640;--text:#e6edf3;--muted:#94a3b8;--accent:#38bdf8;}");
+        sb.AppendLine("*{box-sizing:border-box}body{margin:0;padding:28px 18px;background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;line-height:1.45;}");
+        sb.AppendLine(".container{max-width:920px;margin:0 auto;}");
+        sb.AppendLine(".header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:18px;}");
+        sb.AppendLine(".brand{font-size:20px;font-weight:700;color:var(--accent);letter-spacing:.3px;}.meta{font-size:12px;color:var(--muted);}");
+        sb.AppendLine(".card{background:var(--card);border:1px solid var(--border);border-radius:4px;padding:18px;margin-bottom:14px;}");
+        sb.AppendLine(".badge{display:inline-block;padding:3px 9px;border-radius:3px;font-size:12px;font-weight:600;color:#0b1116;margin-bottom:10px;}");
+        sb.AppendLine("h2{margin:0 0 6px;font-size:18px;}p{margin:6px 0;color:var(--text);}.muted{color:var(--muted);font-size:13px;}");
+        sb.AppendLine(".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-top:14px;}");
+        sb.AppendLine(".kpi{background:#12191f;border:1px solid var(--border);border-radius:3px;padding:10px 12px;}");
+        sb.AppendLine(".kpi-label{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);}.kpi-val{font-size:18px;font-weight:700;margin-top:2px;}.kpi-sub{font-size:11px;color:var(--muted);margin-top:2px;}");
+        sb.AppendLine(".bar-wrap{margin-top:12px;}.bar-head{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px;}.bar-svg{width:100%;height:10px;display:block;}");
+        sb.AppendLine("table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px;}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--border);}th{color:var(--muted);font-weight:600;}");
+        sb.AppendLine(".footer{text-align:center;font-size:11px;color:var(--muted);margin-top:20px;}");
+        sb.AppendLine("</style></head><body><div class=\"container\">");
+        sb.AppendLine($"<div class=\"header\"><div class=\"brand\">Cadence — Stability Guard Report</div><div class=\"meta\">Generated {E(DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz"))}</div></div>");
+
+        if (CurrentDiagnosis is { } diag)
+        {
+            string color = VerdictColor(diag.Verdict);
+            string syncText = diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : $"Fixed ({diag.LatestFrame.ActiveSyncInterval})";
+            sb.AppendLine("<div class=\"card\">");
+            sb.AppendLine($"<span class=\"badge\" style=\"background:{color}\">{E(diag.Verdict.ToString())}</span>");
+            sb.AppendLine($"<h2>{E(_sessionGameDisplayName)} <span class=\"muted\">({E(_sessionExeName)} • {E(_lastApi.ToString())})</span></h2>");
+            sb.AppendLine($"<p><strong>{E(diag.Headline)}</strong></p>");
+            sb.AppendLine($"<p class=\"muted\">{E(diag.Detail)}</p>");
+            sb.AppendLine($"<p><strong>Recommendation:</strong> {E(diag.Recommendation)}</p>");
+            sb.AppendLine(SvgBar("On-Budget Frames", diag.OnBudgetPercent, color));
+            sb.AppendLine(SvgBar("Render Frame Headroom", diag.LatestFrame.HeadroomPercent, "#38bdf8"));
+            sb.AppendLine("<div class=\"grid\">");
+            sb.AppendLine(KpiCard("On-Budget", $"{diag.OnBudgetPercent:0.0}%"));
+            sb.AppendLine(KpiCard("1% Low FPS", $"{diag.LatestFrame.OnePercentLowFps:0.0} FPS"));
+            sb.AppendLine(KpiCard("P99 Frame Time", $"{diag.LatestFrame.P99FrameTimeMs:0.0} ms"));
+            sb.AppendLine(KpiCard("Avg Render Work", $"{diag.LatestFrame.AvgWorkTimeMs:0.0} ms", $"Last: {diag.LatestFrame.LastWorkTimeMs:0.0} ms"));
+            sb.AppendLine(KpiCard("Scanout Jitter", $"{diag.LatestFrame.ScanoutJitterMs:0.00} ms", $"Judder: {diag.LatestFrame.ScanoutJudderCount}"));
+            sb.AppendLine(KpiCard("Session Hitches", diag.SessionHitchCount.ToString(), $"Sync: {syncText}"));
+            sb.AppendLine(KpiCard("GPU Wait", $"{diag.LatestFrame.GpuWaitTimeMs:0.0} ms"));
+            sb.AppendLine(KpiCard("Active Boosts", FormatFlags(diag.ActiveOptimizations)));
+            sb.AppendLine("</div></div>");
+
+            if (diag.LatestSystem is { } sys)
+            {
+                sb.AppendLine("<div class=\"card\"><h2>System Telemetry Snapshot</h2><table>");
+                sb.AppendLine($"<tr><th>Target CPU</th><td>{sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)</td></tr>");
+                sb.AppendLine($"<tr><th>System CPU</th><td>{sys.SystemCpuPercent:0.0}%</td></tr>");
+                sb.AppendLine($"<tr><th>RAM</th><td>{sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free) • Working set {sys.TargetWorkingSetMb:0.0} MB • Page faults {sys.TargetPageFaultsPerSec:0}/s</td></tr>");
+                if (sys.GpuUtilizationPercent.HasValue || sys.VramUsagePercent.HasValue)
+                {
+                    sb.AppendLine($"<tr><th>GPU / VRAM</th><td>3D load {E(sys.GpuUtilizationPercent?.ToString("0.0") ?? "n/a")}% • VRAM {E(sys.VramUsagePercent?.ToString("0.0") ?? "n/a")}%</td></tr>");
+                }
+                if (!string.IsNullOrWhiteSpace(sys.TopBackgroundProcessName))
+                {
+                    sb.AppendLine($"<tr><th>Top Background Process</th><td>{E(sys.TopBackgroundProcessName)} ({sys.TopBackgroundProcessCpuPercent:0.0}% CPU)</td></tr>");
+                }
+                sb.AppendLine($"<tr><th>Windows Power Saver</th><td>{(sys.IsPowerSaverPlanActive ? "Active" : "Off")}</td></tr>");
+                sb.AppendLine("</table></div>");
+            }
+        }
+        else if (LastSessionSummary is { } sum)
+        {
+            string color = VerdictColor(sum.DominantVerdict);
+            sb.AppendLine("<div class=\"card\">");
+            sb.AppendLine($"<span class=\"badge\" style=\"background:{color}\">{E(sum.DominantVerdict.ToString())}</span>");
+            sb.AppendLine($"<h2>Last Session — {E(sum.GameDisplayName)} <span class=\"muted\">({E(sum.ExeName)} • {E(sum.GraphicsApi.ToString())} • {E(sum.Duration.ToString(@"hh\:mm\:ss"))})</span></h2>");
+            sb.AppendLine($"<p>{E(sum.SummaryText)}</p>");
+            sb.AppendLine($"<p><strong>Recommendation:</strong> {E(sum.RecommendationText)}</p>");
+            sb.AppendLine(SvgBar("On-Budget Frames", sum.OnBudgetPercent, color));
+            sb.AppendLine("<div class=\"grid\">");
+            sb.AppendLine(KpiCard("On-Budget", $"{sum.OnBudgetPercent:0.0}%"));
+            sb.AppendLine(KpiCard("Avg 1% Low", $"{sum.AvgOnePercentLowFps:0.0} FPS"));
+            sb.AppendLine(KpiCard("Avg Render Work", $"{sum.AvgWorkTimeMs:0.00} ms"));
+            sb.AppendLine(KpiCard("Total Hitches", sum.TotalHitches.ToString()));
+            sb.AppendLine(KpiCard("Applied Boosts", FormatFlags(sum.AppliedOptimizations)));
+            sb.AppendLine("</div></div>");
+        }
+        else
+        {
+            sb.AppendLine("<div class=\"card\"><h2>No Session Recorded</h2><p class=\"muted\">No active or completed game session has been recorded yet. Start a game with Cadence active and export again.</p></div>");
+        }
+
+        sb.AppendLine("<div class=\"footer\">Self-contained offline report exported by Cadence</div></div></body></html>");
+        return sb.ToString();
+    }
+
     public void ExportDiagnosticReport(string filePath)
     {
         string? dir = Path.GetDirectoryName(filePath);
@@ -275,7 +393,10 @@ public sealed class StabilityGuardService : IDisposable
             Directory.CreateDirectory(dir);
         }
 
-        File.WriteAllText(filePath, BuildDiagnosticReportMarkdown(), Encoding.UTF8);
+        bool isHtml = filePath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+                      filePath.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
+        string content = isHtml ? BuildDiagnosticReportHtml() : BuildDiagnosticReportMarkdown();
+        File.WriteAllText(filePath, content, Encoding.UTF8);
         _logger.Info("Stability", $"Exported diagnostic report to '{filePath}'.");
     }
 

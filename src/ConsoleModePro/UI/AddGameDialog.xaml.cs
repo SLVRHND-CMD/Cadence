@@ -17,9 +17,11 @@ public partial class AddGameDialog : Window
     {
         public required DiscoveredGame Game { get; init; }
         public string DisplayName => Game.DisplayName;
-        public string Subtitle => string.IsNullOrWhiteSpace(Game.SteamAppId)
-            ? Game.ExeName
-            : $"{Game.ExeName}  •  Steam App {Game.SteamAppId}";
+        public string Subtitle => !string.IsNullOrWhiteSpace(Game.SteamAppId)
+            ? $"{Game.ExeName}  •  Steam App {Game.SteamAppId}"
+            : string.IsNullOrWhiteSpace(Game.Storefront)
+                ? Game.ExeName
+                : $"{Game.ExeName}  •  {Game.Storefront}";
         public Visibility AntiCheatBadgeVisibility => Game.HasAntiCheatWarning ? Visibility.Visible : Visibility.Collapsed;
         public string AntiCheatNote => Game.AntiCheatNote ?? string.Empty;
     }
@@ -133,7 +135,7 @@ public partial class AddGameDialog : Window
 
         try
         {
-            _allSteamGames = _gameLibraryScanner.ScanInstalledSteamGames()
+            _allSteamGames = _gameLibraryScanner.ScanInstalledGames()
                 .Select(g => new SteamGameItemViewModel { Game = g })
                 .ToList();
         }
@@ -164,14 +166,15 @@ public partial class AddGameDialog : Window
                 ? _allSteamGames.ToList()
                 : _allSteamGames.Where(item =>
                     item.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                    item.Game.ExeName.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    item.Game.ExeName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    item.Game.Storefront.Contains(query, StringComparison.OrdinalIgnoreCase))
                     .ToList();
 
             SteamGamesList.ItemsSource = filtered;
             EmptyListHintText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyListHintText.Text = _allSteamGames.Count == 0
-                ? "No installed Steam games detected — switch to Running Apps or click Browse .exe…"
-                : "No Steam games match your filter.";
+                ? "No installed games detected (Steam, Epic, GOG, Xbox, Playnite) — switch to Running Apps or click Browse .exe…"
+                : "No installed games match your filter.";
         }
         else
         {

@@ -130,7 +130,7 @@ public partial class App : Application
             new UpscalerManager(_logger),
             new UpscalerDownloader(_logger),
             OpenLogsFolder,
-            new SteamLibraryScanner(_logger),
+            new MultiStorefrontLibraryScanner(_logger),
             _stabilityGuard,
             updateService,
             audioService,

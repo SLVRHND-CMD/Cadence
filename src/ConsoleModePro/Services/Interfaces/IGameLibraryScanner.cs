@@ -8,4 +8,5 @@ namespace ConsoleModePro.Services.Interfaces;
 public interface IGameLibraryScanner
 {
     IReadOnlyList<DiscoveredGame> ScanInstalledSteamGames();
+    IReadOnlyList<DiscoveredGame> ScanInstalledGames() => ScanInstalledSteamGames();
 }

@@ -70,7 +70,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Orientation="Horizontal">
                 <RadioButton x:Name="SteamTabRadio"
-                             Content="Steam Library"
+                             Content="Installed Games"
                              GroupName="AddGameSource"
                              Style="{StaticResource SegmentedTabRadioStyle}"
                              Margin="0,0,6,0"
@@ -100,7 +100,7 @@
                      Style="{StaticResource DarkTextBoxStyle}"
                      TextChanged="SearchTextBox_TextChanged" />
             <TextBlock x:Name="SearchPlaceholderText"
-                       Text="Filter games by name or .exe..."
+                       Text="Filter games by name, .exe, or store..."
                        Foreground="{StaticResource TextMutedBrush}"
                        IsHitTestVisible="False"
                        VerticalAlignment="Center"
