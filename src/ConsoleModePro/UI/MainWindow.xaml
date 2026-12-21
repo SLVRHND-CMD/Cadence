@@ -12,6 +12,8 @@
         WindowStyle="None"
         Background="{StaticResource BgWindowBrush}"
         StateChanged="Window_StateChanged"
+        Activated="Window_Activated"
+        Deactivated="Window_Deactivated"
         Closing="Window_Closing"
         Closed="Window_Closed">
     <shell:WindowChrome.WindowChrome>
@@ -29,6 +31,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="32" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- Blended Retro Dark Slate-Teal Title Bar -->
@@ -750,6 +753,43 @@
                                         BorderThickness="0,1,0,0"
                                         Margin="0,0,0,14" />
 
+                                <!-- Couch PC: Display, HDR & Audio -->
+                                <TextBlock Text="Couch PC — Display, HDR &amp; Audio"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="Applies on next game launch. Leave at defaults on a single-monitor SDR setup."
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,8" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Target display:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="TargetDisplayCombo" Width="320" SelectionChanged="CouchPcProfileOption_Changed" />
+                                </StackPanel>
+                                <CheckBox x:Name="MakePrimaryDisplayCheck"
+                                          Content="Set as primary monitor while game runs (great for TVs)"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,8"
+                                          Click="ProfileOptionChanged" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Windows HDR:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="HdrModeCombo" Width="220" SelectionChanged="CouchPcProfileOption_Changed">
+                                        <ComboBoxItem Content="Unchanged (Default)" Tag="Unchanged" />
+                                        <ComboBoxItem Content="Force On" Tag="ForceOn" />
+                                        <ComboBoxItem Content="Force Off" Tag="ForceOff" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                    <TextBlock Text="Audio output:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="TargetAudioCombo" Width="320" SelectionChanged="CouchPcProfileOption_Changed" />
+                                </StackPanel>
+
+                                <Border BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Margin="0,0,0,14" />
+
                                 <!-- App Settings -->
                                 <TextBlock Text="App Settings"
                                            FontSize="13"
@@ -761,6 +801,17 @@
                                 <CheckBox x:Name="GlobalOverlayEnableCheck" Content="Enable in-game overlay for all games (uncheck to turn off completely)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="ShowAmdUpscalerToolsCheck" Content="Show AMD FSR 4 &amp; OptiScaler tools (even on non-AMD GPUs)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="CheckForUpdatesOnStartupCheck" Content="Check for Cadence updates automatically on startup" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" Click="GlobalOptionChanged" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Controller glyphs:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="ControllerGlyphsCombo" Width="220" SelectionChanged="GlobalControllerCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Xbox" Tag="Xbox" />
+                                        <ComboBoxItem Content="PlayStation (DualSense)" Tag="PlayStation" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <TextBlock Text="Overlay menu chord:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="OverlayChordCombo" Width="260" SelectionChanged="GlobalControllerCombo_SelectionChanged" />
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                                     <Button Content="Open Logs Folder" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="OpenLogsButton_Click" />
                                     <Button x:Name="CheckForUpdatesButton" Content="Check for Updates" Style="{StaticResource BaseButtonStyle}" Click="CheckForUpdatesButton_Click" />
@@ -830,6 +881,19 @@
             </ScrollViewer>
                 </Grid>
             </Grid>
+
+            <!-- Bottom Controller Hint Bar -->
+            <Border Grid.Row="2"
+                    Background="{StaticResource TitleBarBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,5">
+                <TextBlock x:Name="ControllerHintBarText"
+                           Text="D-Pad Move  •  A Select  •  B Back  •  LB / RB Pane  •  Y Launch  •  Menu: Guide+A / LB+RB+Back"
+                           FontSize="11.5"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis" />
+            </Border>
         </Grid>
     </Border>
 </Window>
