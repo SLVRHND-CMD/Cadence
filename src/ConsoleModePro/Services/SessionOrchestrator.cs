@@ -359,7 +359,8 @@ public sealed class SessionOrchestrator : IDisposable
             flags,
             expectedExePath: profile.ExePath,
             targetSyncInterval: targetSyncInterval,
-            overlayChordPreset: config.Global.OverlayChordPreset);
+            overlayChordPreset: config.Global.OverlayChordPreset,
+            overlayKeyboardHotkey: config.Global.OverlayKeyboardHotkey);
 
         if (!attachResult.Succeeded)
         {
@@ -880,7 +881,8 @@ public sealed class SessionOrchestrator : IDisposable
                     effectiveProfile.PacingMode,
                     flags,
                     targetSyncInterval,
-                    overlayChordPreset: global.OverlayChordPreset))
+                    overlayChordPreset: global.OverlayChordPreset,
+                overlayKeyboardHotkey: global.OverlayKeyboardHotkey))
             {
                 return false;
             }
@@ -1043,7 +1045,8 @@ public sealed class SessionOrchestrator : IDisposable
                     _activeProfile.PacingMode,
                     flags,
                     targetSyncInterval,
-                    overlayChordPreset: global.OverlayChordPreset))
+                    overlayChordPreset: global.OverlayChordPreset,
+                overlayKeyboardHotkey: global.OverlayKeyboardHotkey))
             {
                 return false;
             }
@@ -1095,7 +1098,8 @@ public sealed class SessionOrchestrator : IDisposable
                 _activeProfile.PacingMode,
                 flags,
                 targetSyncInterval,
-                overlayChordPreset: global.OverlayChordPreset);
+                overlayChordPreset: global.OverlayChordPreset,
+                overlayKeyboardHotkey: global.OverlayKeyboardHotkey);
         }
     }
 
@@ -1387,7 +1391,8 @@ public sealed class SessionOrchestrator : IDisposable
                 flags,
                 expectedExePath: _activeProfile.ExePath,
                 targetSyncInterval: targetSyncInterval,
-                overlayChordPreset: global.OverlayChordPreset);
+                overlayChordPreset: global.OverlayChordPreset,
+                overlayKeyboardHotkey: global.OverlayKeyboardHotkey);
 
             if (!attachResult.Succeeded)
             {

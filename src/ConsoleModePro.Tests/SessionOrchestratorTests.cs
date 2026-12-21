@@ -54,7 +54,7 @@ public sealed class SessionOrchestratorTests
 
         public NativeEngineStatus GetStatus() => new(true, "ConsoleModePro.Hook.x64.dll", true, 0, NativeGraphicsApi.DirectX12, 40.0, 25.0, false, NativeFeatureFlags.ForceFlipModel);
 
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default, OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC)
         {
             AttachCalls.Add((exeName, targetFps, pacingMode, flags));
             LastAttachSyncInterval = targetSyncInterval;
@@ -71,7 +71,7 @@ public sealed class SessionOrchestratorTests
 
         public List<(StabilityVerdict Verdict, StabilityOptimizationFlags Flags, uint RecommendedFps, string? Culprit)> StabilityCalls { get; } = [];
 
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default, OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC)
         {
             UpdateCalls.Add((targetFps, pacingMode, flags));
             LastUpdateSyncInterval = targetSyncInterval;

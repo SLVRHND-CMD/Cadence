@@ -452,7 +452,7 @@
                                           Click="ProfileOptionChanged" />
                                 <CheckBox x:Name="EnableOverlayCheck"
                                           Style="{StaticResource ToggleSwitchStyle}"
-                                          Content="In-game FPS bar &amp; quick menu (Alt+C menu, Alt+O hide/show)"
+                                          Content="In-game FPS bar &amp; quick menu (Alt+C default, Alt+O hide/show)"
                                           Click="ProfileOptionChanged" />
                             </StackPanel>
                         </Border>
@@ -552,19 +552,19 @@
                             </StackPanel>
                         </Expander>
 
-                        <!-- AMD FSR 4 & Upscaler Boost (Hidden on non-AMD GPUs unless overridden) -->
+                        <!-- Upscaler Boost (AMD FSR 4, NVIDIA DLSS & OptiScaler) -->
                         <Expander x:Name="UpscalerExpander"
                                   Style="{StaticResource DarkExpanderStyle}"
                                   IsExpanded="False"
                                   Visibility="Collapsed">
                             <Expander.Header>
-                                <TextBlock Text="AMD FSR 4 &amp; Upscaler Boost (Optional)"
+                                <TextBlock Text="Upscaler Boost — AMD FSR 4, NVIDIA DLSS &amp; OptiScaler (Optional)"
                                            FontSize="14"
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}" />
                             </Expander.Header>
                             <StackPanel>
-                                <TextBlock Text="Boost clarity and FPS on AMD GPUs using OptiScaler &amp; FSR 4. Downloads official files automatically, backs up originals, and lets you verify or undo anytime. Single-player games only."
+                                <TextBlock Text="Manage OptiScaler, AMD FSR 4 overrides, and NVIDIA DLSS DLL swaps from your local library. Backs up originals automatically and lets you verify or undo anytime. Single-player games only."
                                            Style="{StaticResource MutedCaptionStyle}"
                                            Margin="0,0,0,10" />
 
@@ -604,6 +604,28 @@
                                            FontSize="12"
                                            TextWrapping="Wrap"
                                            Margin="0,0,0,6" />
+                                <Border x:Name="OptiScalerCompatBanner"
+                                        Background="#1B2229"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="2"
+                                        Padding="10,8"
+                                        Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock x:Name="OptiScalerCompatText"
+                                                   Text="Locate the game's .exe first to check if OptiScaler is likely to work."
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,6" />
+                                        <Button Content="Check OptiScaler Compatibility List ↗"
+                                                Style="{StaticResource BaseButtonStyle}"
+                                                HorizontalAlignment="Left"
+                                                Padding="10,4"
+                                                FontSize="11.5"
+                                                Click="OpenOptiScalerWikiButton_Click" />
+                                    </StackPanel>
+                                </Border>
                                 <TextBlock x:Name="UpscalerVerifyDetailText"
                                            Text=""
                                            Foreground="{StaticResource TextMutedBrush}"
@@ -614,6 +636,11 @@
 
                                 <CheckBox x:Name="EnableOptiScalerCheck"
                                           Content="Enable OptiScaler upscaler bridge in this game (adds dxgi.dll)"
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,6"
+                                          Click="ProfileOptionChanged" />
+                                <CheckBox x:Name="EnableDlssSwapCheck"
+                                          Content="Swap game's NVIDIA DLSS DLLs from local library (nvngx_dlss / dlssg / dlssd)"
                                           Foreground="{StaticResource TextPrimaryBrush}"
                                           Margin="0,0,0,8"
                                           Click="ProfileOptionChanged" />
@@ -638,7 +665,8 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <Button Content="Set OptiScaler Folder…" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="SetOptiScalerFolderButton_Click" />
-                                    <Button Content="Set FSR 4 Overrides Folder…" Style="{StaticResource BaseButtonStyle}" Click="SetFsr4FolderButton_Click" />
+                                    <Button Content="Set FSR 4 Overrides Folder…" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="SetFsr4FolderButton_Click" />
+                                    <Button Content="Set DLSS Library Folder…" Style="{StaticResource BaseButtonStyle}" Click="SetDlssFolderButton_Click" />
                                 </StackPanel>
 
                                 <TextBlock x:Name="OptiScalerLibraryText"
@@ -652,10 +680,16 @@
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="11.5"
                                            TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,0,2" />
+                                <TextBlock x:Name="DlssLibraryText"
+                                           Text="NVIDIA DLSS library folder: Not set"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="11.5"
+                                           TextTrimming="CharacterEllipsis"
                                            Margin="0,0,0,10" />
 
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="ApplyUpscalerButton" Content="Apply FSR 4 Files" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="ApplyUpscalerButton_Click" />
+                                    <Button x:Name="ApplyUpscalerButton" Content="Apply Upscaler Files" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="ApplyUpscalerButton_Click" />
                                     <Button x:Name="VerifyUpscalerButton" Content="Verify Files" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="VerifyUpscalerButton_Click" />
                                     <Button x:Name="RestoreUpscalerButton" Content="Restore Original Files" Style="{StaticResource BaseButtonStyle}" Click="RestoreUpscalerButton_Click" />
                                 </StackPanel>
@@ -799,7 +833,8 @@
                                 <CheckBox x:Name="StartWithWindowsCheck" Content="Start Cadence with Windows (minimized to tray)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="RestoreRefreshCheck" Content="Return monitor refresh rate to normal when a game closes" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="GlobalOverlayEnableCheck" Content="Enable in-game overlay for all games (uncheck to turn off completely)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
-                                <CheckBox x:Name="ShowAmdUpscalerToolsCheck" Content="Show AMD FSR 4 &amp; OptiScaler tools (even on non-AMD GPUs)" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
+                                <CheckBox x:Name="ShowAmdUpscalerToolsCheck" Content="Show Upscaler tools (FSR 4 / NVIDIA DLSS / OptiScaler) on all GPUs" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
+                                <CheckBox x:Name="RedactReportProcessCheck" Content="Hide top background process name in exported session reports" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" Click="GlobalOptionChanged" />
                                 <CheckBox x:Name="CheckForUpdatesOnStartupCheck" Content="Check for Cadence updates automatically on startup" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" Click="GlobalOptionChanged" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Controller glyphs:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
@@ -808,9 +843,21 @@
                                         <ComboBoxItem Content="PlayStation (DualSense)" Tag="PlayStation" />
                                     </ComboBox>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Overlay menu chord:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
                                     <ComboBox x:Name="OverlayChordCombo" Width="260" SelectionChanged="GlobalControllerCombo_SelectionChanged" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <TextBlock Text="Overlay keyboard key:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="OverlayKeyboardHotkeyCombo" Width="260" SelectionChanged="GlobalControllerCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Alt + C (Default — OptiScaler safe)" Tag="AltC" />
+                                        <ComboBoxItem Content="Alt + End" Tag="AltEnd" />
+                                        <ComboBoxItem Content="Alt + F8" Tag="AltF8" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <Button Content="Export Profiles…" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="ExportProfilesButton_Click" />
+                                    <Button Content="Import Profiles…" Style="{StaticResource BaseButtonStyle}" Click="ImportProfilesButton_Click" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                                     <Button Content="Open Logs Folder" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="OpenLogsButton_Click" />

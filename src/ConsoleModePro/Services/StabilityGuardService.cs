@@ -205,7 +205,7 @@ public sealed class StabilityGuardService : IDisposable
         return false;
     }
 
-    public string BuildDiagnosticReportMarkdown()
+    public string BuildDiagnosticReportMarkdown(bool redactBackgroundProcess = false)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# Cadence — Stability Guard Diagnostic Report");
@@ -240,7 +240,8 @@ public sealed class StabilityGuardService : IDisposable
                 }
                 if (!string.IsNullOrWhiteSpace(sys.TopBackgroundProcessName))
                 {
-                    sb.AppendLine($"- **Top Background Process:** {sys.TopBackgroundProcessName} ({sys.TopBackgroundProcessCpuPercent:0.0}% CPU)");
+                    string bgName = redactBackgroundProcess ? "[Redacted]" : sys.TopBackgroundProcessName;
+                    sb.AppendLine($"- **Top Background Process:** {bgName} ({sys.TopBackgroundProcessCpuPercent:0.0}% CPU)");
                 }
                 sb.AppendLine($"- **Windows Power Saver Active:** {(sys.IsPowerSaverPlanActive ? "Yes" : "No")}");
             }
@@ -267,7 +268,7 @@ public sealed class StabilityGuardService : IDisposable
         return sb.ToString();
     }
 
-    public string BuildDiagnosticReportHtml()
+    public string BuildDiagnosticReportHtml(bool redactBackgroundProcess = false)
     {
         static string E(string? value) => System.Net.WebUtility.HtmlEncode(value ?? string.Empty);
 
@@ -353,7 +354,8 @@ public sealed class StabilityGuardService : IDisposable
                 }
                 if (!string.IsNullOrWhiteSpace(sys.TopBackgroundProcessName))
                 {
-                    sb.AppendLine($"<tr><th>Top Background Process</th><td>{E(sys.TopBackgroundProcessName)} ({sys.TopBackgroundProcessCpuPercent:0.0}% CPU)</td></tr>");
+                    string bgName = redactBackgroundProcess ? "[Redacted]" : sys.TopBackgroundProcessName;
+                    sb.AppendLine($"<tr><th>Top Background Process</th><td>{E(bgName)} ({sys.TopBackgroundProcessCpuPercent:0.0}% CPU)</td></tr>");
                 }
                 sb.AppendLine($"<tr><th>Windows Power Saver</th><td>{(sys.IsPowerSaverPlanActive ? "Active" : "Off")}</td></tr>");
                 sb.AppendLine("</table></div>");
@@ -385,7 +387,7 @@ public sealed class StabilityGuardService : IDisposable
         return sb.ToString();
     }
 
-    public void ExportDiagnosticReport(string filePath)
+    public void ExportDiagnosticReport(string filePath, bool redactBackgroundProcess = false)
     {
         string? dir = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrWhiteSpace(dir))
@@ -395,7 +397,9 @@ public sealed class StabilityGuardService : IDisposable
 
         bool isHtml = filePath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
                       filePath.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
-        string content = isHtml ? BuildDiagnosticReportHtml() : BuildDiagnosticReportMarkdown();
+        string content = isHtml
+            ? BuildDiagnosticReportHtml(redactBackgroundProcess)
+            : BuildDiagnosticReportMarkdown(redactBackgroundProcess);
         File.WriteAllText(filePath, content, Encoding.UTF8);
         _logger.Info("Stability", $"Exported diagnostic report to '{filePath}'.");
     }

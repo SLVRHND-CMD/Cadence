@@ -10,12 +10,15 @@ public sealed class GlobalSettings
     public bool ShowAmdUpscalerTools { get; set; } = false;
     public string OptiScalerLibraryDirectory { get; set; } = string.Empty;
     public string Fsr4OverrideLibraryDirectory { get; set; } = string.Empty;
+    public string DlssLibraryDirectory { get; set; } = string.Empty;
     public Fsr4GpuTier PreferredFsr4GpuTier { get; set; } = Fsr4GpuTier.Rx6000;
     public SyncStrategy DefaultSyncStrategy { get; set; } = SyncStrategy.FixedIntegerRefresh;
     public int QuickActivateDelaySeconds { get; set; } = 5;
     public bool CheckForUpdatesOnStartup { get; set; } = true;
     public ControllerGlyphStyle ControllerGlyphs { get; set; } = ControllerGlyphStyle.Xbox;
     public OverlayChordPreset OverlayChordPreset { get; set; } = OverlayChordPreset.Default;
+    public OverlayKeyboardHotkey OverlayKeyboardHotkey { get; set; } = OverlayKeyboardHotkey.AltC;
+    public bool RedactBackgroundProcessInReports { get; set; } = false;
 }
 
 public sealed class AppConfig

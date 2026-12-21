@@ -2,6 +2,21 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.5.0] - 2026-12-21
+
+*(NVIDIA DLSS Swapper, OptiScaler Guidance, Hotkey Presets & Portability — [Full release notes](./docs/release-notes/v1.5.0.md))*
+
+### Upscaler Boost & Compatibility Guidance
+- **NVIDIA DLSS DLL Swapper:** Detects `nvngx_dlss.dll`, `nvngx_dlssg.dll`, and `nvngx_dlssd.dll` versions and swaps matching DLLs from a user-selected local library with `.cmpro.orig` backups, anti-cheat & symlink guards, SHA-256 verification/repair, and one-click restore (no proprietary NVIDIA DLLs bundled). **Upscaler Boost** now auto-shows on both AMD and NVIDIA GPUs.
+- **Plain-English OptiScaler Compatibility Verdict:** Added a color-coded **Likely Supported / Unlikely / Blocked** banner with plain-English guidance and a one-click **Check OptiScaler Compatibility List ↗** link.
+
+### Overlay, Portability & Privacy
+- **Configurable Overlay Keyboard Hotkey:** Added **`Alt + C` (Default)**, **`Alt + End`**, and **`Alt + F8`** presets in **App Settings**, synced live to the native hook via IPC offset `208`.
+- **Portable Profile Import / Export:** Export and import validated JSON profiles under **App Settings** (strips machine-local paths/device IDs, sanitizes enums, preserves local paths on update, and rejects protected executables).
+- **Session Report Privacy Toggle:** Added **Hide top background process name in exported session reports** (`[Redacted]` in HTML and Markdown exports).
+
+---
+
 ## [v1.4.0] - 2026-12-21
 
 *(Reliability, Compatibility & Documentation Polish — [Full release notes](./docs/release-notes/v1.4.0.md))*

@@ -49,6 +49,7 @@ bool WantVrrMode();
 bool WantFrameGenAware();
 uint32_t TargetSyncInterval();
 uint32_t OverlayChordPreset();
+uint32_t OverlayKeyboardHotkey();
 bool UsePlayStationGlyphs();
 
 bool ShouldSkipPresentForFrameGen();

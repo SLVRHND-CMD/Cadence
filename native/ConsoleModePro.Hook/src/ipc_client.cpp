@@ -86,7 +86,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
     auto* raw = const_cast<ipc::IpcBlock*>(block_);
     std::atomic_ref<uint32_t> seq_ref(raw->config_sequence);
 
-    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31, 184..187, and 204..207,
+    // Odd/even seqlock: host writes an odd sequence before mutating bytes 12..31, 184..187, and 204..211,
     // and publishes an even sequence afterward. Retry briefly if a host write is in flight.
     for (int attempt = 0; attempt < 4; ++attempt) {
         const uint32_t seq1 = seq_ref.load(std::memory_order_acquire);
@@ -101,6 +101,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
         const uint32_t flags = block_->flags;
         const uint32_t target_sync_interval = block_->target_sync_interval;
         const uint32_t overlay_chord_preset = block_->overlay_chord_preset;
+        const uint32_t overlay_keyboard_hotkey = block_->overlay_keyboard_hotkey;
 
         std::atomic_thread_fence(std::memory_order_acquire);
         const uint32_t seq2 = seq_ref.load(std::memory_order_acquire);
@@ -114,6 +115,7 @@ HookConfigSnapshot IpcClient::ReadConfig() {
                 snapshot.flags = flags;
                 snapshot.target_sync_interval = target_sync_interval;
                 snapshot.overlay_chord_preset = overlay_chord_preset;
+                snapshot.overlay_keyboard_hotkey = overlay_keyboard_hotkey;
             }
             return snapshot;
         }

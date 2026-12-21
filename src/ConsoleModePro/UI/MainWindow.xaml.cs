@@ -834,9 +834,11 @@ public partial class MainWindow : Window
         RestoreRefreshCheck.IsChecked = _config.Global.RestoreRefreshRateOnExit;
         GlobalOverlayEnableCheck.IsChecked = _config.Global.EnableInGameOverlay;
         ShowAmdUpscalerToolsCheck.IsChecked = _config.Global.ShowAmdUpscalerTools;
+        RedactReportProcessCheck.IsChecked = _config.Global.RedactBackgroundProcessInReports;
         CheckForUpdatesOnStartupCheck.IsChecked = _config.Global.CheckForUpdatesOnStartup;
         Fsr4GpuTierCombo.SelectedIndex = Math.Clamp((int)_config.Global.PreferredFsr4GpuTier, 0, 3);
         SelectComboByTag(ControllerGlyphsCombo, _config.Global.ControllerGlyphs.ToString());
+        SelectComboByTag(OverlayKeyboardHotkeyCombo, _config.Global.OverlayKeyboardHotkey.ToString());
         _suppressUiEvents = false;
         RefreshControllerHintAndChordOptions();
         LoadLibraryStatusUi();
@@ -1092,6 +1094,7 @@ public partial class MainWindow : Window
             : $"Game file: {profile.ExePath}";
 
         EnableOptiScalerCheck.IsChecked = profile.EnableOptiScaler;
+        EnableDlssSwapCheck.IsChecked = profile.EnableDlssSwap;
         Fsr4OverrideCombo.SelectedIndex = Math.Clamp((int)profile.Fsr4OverrideVariant, 0, 5);
         CustomFsr4TextBox.Text = profile.CustomFsr4DllPath;
         CustomFsr4Panel.Visibility = profile.Fsr4OverrideVariant == Fsr4OverrideVariant.CustomFile
@@ -1119,9 +1122,9 @@ public partial class MainWindow : Window
             _vrrProvider,
             () => _upscalerManager.InspectGame(new GameProfile()).AmdDriverFsr4Detected);
 
-        bool show = vendor == GpuVrrVendor.Amd ||
+        bool show = vendor is GpuVrrVendor.Amd or GpuVrrVendor.Nvidia ||
                     _config.Global.ShowAmdUpscalerTools ||
-                    (profile is not null && (profile.EnableOptiScaler || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None));
+                    (profile is not null && (profile.EnableOptiScaler || profile.EnableDlssSwap || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None));
 
         UpscalerExpander.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -1240,6 +1243,7 @@ public partial class MainWindow : Window
         profile.EnableSmartAutoTier = SmartAutoTierCheck.IsChecked == true;
         profile.SteamAppId = SteamAppIdTextBox.Text?.Trim() ?? string.Empty;
         profile.EnableOptiScaler = EnableOptiScalerCheck.IsChecked == true;
+        profile.EnableDlssSwap = EnableDlssSwapCheck.IsChecked == true;
         if (Fsr4OverrideCombo.SelectedIndex >= 0)
         {
             profile.Fsr4OverrideVariant = (Fsr4OverrideVariant)Fsr4OverrideCombo.SelectedIndex;
@@ -1292,7 +1296,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                _stabilityGuard.ExportDiagnosticReport(dlg.FileName);
+                _stabilityGuard.ExportDiagnosticReport(dlg.FileName, _config.Global.RedactBackgroundProcessInReports);
             }
             catch (Exception ex)
             {
@@ -1313,6 +1317,7 @@ public partial class MainWindow : Window
         _config.Global.RestoreRefreshRateOnExit = RestoreRefreshCheck.IsChecked == true;
         _config.Global.EnableInGameOverlay = GlobalOverlayEnableCheck.IsChecked == true;
         _config.Global.ShowAmdUpscalerTools = ShowAmdUpscalerToolsCheck.IsChecked == true;
+        _config.Global.RedactBackgroundProcessInReports = RedactReportProcessCheck.IsChecked == true;
         _config.Global.CheckForUpdatesOnStartup = CheckForUpdatesOnStartupCheck.IsChecked == true;
         _configStore.SaveConfig(_config);
         _orchestrator.RefreshActiveGlobalSettings();
@@ -1336,9 +1341,94 @@ public partial class MainWindow : Window
             _config.Global.OverlayChordPreset = preset;
         }
 
+        if (Enum.TryParse<OverlayKeyboardHotkey>(GetSelectedComboTag(OverlayKeyboardHotkeyCombo), out OverlayKeyboardHotkey hotkey))
+        {
+            _config.Global.OverlayKeyboardHotkey = hotkey;
+        }
+
         RefreshControllerHintAndChordOptions();
         _configStore.SaveConfig(_config);
         _orchestrator.RefreshActiveGlobalSettings();
+    }
+
+    private void ExportProfilesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_config.Profiles.Count == 0)
+        {
+            MessageBox.Show(this, "No game profiles to export yet.", "Export Profiles", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new SaveFileDialog
+        {
+            Title = "Export Cadence Game Profiles",
+            Filter = "JSON Files (*.json)|*.json",
+            DefaultExt = ".json",
+            FileName = $"Cadence-Profiles-{DateTime.Now:yyyyMMdd}.json"
+        };
+
+        if (dlg.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            string json = ProfilePortabilityService.ExportProfilesToJson(_config.Profiles);
+            File.WriteAllText(dlg.FileName, json);
+            _logger.Info("Config", $"Exported {_config.Profiles.Count} portable profile(s) to '{dlg.FileName}'.");
+            MessageBox.Show(
+                this,
+                $"Exported {_config.Profiles.Count} profile(s).\nLocal paths and display/audio device IDs were stripped for portability.",
+                "Export Profiles",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Config", "Failed to export profiles.", ex);
+            MessageBox.Show(this, $"Could not export profiles: {ex.Message}", "Export Profiles", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ImportProfilesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Import Cadence Game Profiles",
+            Filter = "JSON Files (*.json)|*.json",
+            DefaultExt = ".json"
+        };
+
+        if (dlg.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            string json = File.ReadAllText(dlg.FileName);
+            ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, _config.Profiles);
+            _configStore.SaveConfig(_config);
+            _orchestrator.SyncWatchedProcesses();
+            ReloadProfilesList(ProfilesListBox.SelectedIndex >= 0 ? ProfilesListBox.SelectedIndex : 0);
+
+            string warningText = result.Warnings.Count > 0
+                ? $"\n\nWarnings:\n- {string.Join("\n- ", result.Warnings.Take(5))}"
+                : string.Empty;
+            _logger.Info("Config", $"Imported profiles from '{dlg.FileName}': added={result.ImportedCount}, updated={result.UpdatedCount}, skipped={result.SkippedCount}.");
+            MessageBox.Show(
+                this,
+                $"Imported {result.ImportedCount} new, updated {result.UpdatedCount} existing, skipped {result.SkippedCount}.{warningText}",
+                "Import Profiles",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Config", "Failed to import profiles.", ex);
+            MessageBox.Show(this, $"Could not import profiles: {ex.Message}", "Import Profiles", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void OnGamepadActionTriggered(object? sender, GamepadAction action)
@@ -1762,6 +1852,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetDlssFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog
+        {
+            Title = "Select your local NVIDIA DLSS library folder (containing nvngx_dlss.dll / nvngx_dlssg.dll / nvngx_dlssd.dll)"
+        };
+        if (!string.IsNullOrWhiteSpace(_config.Global.DlssLibraryDirectory) &&
+            System.IO.Directory.Exists(_config.Global.DlssLibraryDirectory))
+        {
+            dlg.InitialDirectory = _config.Global.DlssLibraryDirectory;
+        }
+
+        if (dlg.ShowDialog(this) == true)
+        {
+            _config.Global.DlssLibraryDirectory = dlg.FolderName;
+            _configStore.SaveConfig(_config);
+            LoadLibraryStatusUi();
+            RefreshUpscalerInspection();
+        }
+    }
+
     private void ApplyUpscalerButton_Click(object sender, RoutedEventArgs e)
     {
         GameProfile? profile = SelectedProfile;
@@ -1844,6 +1955,10 @@ public partial class MainWindow : Window
         Fsr4LibraryText.Text = string.IsNullOrWhiteSpace(_config.Global.Fsr4OverrideLibraryDirectory)
             ? "FSR 4 overrides folder: Not set"
             : $"FSR 4 overrides folder: {_config.Global.Fsr4OverrideLibraryDirectory}";
+
+        DlssLibraryText.Text = string.IsNullOrWhiteSpace(_config.Global.DlssLibraryDirectory)
+            ? "NVIDIA DLSS library folder: Not set"
+            : $"NVIDIA DLSS library folder: {_config.Global.DlssLibraryDirectory}";
     }
 
     private CancellationTokenSource? _upscalerVerifyCts;
@@ -1858,9 +1973,12 @@ public partial class MainWindow : Window
         if (profile is null)
         {
             UpscalerStatusText.Text = "Select a game with a located folder to inspect upscaler files.";
+            ApplyOptiScalerCompatBanner(
+                OptiScalerCompatibility.Unknown,
+                "Locate the game's .exe first to check if OptiScaler is likely to work.");
             UpscalerVerifyDetailText.Text = string.Empty;
             UpscalerVerifyDetailText.Visibility = Visibility.Collapsed;
-            ApplyUpscalerButton.Content = "Apply FSR 4 Files";
+            ApplyUpscalerButton.Content = "Apply Upscaler Files";
             ApplyUpscalerButton.IsEnabled = false;
             VerifyUpscalerButton.IsEnabled = false;
             RestoreUpscalerButton.IsEnabled = false;
@@ -1907,6 +2025,7 @@ public partial class MainWindow : Window
         }
 
         UpscalerStatusText.Text = inspection.Summary;
+        ApplyOptiScalerCompatBanner(inspection.OptiScalerCompatibility, inspection.OptiScalerGuidance);
 
         if (verify.HasManagedDeployment || verify.Health != UpscalerVerificationHealth.NotConfigured)
         {
@@ -1931,10 +2050,57 @@ public partial class MainWindow : Window
         bool hasAntiCheat = inspection.DetectedAntiCheatFiles.Count > 0;
         ApplyUpscalerButton.Content = verify.NeedsRepair && verify.HasManagedDeployment
             ? "Repair / Re-apply Files"
-            : "Apply FSR 4 Files";
+            : "Apply Upscaler Files";
         ApplyUpscalerButton.IsEnabled = inspection.HasGameDirectory && !hasAntiCheat;
         VerifyUpscalerButton.IsEnabled = inspection.HasGameDirectory;
         RestoreUpscalerButton.IsEnabled = inspection.HasManagedDeployment;
+    }
+
+    private void ApplyOptiScalerCompatBanner(OptiScalerCompatibility status, string guidance)
+    {
+        if (OptiScalerCompatBanner is null || OptiScalerCompatText is null)
+        {
+            return;
+        }
+
+        OptiScalerCompatText.Text = string.IsNullOrWhiteSpace(guidance)
+            ? "Locate the game's .exe first to check if OptiScaler is likely to work."
+            : guidance;
+
+        (string borderKey, string textKey) = status switch
+        {
+            OptiScalerCompatibility.LikelySupported => ("SuccessBrush", "SuccessBrush"),
+            OptiScalerCompatibility.Unlikely => ("WarningBrush", "WarningBrush"),
+            OptiScalerCompatibility.Blocked => ("DangerBrush", "DangerBrush"),
+            _ => ("BorderSubtleBrush", "TextSecondaryBrush")
+        };
+
+        if (TryFindResource(borderKey) is Brush borderBrush)
+        {
+            OptiScalerCompatBanner.BorderBrush = borderBrush;
+        }
+
+        if (TryFindResource(textKey) is Brush textBrush)
+        {
+            OptiScalerCompatText.Foreground = textBrush;
+        }
+    }
+
+    private void OpenOptiScalerWikiButton_Click(object sender, RoutedEventArgs e)
+    {
+        const string wikiUrl = "https://github.com/optiscaler/OptiScaler/wiki";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(wikiUrl)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Upscaler", $"Could not open OptiScaler wiki URL: {ex.Message}");
+            MessageBox.Show(this, $"Could not open browser. Visit:\n{wikiUrl}", "OptiScaler Compatibility List", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
     }
 
     private static string FormatVerificationFileLine(UpscalerFileCheckResult file)

@@ -10,6 +10,19 @@ public enum Fsr4OverrideVariant
     CustomFile
 }
 
+public enum OptiScalerCompatibility
+{
+    Unknown,
+    LikelySupported,
+    Unlikely,
+    Blocked
+}
+
+public sealed record DlssDllInfo(
+    string FileName,
+    string RelativePath,
+    string FileVersion);
+
 public sealed record GameUpscalerInspection(
     bool HasGameDirectory,
     string GameDirectory,
@@ -21,7 +34,10 @@ public sealed record GameUpscalerInspection(
     IReadOnlyList<string> DetectedAntiCheatFiles,
     bool HasManagedDeployment,
     string Summary,
-    bool HasManagedFrameGenDll = false);
+    bool HasManagedFrameGenDll = false,
+    IReadOnlyList<DlssDllInfo>? DetectedDlssDlls = null,
+    OptiScalerCompatibility OptiScalerCompatibility = OptiScalerCompatibility.Unknown,
+    string OptiScalerGuidance = "");
 
 public sealed record UpscalerActionResult(bool Succeeded, string Message);
 
@@ -56,6 +72,7 @@ public sealed class UpscalerDeploymentManifest
     public int Version { get; set; } = 1;
     public DateTime InstalledAtUtc { get; set; } = DateTime.UtcNow;
     public bool OptiScalerDeployed { get; set; }
+    public bool DlssDeployed { get; set; }
     public Fsr4OverrideVariant OverrideVariant { get; set; } = Fsr4OverrideVariant.None;
     public List<UpscalerManagedFileEntry> Files { get; set; } = [];
 }

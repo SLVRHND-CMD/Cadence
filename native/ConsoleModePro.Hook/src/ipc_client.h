@@ -16,6 +16,7 @@ struct HookConfigSnapshot {
     uint32_t flags = ipc::FlagNone;
     uint32_t target_sync_interval = 0;
     uint32_t overlay_chord_preset = 0;
+    uint32_t overlay_keyboard_hotkey = 0;
     bool applies_to_this_process = false;
 };
 

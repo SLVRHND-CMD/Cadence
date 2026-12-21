@@ -12,7 +12,7 @@ Common fixes and diagnostic steps for **Cadence** *(formerly ConsoleMode Pro)*. 
    - Confirm the per-game overlay style under **Advanced Settings → Display & Sync** is not set to **Hidden**.
 2. **Controller shortcut doesn't open the Quick Menu:**
    - On Windows, the **Guide** button often opens Xbox Game Bar before Cadence sees it. Use **`LB + RB + View`** instead, or switch to one of the other **5 overlay menu chord presets** under **Advanced Settings → App Settings**.
-   - On keyboard, press **`Alt + C`** *(changed from `Alt + Insert` to avoid colliding with OptiScaler's `Insert` menu key)*.
+   - On keyboard, press **`Alt + C`** *(changed from `Alt + Insert` to avoid colliding with OptiScaler's `Insert` menu key — customizable in **App Settings** to **`Alt + C`**, **`Alt + End`**, or **`Alt + F8`**)*.
 3. **Overlay missing in Vulkan, OpenGL, DX11, or DX12 games:**
    - Confirm the game shows as **attached** in Cadence's Control Center status / **Recent Activity** log.
    - Try switching the game between **Borderless Fullscreen** and **Exclusive Fullscreen** (some drivers and Vulkan swapchains behave differently on resize or Alt-Tab).
@@ -43,7 +43,7 @@ Because Cadence is a free open-source tool without a paid code-signing certifica
 1. Download **only** from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) along with `SHA256SUMS.txt`.
 2. Verify the ZIP checksum in PowerShell:
    ```powershell
-   Get-FileHash Cadence-v1.4.0-win-x64.zip -Algorithm SHA256
+   Get-FileHash Cadence-v1.5.0-win-x64.zip -Algorithm SHA256
    ```
    *(Replace the filename with the version you downloaded and compare against `SHA256SUMS.txt`.)*
 3. If the hash matches, click **More info → Run anyway** on the SmartScreen prompt and keep all extracted files together in a normal folder (avoid running directly from inside the `.zip`).

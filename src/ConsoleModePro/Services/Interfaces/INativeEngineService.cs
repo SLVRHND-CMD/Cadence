@@ -38,13 +38,15 @@ public interface INativeEngineService : IDisposable
         NativeFeatureFlags flags,
         string? expectedExePath = null,
         uint targetSyncInterval = 0,
-        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default);
+        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default,
+        OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC);
     bool UpdateActiveConfig(
         RationalFps targetFps,
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
         uint targetSyncInterval = 0,
-        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default);
+        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default,
+        OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC);
     bool UpdateStabilityStatus(
         StabilityVerdict verdict,
         StabilityOptimizationFlags flags,

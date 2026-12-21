@@ -34,9 +34,9 @@ public sealed class StabilityGuardTests
 
         public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
         public NativeEngineStatus GetStatus() => new(true, "hook.dll", true, 7777, NativeGraphicsApi.Vulkan, 40.0, 25.0, true);
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default) =>
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default, OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC) =>
             new(true, 7777, "Attached");
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default, OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC)
         {
             UpdateCalls.Add((targetFps, pacingMode, flags));
             return true;
@@ -615,5 +615,45 @@ public sealed class StabilityGuardTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void BuildDiagnosticReport_WhenRedactBackgroundProcessTrue_RedactsProcessName()
+    {
+        var display = new FakeDisplay();
+        var engine = new FakeEngine();
+        var watcher = new FakeWatcher();
+        var config = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, new NoOpVrrProvider(), config);
+        using var guard = new StabilityGuardService(
+            orchestrator,
+            engine,
+            display,
+            new StubSystemTelemetryProvider { NextSample = Sys(topBg: "PrivateWorkApp.exe", topBgCpu: 32.0) },
+            sampleSynchronously: true);
+
+        Assert.True(orchestrator.ActivateProfile(new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Test Game",
+            TargetFpsMode = TargetFpsMode.Balanced40
+        }, isManual: true));
+
+        DateTimeOffset t = new(2026, 12, 21, 8, 0, 0, TimeSpan.Zero);
+        var status = new NativeEngineStatus(
+            true, "hook.dll", true, 7777, NativeGraphicsApi.DirectX12, 40.0, 25.0, true,
+            StabilityTelemetry: new FrameStabilitySnapshot(100, 14.0, 14.0, 25.0, 40.0, 0, 0, 44.0, 0.2));
+        guard.ProcessTick(status, t);
+        guard.ProcessTick(status, t.AddSeconds(1));
+
+        string unredactedHtml = guard.BuildDiagnosticReportHtml(redactBackgroundProcess: false);
+        string redactedHtml = guard.BuildDiagnosticReportHtml(redactBackgroundProcess: true);
+        string redactedMd = guard.BuildDiagnosticReportMarkdown(redactBackgroundProcess: true);
+
+        Assert.Contains("PrivateWorkApp.exe", unredactedHtml);
+        Assert.DoesNotContain("PrivateWorkApp.exe", redactedHtml);
+        Assert.Contains("[Redacted]", redactedHtml);
+        Assert.DoesNotContain("PrivateWorkApp.exe", redactedMd);
+        Assert.Contains("[Redacted]", redactedMd);
     }
 }

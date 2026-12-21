@@ -22,6 +22,13 @@ public enum OverlayChordPreset : uint
     GuideConfirm = 4
 }
 
+public enum OverlayKeyboardHotkey : uint
+{
+    AltC = 0,
+    AltEnd = 1,
+    AltF8 = 2
+}
+
 public sealed record DisplayInfo(
     string DeviceName,
     string FriendlyName,

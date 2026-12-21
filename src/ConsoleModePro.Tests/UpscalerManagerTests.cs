@@ -783,4 +783,145 @@ public sealed class UpscalerManagerTests : IDisposable
         GameUpscalerInspection inspection = manager.InspectGame(profile);
         Assert.True(inspection.HasManagedFrameGenDll);
     }
+
+    [Fact]
+    public void InspectGame_DetectsMultipleDlssDllsAndPopulatesList()
+    {
+        string gameDir = CreateSubDir("dlss_inspect");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(gameDir, "nvngx_dlss.dll"), "dlss-sr");
+        string subDir = Path.Combine(gameDir, "plugins");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllText(Path.Combine(subDir, "nvngx_dlssg.dll"), "dlss-fg");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "DLSS Game" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.True(inspection.HasDlssDll);
+        Assert.NotNull(inspection.DetectedDlssDlls);
+        Assert.Equal(2, inspection.DetectedDlssDlls.Count);
+        Assert.Contains(inspection.DetectedDlssDlls, d => d.FileName == "nvngx_dlss.dll");
+        Assert.Contains(inspection.DetectedDlssDlls, d => d.FileName == "nvngx_dlssg.dll");
+        Assert.Contains("nvngx_dlss.dll", inspection.Summary);
+    }
+
+    [Fact]
+    public void ApplyToGame_DlssSwap_BacksUpSwapsVerifiesAndRestores()
+    {
+        string gameDir = CreateSubDir("dlss_swap_game");
+        string libDir = CreateSubDir("dlss_swap_lib");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        string gameDlss = Path.Combine(gameDir, "nvngx_dlss.dll");
+        string libDlss = Path.Combine(libDir, "nvngx_dlss.dll");
+
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(gameDlss, "original-dlss-bytes");
+        File.WriteAllText(libDlss, "new-dlss4-bytes");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "DLSS Swap Game",
+            EnableDlssSwap = true
+        };
+        var global = new GlobalSettings { DlssLibraryDirectory = libDir };
+
+        UpscalerActionResult apply = manager.ApplyToGame(profile, global);
+        Assert.True(apply.Succeeded, apply.Message);
+        Assert.Equal("new-dlss4-bytes", File.ReadAllText(gameDlss));
+        Assert.True(File.Exists(gameDlss + UpscalerManager.BackupSuffix));
+        Assert.Equal("original-dlss-bytes", File.ReadAllText(gameDlss + UpscalerManager.BackupSuffix));
+
+        UpscalerVerificationReport verify = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.Healthy, verify.Health);
+        Assert.False(verify.NeedsRepair);
+
+        UpscalerActionResult restore = manager.RestoreGame(profile);
+        Assert.True(restore.Succeeded, restore.Message);
+        Assert.Equal("original-dlss-bytes", File.ReadAllText(gameDlss));
+        Assert.False(File.Exists(gameDlss + UpscalerManager.BackupSuffix));
+    }
+
+    [Fact]
+    public void ApplyToGame_DlssSwap_BlockedWhenAntiCheatPresent()
+    {
+        string gameDir = CreateSubDir("dlss_ac_game");
+        string libDir = CreateSubDir("dlss_ac_lib");
+        string exePath = Path.Combine(gameDir, "game.exe");
+
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(gameDir, "nvngx_dlss.dll"), "original");
+        File.WriteAllText(Path.Combine(gameDir, "EasyAntiCheat_EOS.dll"), "ac");
+        File.WriteAllText(Path.Combine(libDir, "nvngx_dlss.dll"), "updated");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "AC Game",
+            EnableDlssSwap = true
+        };
+        var global = new GlobalSettings { DlssLibraryDirectory = libDir };
+
+        UpscalerActionResult apply = manager.ApplyToGame(profile, global);
+        Assert.False(apply.Succeeded);
+        Assert.Contains("anti-cheat", apply.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("original", File.ReadAllText(Path.Combine(gameDir, "nvngx_dlss.dll")));
+    }
+
+    [Fact]
+    public void InspectGame_OptiScalerCompatibility_BlockedWhenAntiCheatPresent()
+    {
+        string gameDir = CreateSubDir("opti_compat_blocked");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(gameDir, "nvngx_dlss.dll"), "dlss");
+        File.WriteAllText(Path.Combine(gameDir, "EasyAntiCheat_EOS.dll"), "ac");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "AC Game" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.Equal(OptiScalerCompatibility.Blocked, inspection.OptiScalerCompatibility);
+        Assert.Contains("anti-cheat", inspection.OptiScalerGuidance, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("nvngx_dlss.dll", "DLSS")]
+    [InlineData("libxess.dll", "XeSS")]
+    [InlineData("amd_fidelityfx_upscaler_dx12.dll", "FSR 3.1")]
+    public void InspectGame_OptiScalerCompatibility_LikelySupportedWhenUpscalerDllPresent(string dllName, string expectedLabel)
+    {
+        string gameDir = CreateSubDir($"opti_compat_ok_{dllName.Replace('.', '_')}");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(gameDir, dllName), "dll");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Upscaler Game" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.Equal(OptiScalerCompatibility.LikelySupported, inspection.OptiScalerCompatibility);
+        Assert.Contains(expectedLabel, inspection.OptiScalerGuidance);
+    }
+
+    [Fact]
+    public void InspectGame_OptiScalerCompatibility_UnlikelyWhenNoUpscalerDllPresent()
+    {
+        string gameDir = CreateSubDir("opti_compat_none");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Old Game" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.Equal(OptiScalerCompatibility.Unlikely, inspection.OptiScalerCompatibility);
+        Assert.Contains("probably won't work", inspection.OptiScalerGuidance, StringComparison.OrdinalIgnoreCase);
+    }
 }

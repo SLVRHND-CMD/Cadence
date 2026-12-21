@@ -283,8 +283,26 @@ bool PollKeyboardHotkey() {
     }
 
     const bool alt_down = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    const bool c_down = (GetAsyncKeyState('C') & 0x8000) != 0;
-    return alt_down && c_down;
+    if (!alt_down) {
+        return false;
+    }
+
+    int target_vk = 'C';
+    switch (static_cast<ipc::OverlayKeyboardHotkey>(hook_runtime::OverlayKeyboardHotkey())) {
+        case ipc::OverlayKeyboardHotkey::AltEnd:
+            target_vk = VK_END;
+            break;
+        case ipc::OverlayKeyboardHotkey::AltF8:
+            target_vk = VK_F8;
+            break;
+        case ipc::OverlayKeyboardHotkey::AltC:
+        default:
+            target_vk = 'C';
+            break;
+    }
+
+    const bool key_down = (GetAsyncKeyState(target_vk) & 0x8000) != 0;
+    return key_down;
 }
 
 bool PollHudToggleHotkey() {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -11,6 +12,12 @@ public sealed class UpscalerManager : IUpscalerManager
     public const string ManifestFileName = ".consolemode-upscaler-manifest.json";
     public const string BackupSuffix = ".cmpro.orig";
     public const string FidelityFxUpscalerDllName = "amd_fidelityfx_upscaler_dx12.dll";
+    public static readonly string[] DlssDllNames =
+    [
+        "nvngx_dlss.dll",
+        "nvngx_dlssg.dll",
+        "nvngx_dlssd.dll"
+    ];
     private const int MaxScanDepth = 3;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -69,6 +76,8 @@ public sealed class UpscalerManager : IUpscalerManager
             string driverNote = amdFsr4
                 ? "AMD FSR 4.1 driver detected."
                 : "No AMD FSR 4.1 driver file found.";
+            (OptiScalerCompatibility unknownStatus, string unknownGuidance) = EvaluateOptiScalerCompatibility(
+                hasGameDir: false, hasNativeFfx: false, hasDlss: false, hasXeSs: false, antiCheat: []);
             return new GameUpscalerInspection(
                 false,
                 string.Empty,
@@ -79,7 +88,10 @@ public sealed class UpscalerManager : IUpscalerManager
                 false,
                 [],
                 false,
-                $"Locate the game's .exe first to check upscaler files ({driverNote}).");
+                $"Locate the game's .exe first to check upscaler files ({driverNote}).",
+                DetectedDlssDlls: [],
+                OptiScalerCompatibility: unknownStatus,
+                OptiScalerGuidance: unknownGuidance);
         }
 
         string upscalerDll = string.Empty;
@@ -89,6 +101,8 @@ public sealed class UpscalerManager : IUpscalerManager
         bool optiInstalled = false;
         List<string> antiCheat = [];
         HashSet<string> antiCheatSeen = new(StringComparer.OrdinalIgnoreCase);
+        List<DlssDllInfo> detectedDlss = [];
+        Dictionary<string, int> dlssIndexByName = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (string filePath in EnumerateFilesBounded(gameDir, MaxScanDepth))
         {
@@ -98,6 +112,8 @@ public sealed class UpscalerManager : IUpscalerManager
             {
                 continue;
             }
+
+            string rel = Path.GetRelativePath(gameDir, filePath);
 
             if (string.Equals(name, FidelityFxUpscalerDllName, StringComparison.OrdinalIgnoreCase))
             {
@@ -114,9 +130,19 @@ public sealed class UpscalerManager : IUpscalerManager
                     altFfxDll = filePath;
                 }
             }
-            else if (string.Equals(name, "nvngx_dlss.dll", StringComparison.OrdinalIgnoreCase))
+            else if (DlssDllNames.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 hasDlss = true;
+                var info = new DlssDllInfo(name, rel, TryReadFileVersion(filePath));
+                if (!dlssIndexByName.TryGetValue(name, out int existingIdx))
+                {
+                    dlssIndexByName[name] = detectedDlss.Count;
+                    detectedDlss.Add(info);
+                }
+                else if (rel.Length < detectedDlss[existingIdx].RelativePath.Length)
+                {
+                    detectedDlss[existingIdx] = info;
+                }
             }
             else if (string.Equals(name, "libxess.dll", StringComparison.OrdinalIgnoreCase))
             {
@@ -128,7 +154,6 @@ public sealed class UpscalerManager : IUpscalerManager
                 optiInstalled = true;
             }
 
-            string rel = Path.GetRelativePath(gameDir, filePath);
             if (ContainsAntiCheatToken(rel) && antiCheatSeen.Add(rel))
             {
                 antiCheat.Add(rel);
@@ -163,14 +188,22 @@ public sealed class UpscalerManager : IUpscalerManager
         }
 
         string nativeFfx = !string.IsNullOrEmpty(upscalerDll) ? upscalerDll : altFfxDll;
+        bool hasNativeFfx = !string.IsNullOrEmpty(nativeFfx);
         string summary = BuildSummary(
             amdFsr4,
-            !string.IsNullOrEmpty(nativeFfx),
+            hasNativeFfx,
             hasDlss,
+            detectedDlss,
             hasXeSs,
             optiInstalled,
             antiCheat,
             hasManagedDeployment);
+        (OptiScalerCompatibility compatStatus, string compatGuidance) = EvaluateOptiScalerCompatibility(
+            hasGameDir: true,
+            hasNativeFfx: hasNativeFfx,
+            hasDlss: hasDlss,
+            hasXeSs: hasXeSs,
+            antiCheat: antiCheat);
 
         return new GameUpscalerInspection(
             true,
@@ -183,7 +216,10 @@ public sealed class UpscalerManager : IUpscalerManager
             antiCheat,
             hasManagedDeployment,
             summary,
-            hasManagedFrameGenDll);
+            hasManagedFrameGenDll,
+            detectedDlss,
+            compatStatus,
+            compatGuidance);
     }
 
     public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global)
@@ -203,14 +239,14 @@ public sealed class UpscalerManager : IUpscalerManager
         string manifestPath = Path.Combine(gameDir, ManifestFileName);
         if (!File.Exists(manifestPath))
         {
-            if (profile.EnableOptiScaler || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
+            if (profile.EnableOptiScaler || profile.EnableDlssSwap || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
             {
                 return new UpscalerVerificationReport(
                     UpscalerVerificationHealth.NotInstalled,
                     false,
                     true,
                     "Upscaler files aren't installed in this game yet",
-                    "Click 'Apply FSR 4 Files' to copy OptiScaler / FSR 4 into the game folder.",
+                    "Click 'Apply Upscaler Files' to copy your selected OptiScaler / FSR 4 / DLSS files into the game folder.",
                     []);
             }
 
@@ -219,7 +255,7 @@ public sealed class UpscalerManager : IUpscalerManager
                 false,
                 false,
                 "No upscaler mods configured for this game",
-                "Enable OptiScaler or pick an FSR 4 mode if you want to use it here.",
+                "Enable OptiScaler, NVIDIA DLSS swap, or pick an FSR 4 mode if you want to use it here.",
                 []);
         }
 
@@ -411,6 +447,7 @@ public sealed class UpscalerManager : IUpscalerManager
         }
 
         bool profileMismatch = manifest.OptiScalerDeployed != profile.EnableOptiScaler ||
+                               manifest.DlssDeployed != profile.EnableDlssSwap ||
                                manifest.OverrideVariant != profile.Fsr4OverrideVariant;
 
         int brokenCount = results.Count(r =>
@@ -523,9 +560,9 @@ public sealed class UpscalerManager : IUpscalerManager
             return new UpscalerActionResult(false, "Locate the game's .exe first before applying FSR 4 files.");
         }
 
-        if (!profile.EnableOptiScaler && profile.Fsr4OverrideVariant == Fsr4OverrideVariant.None)
+        if (!profile.EnableOptiScaler && !profile.EnableDlssSwap && profile.Fsr4OverrideVariant == Fsr4OverrideVariant.None)
         {
-            return new UpscalerActionResult(false, "Turn on OptiScaler or select an FSR 4 speed profile first.");
+            return new UpscalerActionResult(false, "Turn on OptiScaler, NVIDIA DLSS swap, or select an FSR 4 speed profile first.");
         }
 
         GameUpscalerInspection inspection = InspectGame(profile);
@@ -534,7 +571,7 @@ public sealed class UpscalerManager : IUpscalerManager
             string sample = string.Join(", ", inspection.DetectedAntiCheatFiles.Take(2));
             return new UpscalerActionResult(
                 false,
-                $"Blocked: anti-cheat files were found in this game folder ({sample}). Only use FSR 4 / OptiScaler in offline or single-player games.");
+                $"Blocked: anti-cheat files were found in this game folder ({sample}). Only use upscaler DLL mods in offline or single-player games.");
         }
 
         // Pre-flight validation: verify all required and present optional source files exist and are non-empty
@@ -601,6 +638,44 @@ public sealed class UpscalerManager : IUpscalerManager
             }
         }
 
+        List<(string SourcePath, string TargetRelativePath)> dlssSwaps = [];
+        if (profile.EnableDlssSwap)
+        {
+            if (string.IsNullOrWhiteSpace(global.DlssLibraryDirectory) ||
+                !Directory.Exists(global.DlssLibraryDirectory))
+            {
+                return new UpscalerActionResult(false, "Choose your local NVIDIA DLSS library folder first.");
+            }
+
+            IReadOnlyList<DlssDllInfo> gameDlss = inspection.DetectedDlssDlls ?? [];
+            foreach (DlssDllInfo gameDll in gameDlss)
+            {
+                string candidate = Path.Combine(global.DlssLibraryDirectory, gameDll.FileName);
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+
+                string? dlssValidationError = ValidateSourceFile(candidate, $"NVIDIA DLSS DLL '{gameDll.FileName}'");
+                if (dlssValidationError is not null)
+                {
+                    return new UpscalerActionResult(false, dlssValidationError);
+                }
+
+                dlssSwaps.Add((candidate, gameDll.RelativePath));
+            }
+
+            if (dlssSwaps.Count == 0)
+            {
+                string gameList = gameDlss.Count > 0
+                    ? string.Join(", ", gameDlss.Select(d => d.FileName))
+                    : "none";
+                return new UpscalerActionResult(
+                    false,
+                    $"No matching NVIDIA DLSS DLLs found in '{global.DlssLibraryDirectory}' (game contains: {gameList}).");
+            }
+        }
+
         if (inspection.HasManagedDeployment)
         {
             UpscalerActionResult restore = RestoreGame(profile);
@@ -615,6 +690,7 @@ public sealed class UpscalerManager : IUpscalerManager
         {
             InstalledAtUtc = DateTime.UtcNow,
             OptiScalerDeployed = profile.EnableOptiScaler,
+            DlssDeployed = profile.EnableDlssSwap,
             OverrideVariant = profile.Fsr4OverrideVariant
         };
 
@@ -683,23 +759,32 @@ public sealed class UpscalerManager : IUpscalerManager
                 DeployFileWithBackup(overrideDllSource, targetOverridePath, gameDir, manifest, journal);
             }
 
+            if (profile.EnableDlssSwap)
+            {
+                foreach ((string sourcePath, string targetRelativePath) in dlssSwaps)
+                {
+                    string targetPath = Path.Combine(gameDir, targetRelativePath);
+                    DeployFileWithBackup(sourcePath, targetPath, gameDir, manifest, journal);
+                }
+            }
+
             string manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
             _manifestWriteAction(manifestPath, manifestJson);
 
             CleanupPreAttemptSnapshots(journal);
-            _logger.Info("Upscaler", $"Applied FSR 4 settings ({manifest.Files.Count} file(s)) to {profile.DisplayName}.");
-            return new UpscalerActionResult(true, $"Applied FSR 4 settings ({manifest.Files.Count} file(s)) cleanly with backup.");
+            _logger.Info("Upscaler", $"Applied upscaler settings ({manifest.Files.Count} file(s)) to {profile.DisplayName}.");
+            return new UpscalerActionResult(true, $"Applied upscaler settings ({manifest.Files.Count} file(s)) cleanly with backup.");
         }
         catch (Exception ex)
         {
             List<string> rollbackWarnings = RollbackDeployment(journal);
             TryDeleteFile(manifestPath + ".tmp");
 
-            _logger.Error("Upscaler", $"Failed while applying FSR 4 files for {profile.DisplayName}.", ex);
+            _logger.Error("Upscaler", $"Failed while applying upscaler files for {profile.DisplayName}.", ex);
             string rollbackNote = rollbackWarnings.Count == 0
                 ? "All partial changes from this attempt were rolled back."
                 : $"Rollback attempted with warnings: {string.Join("; ", rollbackWarnings)}.";
-            return new UpscalerActionResult(false, $"Could not apply FSR 4 files: {ex.Message} {rollbackNote}");
+            return new UpscalerActionResult(false, $"Could not apply upscaler files: {ex.Message} {rollbackNote}");
         }
     }
 
@@ -967,10 +1052,72 @@ public sealed class UpscalerManager : IUpscalerManager
         };
     }
 
+    internal static (OptiScalerCompatibility Status, string Guidance) EvaluateOptiScalerCompatibility(
+        bool hasGameDir,
+        bool hasNativeFfx,
+        bool hasDlss,
+        bool hasXeSs,
+        IReadOnlyList<string> antiCheat)
+    {
+        if (!hasGameDir)
+        {
+            return (
+                OptiScalerCompatibility.Unknown,
+                "Locate the game's .exe first to check if OptiScaler is likely to work.");
+        }
+
+        if (antiCheat.Count > 0)
+        {
+            return (
+                OptiScalerCompatibility.Blocked,
+                "Not supported — anti-cheat files detected. Do not use OptiScaler or DLL swaps in this game.");
+        }
+
+        List<string> inputs = [];
+        if (hasDlss) inputs.Add("DLSS");
+        if (hasXeSs) inputs.Add("XeSS");
+        if (hasNativeFfx) inputs.Add("FSR 3.1");
+        if (inputs.Count > 0)
+        {
+            string list = string.Join(" / ", inputs);
+            return (
+                OptiScalerCompatibility.LikelySupported,
+                $"Likely supported — found {list}. Enable DLSS, XeSS, or FSR in the game's graphics settings after applying (undo anytime with Restore Original Files).");
+        }
+
+        return (
+            OptiScalerCompatibility.Unlikely,
+            "No DLSS, XeSS, or FSR 3.1 files found — OptiScaler probably won't work here (or the game keeps its DLLs in another subfolder).");
+    }
+
+    private static string TryReadFileVersion(string filePath)
+    {
+        try
+        {
+            FileVersionInfo info = FileVersionInfo.GetVersionInfo(filePath);
+            if (!string.IsNullOrWhiteSpace(info.FileVersion))
+            {
+                return info.FileVersion.Trim();
+            }
+
+            if (info.FileMajorPart > 0 || info.FileMinorPart > 0 || info.FileBuildPart > 0)
+            {
+                return $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}.{info.FilePrivatePart}";
+            }
+        }
+        catch
+        {
+            // Ignore unreadable PE version headers (e.g., unit test stubs).
+        }
+
+        return "unknown";
+    }
+
     private static string BuildSummary(
         bool amdDriverFsr4,
         bool hasNativeFfx,
         bool hasDlss,
+        IReadOnlyList<DlssDllInfo> detectedDlss,
         bool hasXeSs,
         bool optiInstalled,
         List<string> antiCheat,
@@ -983,13 +1130,25 @@ public sealed class UpscalerManager : IUpscalerManager
 
         List<string> detected = [];
         if (hasNativeFfx) detected.Add("FSR 3.1/4 DLL");
-        if (hasDlss) detected.Add("DLSS");
+        if (hasDlss)
+        {
+            if (detectedDlss.Count > 0)
+            {
+                string dlssDetails = string.Join(", ", detectedDlss.Select(d =>
+                    d.FileVersion == "unknown" ? d.FileName : $"{d.FileName} v{d.FileVersion}"));
+                detected.Add($"DLSS ({dlssDetails})");
+            }
+            else
+            {
+                detected.Add("DLSS");
+            }
+        }
         if (hasXeSs) detected.Add("XeSS");
         string upscalerText = detected.Count > 0 ? $"Found: {string.Join(", ", detected)}" : "No game upscaler DLL found";
 
         string driverText = amdDriverFsr4 ? "AMD FSR 4.1 driver ready" : "AMD FSR 4.1 driver not detected";
         string statusText = hasManaged
-            ? "Managed FSR 4 active (backup saved)"
+            ? "Managed upscaler active (backup saved)"
             : (optiInstalled ? "OptiScaler detected" : "Ready to configure");
 
         return $"{driverText} • {upscalerText} • {statusText}";

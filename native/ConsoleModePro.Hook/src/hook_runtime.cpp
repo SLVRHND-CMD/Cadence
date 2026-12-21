@@ -35,6 +35,7 @@ std::atomic<bool> g_want_vrr_mode{false};
 std::atomic<bool> g_want_frame_gen_aware{false};
 std::atomic<uint32_t> g_target_sync_interval{0};
 std::atomic<uint32_t> g_overlay_chord_preset{0};
+std::atomic<uint32_t> g_overlay_keyboard_hotkey{0};
 std::atomic<bool> g_use_playstation_glyphs{false};
 
 void SyncConfigLocked(const HookConfigSnapshot& cfg) {
@@ -60,6 +61,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_want_frame_gen_aware.store(fg_aware, std::memory_order_relaxed);
         g_target_sync_interval.store(cfg.target_sync_interval, std::memory_order_relaxed);
         g_overlay_chord_preset.store(cfg.overlay_chord_preset, std::memory_order_relaxed);
+        g_overlay_keyboard_hotkey.store(cfg.overlay_keyboard_hotkey, std::memory_order_relaxed);
         g_use_playstation_glyphs.store(ps_glyphs, std::memory_order_relaxed);
 
         const bool overlay_enabled = (cfg.flags & ipc::FlagEnableOverlay) != 0u;
@@ -107,6 +109,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_want_frame_gen_aware.store(false, std::memory_order_relaxed);
         g_target_sync_interval.store(0u, std::memory_order_relaxed);
         g_overlay_chord_preset.store(0u, std::memory_order_relaxed);
+        g_overlay_keyboard_hotkey.store(0u, std::memory_order_relaxed);
         g_use_playstation_glyphs.store(false, std::memory_order_relaxed);
         g_overlay_state.SyncFromHostConfig(cfg.config_sequence, 0, 1, ipc::PacingMode::HybridWait, false);
         g_active_flags.fetch_and(
@@ -271,6 +274,10 @@ uint32_t TargetSyncInterval() {
 
 uint32_t OverlayChordPreset() {
     return g_overlay_chord_preset.load(std::memory_order_relaxed);
+}
+
+uint32_t OverlayKeyboardHotkey() {
+    return g_overlay_keyboard_hotkey.load(std::memory_order_relaxed);
 }
 
 bool UsePlayStationGlyphs() {

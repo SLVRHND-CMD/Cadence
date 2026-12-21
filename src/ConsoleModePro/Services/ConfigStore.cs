@@ -67,6 +67,14 @@ public sealed class ConfigStore : IConfigStore
                 {
                     config.Global.DefaultSyncStrategy = SyncStrategy.FixedIntegerRefresh;
                 }
+                if (!Enum.IsDefined(config.Global.OverlayChordPreset))
+                {
+                    config.Global.OverlayChordPreset = OverlayChordPreset.Default;
+                }
+                if (!Enum.IsDefined(config.Global.OverlayKeyboardHotkey))
+                {
+                    config.Global.OverlayKeyboardHotkey = OverlayKeyboardHotkey.AltC;
+                }
 
                 foreach (GameProfile p in config.Profiles)
                 {

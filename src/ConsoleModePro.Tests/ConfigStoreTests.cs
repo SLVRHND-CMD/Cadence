@@ -140,4 +140,101 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(NativeOverlayHudMode.Mini, profile.DefaultOverlayHudMode);
         Assert.Equal(Fsr4OverrideVariant.None, profile.Fsr4OverrideVariant);
     }
+
+    [Fact]
+    public void ProfilePortability_ExportStripsLocalPathsAndDeviceIds()
+    {
+        var source = new GameProfile
+        {
+            ExeName = @"C:\Games\EldenRing\eldenring.exe",
+            DisplayName = "Elden Ring",
+            ExePath = @"C:\Games\EldenRing\eldenring.exe",
+            CustomFsr4DllPath = @"C:\Mods\custom_fsr4.dll",
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            TargetAudioDeviceId = "audio-tv-hdmi",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            EnableDlssSwap = true
+        };
+
+        string json = ProfilePortabilityService.ExportProfilesToJson([source]);
+        Assert.DoesNotContain(@"C:\\Games\\EldenRing\\eldenring.exe", json);
+        Assert.DoesNotContain("custom_fsr4.dll", json);
+        Assert.DoesNotContain("DISPLAY2", json);
+        Assert.DoesNotContain("audio-tv-hdmi", json);
+        Assert.Contains("eldenring.exe", json);
+        Assert.Contains("EnableDlssSwap", json);
+    }
+
+    [Fact]
+    public void ProfilePortability_ImportSkipsProtectedSanitizesEnumsAndPreservesLocalPaths()
+    {
+        List<GameProfile> target =
+        [
+            new GameProfile
+            {
+                Id = "existing-id",
+                ExeName = "game.exe",
+                DisplayName = "Old Name",
+                ExePath = @"D:\MyGames\game.exe",
+                TargetDisplayDeviceName = @"\\.\DISPLAY2",
+                TargetAudioDeviceId = "my-headphones"
+            }
+        ];
+
+        string json = """
+        {
+          "SchemaVersion": 1,
+          "Profiles": [
+            {
+              "ExeName": "explorer.exe",
+              "DisplayName": "Should Skip"
+            },
+            {
+              "ExeName": "game.exe",
+              "DisplayName": "Updated Game",
+              "ExePath": "C:\\Untrusted\\game.exe",
+              "CustomFsr4DllPath": "C:\\Untrusted\\evil.dll",
+              "TargetDisplayDeviceName": "\\\\.\\DISPLAY9",
+              "TargetAudioDeviceId": "other-audio",
+              "CustomTargetFps": 999,
+              "TargetFpsMode": 77,
+              "SyncStrategy": 88,
+              "PacingMode": 99,
+              "Fsr4OverrideVariant": "CustomFile",
+              "EnableDlssSwap": true
+            },
+            {
+              "ExeName": "newgame.exe",
+              "DisplayName": "New Game",
+              "ExePath": "C:\\Untrusted\\newgame.exe",
+              "CustomTargetFps": 5
+            }
+          ]
+        }
+        """;
+
+        ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, target);
+
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Equal(1, result.UpdatedCount);
+        Assert.Equal(1, result.SkippedCount);
+        Assert.Single(result.Warnings);
+
+        GameProfile updated = target.Single(p => p.ExeName == "game.exe");
+        Assert.Equal("existing-id", updated.Id);
+        Assert.Equal("Updated Game", updated.DisplayName);
+        Assert.Equal(@"D:\MyGames\game.exe", updated.ExePath);
+        Assert.Equal(@"\\.\DISPLAY2", updated.TargetDisplayDeviceName);
+        Assert.Equal("my-headphones", updated.TargetAudioDeviceId);
+        Assert.Equal(360, updated.CustomTargetFps);
+        Assert.Equal(TargetFpsMode.Balanced40, updated.TargetFpsMode);
+        Assert.Equal(SyncStrategy.FixedIntegerRefresh, updated.SyncStrategy);
+        Assert.Equal(NativePacingMode.HybridWait, updated.PacingMode);
+        Assert.Equal(Fsr4OverrideVariant.None, updated.Fsr4OverrideVariant);
+        Assert.True(updated.EnableDlssSwap);
+
+        GameProfile added = target.Single(p => p.ExeName == "newgame.exe");
+        Assert.Equal(string.Empty, added.ExePath);
+        Assert.Equal(15, added.CustomTargetFps);
+    }
 }

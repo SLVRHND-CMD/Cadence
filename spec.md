@@ -54,6 +54,13 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
   - Automatic installed-game scanning across **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / PC Game Pass**, and **Playnite** (Steam wins on duplicate titles).
   - Self-contained offline dark **HTML** session reports (`BuildDiagnosticReportHtml`) with inline SVG progress bars, KPI cards, and system telemetry alongside Markdown/text export.
 
+### Milestone 6 — NVIDIA DLSS Swapper, Hotkey Presets & Portability (`v1.5.0` — *Implemented*)
+- **Overlay Keyboard Hotkey Presets:** Configurable `OverlayKeyboardHotkey` (`AltC = 0`, `AltEnd = 1`, `AltF8 = 2`) synced via the 256-byte IPC block at offset `208` inside the host config seqlock (`reserved` shrunk to 44 bytes at offset `212`).
+- **NVIDIA DLSS DLL Swapper & GPU-Aware Upscaler UI:** Detects `nvngx_dlss.dll`, `nvngx_dlssg.dll`, and `nvngx_dlssd.dll` versions, auto-shows the upscaler drawer on AMD and NVIDIA GPUs, and swaps matching DLLs from a user-selected local library with `.cmpro.orig` backup, SHA-256 verification, anti-cheat blocking, and one-click restore (no proprietary NVIDIA DLLs bundled).
+- **Plain-English OptiScaler Compatibility Verdict:** 3-tier banner (`LikelySupported`, `Unlikely`, `Blocked`) with guidance and a one-click link to OptiScaler's official wiki.
+- **Profile Import / Export (`ProfilePortabilityService`):** Validated portable JSON import/export that strips machine-local paths/device IDs, clamps/sanitizes enums, preserves local paths on update, and rejects protected executables.
+- **Session Report Privacy Toggle:** `RedactBackgroundProcessInReports` replaces `TopBackgroundProcessName` with `[Redacted]` in both HTML and Markdown exports.
+
 ### Future / Exploratory *(Not Implemented)*
 - **Intel IGCL** hardware VRR control.
 - **ETW (Event Tracing for Windows)** zero-delay process interception before first swapchain creation.
@@ -71,7 +78,7 @@ Cadence/
 ├── docs/
 │   ├── COMPATIBILITY_MATRIX.md          # Manual physical-hardware validation protocol & results log
 │   ├── media/                           # README visual mockups & architecture diagram
-│   └── release-notes/                   # Detailed GitHub release notes (v1.1.0 – v1.4.0)
+│   └── release-notes/                   # Detailed GitHub release notes (v1.1.0 – v1.5.0)
 ├── native/
 │   ├── ConsoleModePro.Hook/
 │   │   ├── include/consolemode/

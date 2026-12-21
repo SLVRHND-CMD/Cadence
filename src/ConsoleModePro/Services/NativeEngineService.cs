@@ -16,7 +16,7 @@ internal interface INativeIpcStore : IDisposable
     bool TryInitialize(IAppLogger logger);
     NativeIpcBlock Read();
     void Write(in NativeIpcBlock block);
-    void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0, uint overlayChordPreset = 0);
+    void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0, uint overlayChordPreset = 0, uint overlayKeyboardHotkey = 0);
     void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload);
 }
 
@@ -270,7 +270,8 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags flags,
         string? expectedExePath = null,
         uint targetSyncInterval = 0,
-        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
+        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default,
+        OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC)
     {
         string normalized = NormalizeExeName(exeName);
         if (IsProtectedExecutable(normalized))
@@ -337,7 +338,7 @@ public sealed class NativeEngineService : INativeEngineService
                 }
             }
 
-            WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true, targetSyncInterval: targetSyncInterval, overlayChordPreset: (uint)overlayChordPreset);
+            WriteIpcConfig(pid, targetFps, pacingMode, flags, resetOverlayOverrides: true, targetSyncInterval: targetSyncInterval, overlayChordPreset: (uint)overlayChordPreset, overlayKeyboardHotkey: (uint)overlayKeyboardHotkey);
 
             if (!_injectedProcesses.Contains((pid, startTicks)))
             {
@@ -379,7 +380,8 @@ public sealed class NativeEngineService : INativeEngineService
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
         uint targetSyncInterval = 0,
-        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
+        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default,
+        OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC)
     {
         lock (_sync)
         {
@@ -394,9 +396,9 @@ public sealed class NativeEngineService : INativeEngineService
                 return false;
             }
 
-            WriteIpcConfig(block.TargetPid, targetFps, pacingMode, flags, resetOverlayOverrides: false, targetSyncInterval: targetSyncInterval, overlayChordPreset: (uint)overlayChordPreset);
+            WriteIpcConfig(block.TargetPid, targetFps, pacingMode, flags, resetOverlayOverrides: false, targetSyncInterval: targetSyncInterval, overlayChordPreset: (uint)overlayChordPreset, overlayKeyboardHotkey: (uint)overlayKeyboardHotkey);
             _logger.Info("NativeEngine",
-                $"Updated active config for PID {block.TargetPid} -> {targetFps.Numerator}/{targetFps.Denominator} FPS, mode={pacingMode}, sync={targetSyncInterval}, chord={overlayChordPreset}, flags={flags}.");
+                $"Updated active config for PID {block.TargetPid} -> {targetFps.Numerator}/{targetFps.Denominator} FPS, mode={pacingMode}, sync={targetSyncInterval}, chord={overlayChordPreset}, hotkey={overlayKeyboardHotkey}, flags={flags}.");
             return true;
         }
     }
@@ -470,7 +472,8 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags flags,
         bool resetOverlayOverrides,
         uint targetSyncInterval = 0,
-        uint overlayChordPreset = 0)
+        uint overlayChordPreset = 0,
+        uint overlayKeyboardHotkey = 0)
     {
         if (!_ipcStore.IsInitialized)
         {
@@ -491,7 +494,7 @@ public sealed class NativeEngineService : INativeEngineService
             PacingMode = (uint)pacingMode,
             Flags = (uint)flags
         };
-        _ipcStore.WriteHostConfig(_configSequence, in payload, resetOverlayOverrides, targetSyncInterval, overlayChordPreset);
+        _ipcStore.WriteHostConfig(_configSequence, in payload, resetOverlayOverrides, targetSyncInterval, overlayChordPreset, overlayKeyboardHotkey);
     }
 
     private static long TryGetStartTimeUtcTicks(Process proc)
@@ -1034,14 +1037,14 @@ public sealed class NativeEngineService : INativeEngineService
             Thread.MemoryBarrier();
         }
 
-        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0, uint overlayChordPreset = 0)
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0, uint overlayChordPreset = 0, uint overlayKeyboardHotkey = 0)
         {
             if (_viewPtr == null)
             {
                 return;
             }
 
-            // Odd/even seqlock: publish odd sequence before mutating bytes 12..31, 184..187, and 204..207,
+            // Odd/even seqlock: publish odd sequence before mutating bytes 12..31, 184..187, and 204..211,
             // then publish even sequence afterward so C++ never latches torn rational FPS pairs
             // and host writes never overwrite hook-owned telemetry (bytes 32..71, 96..139, 188..203).
             uint oddSeq = publishEvenSequence - 1u;
@@ -1051,6 +1054,7 @@ public sealed class NativeEngineService : INativeEngineService
             *(NativeHostConfigPayload*)(_viewPtr + NativeIpcBlock.HostConfigPayloadOffset) = payload;
             Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.TargetSyncIntervalOffset), targetSyncInterval);
             Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.OverlayChordPresetOffset), overlayChordPreset);
+            Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.OverlayKeyboardHotkeyOffset), overlayKeyboardHotkey);
             if (resetOverlayOverrides)
             {
                 Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.OverlayCommandSequenceOffset), 0u);

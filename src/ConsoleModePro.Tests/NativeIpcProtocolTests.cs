@@ -44,7 +44,8 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(196, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.GpuWaitTimeUs)).ToInt32());
         Assert.Equal(200, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ActiveSyncInterval)).ToInt32());
         Assert.Equal(204, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OverlayChordPreset)).ToInt32());
-        Assert.Equal(208, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
+        Assert.Equal(208, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OverlayKeyboardHotkey)).ToInt32());
+        Assert.Equal(212, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
 
         Assert.Equal(0, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.StatusCode)).ToInt32());
         Assert.Equal(4, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Flags)).ToInt32());

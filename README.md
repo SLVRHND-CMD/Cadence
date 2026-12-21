@@ -55,7 +55,7 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 You don't need to install any coding tools, run an installer, or configure extra frame-limiter apps:
 
-1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.4.0-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download.
+1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.5.0-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
    - `Cadence.exe`
    - `ConsoleModePro.Hook.x64.dll`
@@ -89,7 +89,7 @@ You don't need to install any coding tools, run an installer, or configure extra
 - **Xbox & PlayStation (DualSense) Glyphs:** Switch button prompts live between **Xbox** and **PlayStation (DualSense)** styles under **Advanced Settings → App Settings**.
 
 ### Simple In-Game Menu & FPS Bar
-- **Open Quick Menu:** Press **`Alt + C`** on your keyboard, or **`Guide + A`** / **`LB + RB + View`** on your controller (with **5 customizable chord presets** in **App Settings**), to change FPS targets or timing modes without leaving your game.
+- **Open Quick Menu:** Press **`Alt + C`** on your keyboard *(customizable in **App Settings** to **`Alt + C`**, **`Alt + End`**, or **`Alt + F8`**)*, or **`Guide + A`** / **`LB + RB + View`** on your controller (with **5 customizable chord presets**), to change FPS targets or timing modes without leaving your game.
 - **Hide or Show Anytime:** Press **`Alt + O`** to toggle the FPS bar on or off in-game.
 - **Choose Your Style:** Pick **Compact Bar**, **Live Frame-Time Graph**, or **Hidden** per game under **Advanced Settings → Display & Sync**, or turn off the overlay globally under **Advanced Settings → App Settings**.
 
@@ -98,13 +98,15 @@ If a game stutters or can't hold your chosen FPS, **Stability Guard** tells you 
 - **Finds the Bottleneck:** Shows whether your GPU is overloaded, a single CPU core is maxed out, Windows Power Saver or a background app is interfering, or memory is spilling over — plus live **scanout jitter**, **judder count**, and **GPU wait** telemetry.
 - **Boost Game CPU Priority:** Optional toggle that keeps your game on fast performance CPU cores (P-cores) and stops Windows from power-throttling it.
 - **Smart Auto-Adjust FPS Target:** Optional toggle on 120Hz+ or FreeSync/G-Sync displays that filters shader-compilation/traversal spikes, smoothly steps down (`60 → 40 → 30 FPS`) when needed, and steps back up with hysteresis when headroom returns.
-- **HTML & Markdown Session Reports:** Export a **self-contained dark `.html` report** with inline SVG progress bars, KPI cards, and system telemetry (no external assets required) — or export as Markdown (`.md`) / plain text (`.txt`). *Note: reports do not include personal file paths, Windows usernames, or machine names; review the "Top Background Process" field before sharing publicly.*
+- **HTML & Markdown Session Reports:** Export a **self-contained dark `.html` report** with inline SVG progress bars, KPI cards, and system telemetry (no external assets required) — or export as Markdown (`.md`) / plain text (`.txt`). *Note: reports do not include personal file paths, Windows usernames, or machine names, and you can enable **Hide top background process name in exported session reports** under **App Settings** before sharing publicly.*
+- **Portable Profile Import / Export:** Export or import game profiles as JSON under **App Settings** (machine-local paths and display/audio IDs are stripped automatically, and protected executables are blocked on import).
 
-### Optional AMD FSR 4 & OptiScaler Boost (with Verify Files)
-Automatically shown on AMD graphics cards (or toggleable for any GPU under **Advanced Settings → App Settings**):
-- **One-Click Download:** Pick your AMD GPU tier (**RX 6000**, **RX 7000**, **RDNA 2 iGPU**, or **RDNA 3 iGPU**) and click **Download OptiScaler & FSR 4 Files**. Cadence downloads the official GitHub releases, verifies checksums, and sets them up in `%AppData%\ConsoleModePro\Upscalers\`.
+### Optional Upscaler Boost (AMD FSR 4, NVIDIA DLSS & OptiScaler)
+Automatically shown on AMD and NVIDIA graphics cards (or toggleable for any GPU under **Advanced Settings → App Settings**):
+- **One-Click AMD Download:** Pick your AMD GPU tier (**RX 6000**, **RX 7000**, **RDNA 2 iGPU**, or **RDNA 3 iGPU**) and click **Download OptiScaler & FSR 4 Files**. Cadence downloads the official GitHub releases, verifies checksums, and sets them up in `%AppData%\ConsoleModePro\Upscalers\`.
+- **NVIDIA DLSS DLL Swapper:** Detects installed `nvngx_dlss.dll`, `nvngx_dlssg.dll`, and `nvngx_dlssd.dll` versions inside your game folder and lets you swap them from your own local DLSS library folder *(proprietary NVIDIA DLLs are never bundled with Cadence)*.
 - **Safe Backups & Anti-Cheat Guard:** Backs up original game files (`.cmpro.orig`) and blocks installation automatically if anti-cheat files are found in the game folder.
-- **Verify Files & Pre-Launch Check:** Click **Verify Files** anytime to check every installed file (`dxgi.dll`, `OptiScaler.ini`, `amd_fidelityfx_upscaler_dx12.dll`) against its saved fingerprint. If a game update or Steam file check overwrote or removed a file — or if a newer version is in your library — Cadence flags it and offers a one-click **Repair / Re-apply Files** fix, while preserving your own `OptiScaler.ini` tweaks.
+- **Verify Files & Pre-Launch Check:** Click **Verify Files** anytime to check every managed DLL against its saved fingerprint. If a game update or Steam file check overwrote or removed a file — or if a newer version is in your library — Cadence flags it and offers a one-click **Repair / Re-apply Files** fix, while preserving your own `OptiScaler.ini` tweaks.
 - **One-Click Restore:** Put the game folder back to its exact original state anytime with **Restore Original Files**.
 
 ---

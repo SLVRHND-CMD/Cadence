@@ -56,6 +56,12 @@ enum class OverlayChordPreset : uint32_t {
     GuideConfirm = 4,
 };
 
+enum class OverlayKeyboardHotkey : uint32_t {
+    AltC = 0,
+    AltEnd = 1,
+    AltF8 = 2,
+};
+
 enum FeatureFlags : uint32_t {
     FlagNone = 0,
     FlagForceFlipModel = 1u << 0,
@@ -121,11 +127,12 @@ struct IpcBlock {
     uint32_t gpu_wait_time_us;       // Hook-written
     uint32_t active_sync_interval;   // Hook-written
 
-    // Couch PC overlay configuration (bytes 204..207)
-    uint32_t overlay_chord_preset;   // Host-written inside config_sequence seqlock
+    // Couch PC overlay configuration (bytes 204..211)
+    uint32_t overlay_chord_preset;     // Host-written inside config_sequence seqlock
+    uint32_t overlay_keyboard_hotkey;  // Host-written inside config_sequence seqlock
 
-    // Reserved for future milestones (bytes 208..255)
-    uint8_t reserved[48];
+    // Reserved for future milestones (bytes 212..255)
+    uint8_t reserved[44];
 };
 #pragma pack(pop)
 
@@ -162,6 +169,7 @@ static_assert(offsetof(IpcBlock, scanout_jitter_us) == 192);
 static_assert(offsetof(IpcBlock, gpu_wait_time_us) == 196);
 static_assert(offsetof(IpcBlock, active_sync_interval) == 200);
 static_assert(offsetof(IpcBlock, overlay_chord_preset) == 204);
-static_assert(offsetof(IpcBlock, reserved) == 208);
+static_assert(offsetof(IpcBlock, overlay_keyboard_hotkey) == 208);
+static_assert(offsetof(IpcBlock, reserved) == 212);
 
 } // namespace consolemode::ipc
