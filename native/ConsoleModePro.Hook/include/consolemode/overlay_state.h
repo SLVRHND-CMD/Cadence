@@ -81,4 +81,7 @@ private:
     StabilityOverlaySnapshot stability_{};
 };
 
+bool MatchOverlayChord(uint32_t preset, uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger);
+const char* OverlayChordLabel(uint32_t preset, bool playstation_glyphs);
+
 } // namespace consolemode

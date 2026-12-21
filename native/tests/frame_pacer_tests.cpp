@@ -656,10 +656,17 @@ void TestIpcVrrExtensions() {
     static_assert(offsetof(consolemode::ipc::IpcBlock, scanout_jitter_us) == 192);
     static_assert(offsetof(consolemode::ipc::IpcBlock, gpu_wait_time_us) == 196);
     static_assert(offsetof(consolemode::ipc::IpcBlock, active_sync_interval) == 200);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, reserved) == 204);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, overlay_chord_preset) == 204);
+    static_assert(offsetof(consolemode::ipc::IpcBlock, reserved) == 208);
     Expect(consolemode::ipc::FlagGpuFencePacing == (1u << 3), "FlagGpuFencePacing bit 3");
     Expect(consolemode::ipc::FlagVrrMode == (1u << 4), "FlagVrrMode bit 4");
     Expect(consolemode::ipc::FlagFrameGenAware == (1u << 7), "FlagFrameGenAware bit 7");
+    Expect(consolemode::ipc::FlagPlayStationGlyphs == (1u << 8), "FlagPlayStationGlyphs bit 8");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::Default) == 0u, "OverlayChordPreset::Default == 0");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::BumperBack) == 1u, "OverlayChordPreset::BumperBack == 1");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::BumperStart) == 2u, "OverlayChordPreset::BumperStart == 2");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::TriggerBack) == 3u, "OverlayChordPreset::TriggerBack == 3");
+    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::GuideConfirm) == 4u, "OverlayChordPreset::GuideConfirm == 4");
     Expect(static_cast<uint32_t>(consolemode::ipc::StabilityVerdictCode::ScanoutCadenceDrift) == 7u, "ScanoutCadenceDrift == 7");
 }
 
@@ -800,6 +807,51 @@ void TestScanoutTelemetry() {
     Expect(pacer.Telemetry().gpu_wait_time_us == 0u, "Rolling GPU wait decays back to 0 when waits cease");
 }
 
+void TestOverlayChordsAndGlyphLabels() {
+    using namespace consolemode;
+    constexpr uint16_t kGuide = 0x0400u;
+    constexpr uint16_t kA = 0x1000u;
+    constexpr uint16_t kLB = 0x0100u;
+    constexpr uint16_t kRB = 0x0200u;
+    constexpr uint16_t kBack = 0x0020u;
+    constexpr uint16_t kStart = 0x0010u;
+
+    // Default (0): accepts Guide+A OR LB+RB+Back
+    Expect(MatchOverlayChord(0u, kGuide | kA, 0, 0), "Default accepts Guide+A");
+    Expect(MatchOverlayChord(0u, kLB | kRB | kBack, 0, 0), "Default accepts LB+RB+Back");
+    Expect(!MatchOverlayChord(0u, kLB | kRB | kStart, 0, 0), "Default rejects LB+RB+Start");
+
+    // BumperBack (1): only LB+RB+Back
+    Expect(MatchOverlayChord(1u, kLB | kRB | kBack, 0, 0), "BumperBack matches LB+RB+Back");
+    Expect(!MatchOverlayChord(1u, kGuide | kA, 0, 0), "BumperBack rejects Guide+A");
+
+    // BumperStart (2): only LB+RB+Start
+    Expect(MatchOverlayChord(2u, kLB | kRB | kStart, 0, 0), "BumperStart matches LB+RB+Start");
+    Expect(!MatchOverlayChord(2u, kLB | kRB | kBack, 0, 0), "BumperStart rejects LB+RB+Back");
+
+    // TriggerBack (3): LT>=128 && RT>=128 && Back (Review Focus #5)
+    Expect(!MatchOverlayChord(3u, kBack, 127, 128), "TriggerBack rejects LT=127");
+    Expect(!MatchOverlayChord(3u, kBack, 128, 127), "TriggerBack rejects RT=127");
+    Expect(!MatchOverlayChord(3u, 0, 255, 255), "TriggerBack rejects missing Back");
+    Expect(MatchOverlayChord(3u, kBack, 128, 128), "TriggerBack matches LT=128 RT=128 Back");
+
+    // GuideConfirm (4): only Guide+A
+    Expect(MatchOverlayChord(4u, kGuide | kA, 0, 0), "GuideConfirm matches Guide+A");
+    Expect(!MatchOverlayChord(4u, kLB | kRB | kBack, 0, 0), "GuideConfirm rejects LB+RB+Back");
+
+    // Labels
+    Expect(std::string(OverlayChordLabel(1u, false)) == "LB+RB+Back", "Xbox BumperBack label");
+    Expect(std::string(OverlayChordLabel(1u, true)) == "L1+R1+Create", "PS BumperBack label");
+    Expect(std::string(OverlayChordLabel(2u, false)) == "LB+RB+Start", "Xbox BumperStart label");
+    Expect(std::string(OverlayChordLabel(2u, true)) == "L1+R1+Options", "PS BumperStart label");
+    Expect(std::string(OverlayChordLabel(3u, false)) == "LT+RT+Back", "Xbox TriggerBack label");
+    Expect(std::string(OverlayChordLabel(3u, true)) == "L2+R2+Create", "PS TriggerBack label");
+    Expect(std::string(OverlayChordLabel(4u, false)) == "Guide+A", "Xbox GuideConfirm label");
+    Expect(std::string(OverlayChordLabel(4u, true)) == "PS+Cross", "PS GuideConfirm label");
+    Expect(std::string(OverlayChordLabel(0u, false)) == "LB+RB+Back", "Xbox Default concise label");
+    Expect(std::string(OverlayChordLabel(0u, true)) == "L1+R1+Create", "PS Default concise label");
+}
+
 } // namespace
 
 int main() {
@@ -812,6 +864,7 @@ int main() {
     TestIpcVrrExtensions();
     TestAdaptiveGpuSyncAndFgSkip();
     TestScanoutTelemetry();
+    TestOverlayChordsAndGlyphLabels();
     TestSwapChainPolicy();
     TestOverlayState();
     TestVrrController();

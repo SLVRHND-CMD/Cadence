@@ -1,5 +1,6 @@
 #include "overlay_renderer.h"
 #include "dxgi_hook.h"
+#include "hook_runtime.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -57,12 +58,6 @@ struct XInputStateExRaw {
 };
 
 using XInputGetStateFn = DWORD(WINAPI*)(DWORD user_index, XInputStateExRaw* state);
-
-constexpr WORD kGamepadGuide = 0x0400u;
-constexpr WORD kGamepadA = 0x1000u;
-constexpr WORD kGamepadLB = 0x0100u;
-constexpr WORD kGamepadRB = 0x0200u;
-constexpr WORD kGamepadBack = 0x0020u;
 
 struct SrvHeapAllocator {
     static constexpr size_t kCapacity = 8;
@@ -261,10 +256,11 @@ bool PollControllerChord() {
         XInputStateExRaw state{};
         if (g_xinput_get_state(i, &state) == ERROR_SUCCESS) {
             next_retry_ms[i] = 0;
-            const WORD b = state.gamepad.buttons;
-            const bool guide_a = (b & kGamepadGuide) == kGamepadGuide && (b & kGamepadA) == kGamepadA;
-            const bool lb_rb_back = (b & (kGamepadLB | kGamepadRB | kGamepadBack)) == (kGamepadLB | kGamepadRB | kGamepadBack);
-            if (guide_a || lb_rb_back) {
+            if (MatchOverlayChord(
+                    hook_runtime::OverlayChordPreset(),
+                    state.gamepad.buttons,
+                    state.gamepad.left_trigger,
+                    state.gamepad.right_trigger)) {
                 return true;
             }
         } else {
@@ -1201,7 +1197,11 @@ void DrawOverlayUi(
             ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoSavedSettings;
 
-        if (ImGui::Begin("Cadence  [Alt+Ins Menu | Alt+O Hide]", nullptr, kMenuFlags)) {
+        const bool ps_glyphs = hook_runtime::UsePlayStationGlyphs();
+        const char* chord_label = OverlayChordLabel(hook_runtime::OverlayChordPreset(), ps_glyphs);
+        char menu_title[96]{};
+        std::snprintf(menu_title, sizeof(menu_title), "Cadence  [%s | Alt+Ins]###CadenceMenu", chord_label);
+        if (ImGui::Begin(menu_title, nullptr, kMenuFlags)) {
             ImGui::Text("API: %s   |   %.1f FPS   |   %.2f ms", ApiDisplayName(api), live_fps, live_ms);
             ImGui::Text("Avg: %.2f ms   P99: %.2f ms   Max: %.2f ms",
                 state.AvgMs(),
@@ -1311,6 +1311,9 @@ void DrawOverlayUi(
             if (ImGui::Button("Close Menu (Esc)", ImVec2(-1.0f, 0.0f))) {
                 state.SetMenuOpen(false);
             }
+            ImGui::TextDisabled("%s Select  |  %s Close  |  Alt+O Hide",
+                ps_glyphs ? "Cross" : "A",
+                ps_glyphs ? "Circle" : "B");
         }
         ImGui::End();
     }

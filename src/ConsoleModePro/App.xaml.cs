@@ -84,6 +84,8 @@ public partial class App : Application
         _processOptimizer = new WindowsProcessOptimizer(_logger);
         _telemetryProvider = new WindowsSystemTelemetryProvider(_logger);
         IUpdateService updateService = new UpdateService(_logger);
+        IAudioEndpointService audioService = new WindowsAudioEndpointService(_logger);
+        IGamepadInputService gamepadService = new XInputGamepadInputService(_logger);
 
         _orchestrator = new SessionOrchestrator(
             displayService,
@@ -92,7 +94,8 @@ public partial class App : Application
             _vrrProvider,
             _configStore,
             _logger,
-            processOptimizer: _processOptimizer);
+            processOptimizer: _processOptimizer,
+            audioService: audioService);
 
         _stabilityGuard = new StabilityGuardService(
             _orchestrator,
@@ -129,7 +132,9 @@ public partial class App : Application
             OpenLogsFolder,
             new SteamLibraryScanner(_logger),
             _stabilityGuard,
-            updateService);
+            updateService,
+            audioService,
+            gamepadService);
 
         AppConfig config = _configStore.LoadConfig();
         bool startInTrayArg = e.Args.Any(arg =>

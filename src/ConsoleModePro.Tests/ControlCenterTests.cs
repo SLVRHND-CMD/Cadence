@@ -40,12 +40,12 @@ public sealed class ControlCenterTests
         public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
         public NativeEngineStatus GetStatus() =>
             new(HookPresent, "hook.dll", Ipc, Telemetry ? 4321u : 0u, Api, 40, 25, Telemetry);
-        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0)
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default)
         {
             AttachCalls.Add(exeName);
             return new NativeAttachResult(true, 4321, "Attached");
         }
-        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0) => true;
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default) => true;
         public bool UpdateStabilityStatus(StabilityVerdict verdict, StabilityOptimizationFlags flags, uint recommendedFps, string? culpritProcessName) => true;
         public void ClearActiveConfig() { }
         public void Dispose() { }
@@ -605,6 +605,31 @@ public sealed class ControlCenterTests
         var fixedSnap = vrrSnap with { ScanoutJitterMs = 0.25, ActiveSyncInterval = 3 };
         string fixedMetrics = MainWindow.FormatStabilityMetrics(vrrDiag with { LatestFrame = fixedSnap });
         Assert.Contains("Scanout Jitter: 0.25 ms (Sync 3)", fixedMetrics);
+    }
+
+    [Theory]
+    [InlineData(true, true, false, true)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, true, false)]
+    public void MainWindow_ShouldProcessGamepadInput_RequiresVisibleActiveAndNotMinimized(
+        bool isVisible,
+        bool isActive,
+        bool isMinimized,
+        bool expected)
+    {
+        // Review Focus #5
+        Assert.Equal(expected, MainWindow.ShouldProcessGamepadInput(isVisible, isActive, isMinimized));
+    }
+
+    [Fact]
+    public void MainWindow_FormatDisplayOptionLabel_ShowsResolutionHzAndHdrBadge()
+    {
+        var sdr = new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false);
+        Assert.Equal("Desk 1080p (1920×1080 @ 144Hz) [Primary]", MainWindow.FormatDisplayOptionLabel(sdr));
+
+        var hdr = new DisplayInfo(@"\\.\DISPLAY2", "LG OLED", false, 3840, 2160, 120, true, true);
+        Assert.Equal("LG OLED (3840×2160 @ 120Hz) [HDR]", MainWindow.FormatDisplayOptionLabel(hdr));
     }
 
     private sealed class ConfigurableVrr(string summary, bool isSupported, bool enabled) : IVrrProvider

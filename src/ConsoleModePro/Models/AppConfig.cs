@@ -14,6 +14,8 @@ public sealed class GlobalSettings
     public SyncStrategy DefaultSyncStrategy { get; set; } = SyncStrategy.FixedIntegerRefresh;
     public int QuickActivateDelaySeconds { get; set; } = 5;
     public bool CheckForUpdatesOnStartup { get; set; } = true;
+    public ControllerGlyphStyle ControllerGlyphs { get; set; } = ControllerGlyphStyle.Xbox;
+    public OverlayChordPreset OverlayChordPreset { get; set; } = OverlayChordPreset.Default;
 }
 
 public sealed class AppConfig
@@ -31,6 +33,13 @@ public sealed class RecoveryState
     public bool NativeEngineWasActive { get; set; }
     public bool VrrWasChanged { get; set; }
     public bool OriginalVrrEnabled { get; set; }
+    public bool PrimaryDisplayWasChanged { get; set; }
+    public string? OriginalPrimaryDisplayDeviceName { get; set; }
+    public bool HdrWasChanged { get; set; }
+    public bool OriginalHdrEnabled { get; set; }
+    public string? HdrDisplayDeviceName { get; set; }
+    public bool AudioDeviceWasChanged { get; set; }
+    public string? OriginalAudioDeviceId { get; set; }
     public DateTime SavedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? BootTimestampUtc { get; set; }
     public string? DisplayDeviceName { get; set; }

@@ -221,4 +221,51 @@ void OverlayState::CycleHudMode() {
     }
 }
 
+bool MatchOverlayChord(uint32_t preset, uint16_t buttons, uint8_t left_trigger, uint8_t right_trigger) {
+    constexpr uint16_t kGuide = 0x0400u;
+    constexpr uint16_t kA = 0x1000u;
+    constexpr uint16_t kLB = 0x0100u;
+    constexpr uint16_t kRB = 0x0200u;
+    constexpr uint16_t kBack = 0x0020u;
+    constexpr uint16_t kStart = 0x0010u;
+    constexpr uint8_t kTriggerThreshold = 128u;
+
+    const bool guide_a = (buttons & (kGuide | kA)) == (kGuide | kA);
+    const bool lb_rb_back = (buttons & (kLB | kRB | kBack)) == (kLB | kRB | kBack);
+    const bool lb_rb_start = (buttons & (kLB | kRB | kStart)) == (kLB | kRB | kStart);
+    const bool lt_rt_back =
+        left_trigger >= kTriggerThreshold &&
+        right_trigger >= kTriggerThreshold &&
+        (buttons & kBack) == kBack;
+
+    switch (static_cast<ipc::OverlayChordPreset>(preset)) {
+        case ipc::OverlayChordPreset::BumperBack:
+            return lb_rb_back;
+        case ipc::OverlayChordPreset::BumperStart:
+            return lb_rb_start;
+        case ipc::OverlayChordPreset::TriggerBack:
+            return lt_rt_back;
+        case ipc::OverlayChordPreset::GuideConfirm:
+            return guide_a;
+        case ipc::OverlayChordPreset::Default:
+        default:
+            return guide_a || lb_rb_back;
+    }
+}
+
+const char* OverlayChordLabel(uint32_t preset, bool playstation_glyphs) {
+    switch (static_cast<ipc::OverlayChordPreset>(preset)) {
+        case ipc::OverlayChordPreset::BumperStart:
+            return playstation_glyphs ? "L1+R1+Options" : "LB+RB+Start";
+        case ipc::OverlayChordPreset::TriggerBack:
+            return playstation_glyphs ? "L2+R2+Create" : "LT+RT+Back";
+        case ipc::OverlayChordPreset::GuideConfirm:
+            return playstation_glyphs ? "PS+Cross" : "Guide+A";
+        case ipc::OverlayChordPreset::BumperBack:
+        case ipc::OverlayChordPreset::Default:
+        default:
+            return playstation_glyphs ? "L1+R1+Create" : "LB+RB+Back";
+    }
+}
+
 } // namespace consolemode

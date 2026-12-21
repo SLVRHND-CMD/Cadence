@@ -28,11 +28,12 @@ public sealed class NativeEngineServiceTests
             Writes.Add(block);
         }
 
-        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0)
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0, uint overlayChordPreset = 0)
         {
             NativeIpcBlock updated = Current;
             updated.ApplyHostConfigPayload(publishEvenSequence, in payload, resetOverlayOverrides);
             updated.TargetSyncInterval = targetSyncInterval;
+            updated.OverlayChordPreset = overlayChordPreset;
             Current = updated;
             Writes.Add(updated);
         }

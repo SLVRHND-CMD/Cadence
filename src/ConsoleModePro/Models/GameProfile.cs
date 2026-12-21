@@ -58,6 +58,12 @@ public sealed class GameProfile
     public bool EnableVrrSafeCap { get; set; } = false;
     public bool EnableFrameGenCoordination { get; set; } = false;
 
+    // Couch PC per-profile targeting (all default to no-op for single-monitor SDR setups)
+    public string TargetDisplayDeviceName { get; set; } = string.Empty;
+    public bool MakeTargetDisplayPrimary { get; set; } = false;
+    public ProfileHdrMode HdrMode { get; set; } = ProfileHdrMode.Unchanged;
+    public string TargetAudioDeviceId { get; set; } = string.Empty;
+
     public GameProfile Clone() => new()
     {
         Id = Id,
@@ -81,6 +87,10 @@ public sealed class GameProfile
         EnableSmartAutoTier = EnableSmartAutoTier,
         EnableGpuFencePacing = EnableGpuFencePacing,
         EnableVrrSafeCap = EnableVrrSafeCap,
-        EnableFrameGenCoordination = EnableFrameGenCoordination
+        EnableFrameGenCoordination = EnableFrameGenCoordination,
+        TargetDisplayDeviceName = TargetDisplayDeviceName,
+        MakeTargetDisplayPrimary = MakeTargetDisplayPrimary,
+        HdrMode = HdrMode,
+        TargetAudioDeviceId = TargetAudioDeviceId
     };
 }

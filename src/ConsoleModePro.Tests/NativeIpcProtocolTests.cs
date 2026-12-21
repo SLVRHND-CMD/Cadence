@@ -43,7 +43,8 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(192, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ScanoutJitterUs)).ToInt32());
         Assert.Equal(196, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.GpuWaitTimeUs)).ToInt32());
         Assert.Equal(200, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.ActiveSyncInterval)).ToInt32());
-        Assert.Equal(204, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
+        Assert.Equal(204, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.OverlayChordPreset)).ToInt32());
+        Assert.Equal(208, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
 
         Assert.Equal(0, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.StatusCode)).ToInt32());
         Assert.Equal(4, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Flags)).ToInt32());
@@ -94,6 +95,7 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(1u << 5, (uint)NativeFeatureFlags.OverlayStartHidden);
         Assert.Equal(1u << 6, (uint)NativeFeatureFlags.OverlayGraphMode);
         Assert.Equal(1u << 7, (uint)NativeFeatureFlags.FlagFrameGenAware);
+        Assert.Equal(1u << 8, (uint)NativeFeatureFlags.FlagPlayStationGlyphs);
     }
 
     [Fact]
@@ -113,5 +115,32 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(1u << 1, (uint)StabilityOptimizationFlags.ProcessPriorityBoosted);
         Assert.Equal(1u << 2, (uint)StabilityOptimizationFlags.EcoQosDisabled);
         Assert.Equal(1u << 3, (uint)StabilityOptimizationFlags.AutoTierSteppedDown);
+    }
+
+    [Fact]
+    public void CouchPcModels_DefaultsAndClone_PreserveSettings()
+    {
+        Assert.Equal(0u, (uint)OverlayChordPreset.Default);
+        Assert.Equal(1u, (uint)OverlayChordPreset.BumperBack);
+        Assert.Equal(2u, (uint)OverlayChordPreset.BumperStart);
+        Assert.Equal(3u, (uint)OverlayChordPreset.TriggerBack);
+        Assert.Equal(4u, (uint)OverlayChordPreset.GuideConfirm);
+
+        var profile = new GameProfile();
+        Assert.Equal(string.Empty, profile.TargetDisplayDeviceName);
+        Assert.False(profile.MakeTargetDisplayPrimary);
+        Assert.Equal(ProfileHdrMode.Unchanged, profile.HdrMode);
+        Assert.Equal(string.Empty, profile.TargetAudioDeviceId);
+
+        profile.TargetDisplayDeviceName = @"\\.\DISPLAY2";
+        profile.MakeTargetDisplayPrimary = true;
+        profile.HdrMode = ProfileHdrMode.ForceOn;
+        profile.TargetAudioDeviceId = "{0.0.0.00000000}.{tv-audio}";
+
+        GameProfile clone = profile.Clone();
+        Assert.Equal(@"\\.\DISPLAY2", clone.TargetDisplayDeviceName);
+        Assert.True(clone.MakeTargetDisplayPrimary);
+        Assert.Equal(ProfileHdrMode.ForceOn, clone.HdrMode);
+        Assert.Equal("{0.0.0.00000000}.{tv-audio}", clone.TargetAudioDeviceId);
     }
 }

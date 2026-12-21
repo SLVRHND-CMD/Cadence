@@ -34,6 +34,8 @@ std::atomic<bool> g_want_gpu_fence_pacing{false};
 std::atomic<bool> g_want_vrr_mode{false};
 std::atomic<bool> g_want_frame_gen_aware{false};
 std::atomic<uint32_t> g_target_sync_interval{0};
+std::atomic<uint32_t> g_overlay_chord_preset{0};
+std::atomic<bool> g_use_playstation_glyphs{false};
 
 void SyncConfigLocked(const HookConfigSnapshot& cfg) {
     if (cfg.config_sequence == 0 || cfg.config_sequence == g_last_config_seq) {
@@ -45,6 +47,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         const bool gpu_fence = (cfg.flags & ipc::FlagGpuFencePacing) != 0u;
         const bool vrr_mode = (cfg.flags & ipc::FlagVrrMode) != 0u;
         const bool fg_aware = (cfg.flags & ipc::FlagFrameGenAware) != 0u;
+        const bool ps_glyphs = (cfg.flags & ipc::FlagPlayStationGlyphs) != 0u;
 
         g_pacer.Configure(cfg.target_fps_num, cfg.target_fps_den, cfg.pacing_mode);
         g_pacer.SetFrameGenAware(fg_aware);
@@ -56,6 +59,8 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_want_vrr_mode.store(vrr_mode, std::memory_order_relaxed);
         g_want_frame_gen_aware.store(fg_aware, std::memory_order_relaxed);
         g_target_sync_interval.store(cfg.target_sync_interval, std::memory_order_relaxed);
+        g_overlay_chord_preset.store(cfg.overlay_chord_preset, std::memory_order_relaxed);
+        g_use_playstation_glyphs.store(ps_glyphs, std::memory_order_relaxed);
 
         const bool overlay_enabled = (cfg.flags & ipc::FlagEnableOverlay) != 0u;
 
@@ -74,12 +79,18 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
             overlay_enabled,
             initial_hud);
 
-        uint32_t flag_mask = ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware;
+        uint32_t flag_mask =
+            ipc::FlagEnableOverlay |
+            ipc::FlagGpuFencePacing |
+            ipc::FlagVrrMode |
+            ipc::FlagFrameGenAware |
+            ipc::FlagPlayStationGlyphs;
         uint32_t set_bits = 0;
         if (overlay_enabled) set_bits |= ipc::FlagEnableOverlay;
         if (gpu_fence) set_bits |= ipc::FlagGpuFencePacing;
         if (vrr_mode) set_bits |= ipc::FlagVrrMode;
         if (fg_aware) set_bits |= ipc::FlagFrameGenAware;
+        if (ps_glyphs) set_bits |= ipc::FlagPlayStationGlyphs;
 
         g_active_flags.fetch_and(~flag_mask, std::memory_order_relaxed);
         if (set_bits != 0u) {
@@ -95,9 +106,11 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_want_vrr_mode.store(false, std::memory_order_relaxed);
         g_want_frame_gen_aware.store(false, std::memory_order_relaxed);
         g_target_sync_interval.store(0u, std::memory_order_relaxed);
+        g_overlay_chord_preset.store(0u, std::memory_order_relaxed);
+        g_use_playstation_glyphs.store(false, std::memory_order_relaxed);
         g_overlay_state.SyncFromHostConfig(cfg.config_sequence, 0, 1, ipc::PacingMode::HybridWait, false);
         g_active_flags.fetch_and(
-            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware),
+            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware | ipc::FlagPlayStationGlyphs),
             std::memory_order_relaxed);
     }
 }
@@ -254,6 +267,14 @@ bool WantFrameGenAware() {
 
 uint32_t TargetSyncInterval() {
     return g_target_sync_interval.load(std::memory_order_relaxed);
+}
+
+uint32_t OverlayChordPreset() {
+    return g_overlay_chord_preset.load(std::memory_order_relaxed);
+}
+
+bool UsePlayStationGlyphs() {
+    return g_use_playstation_glyphs.load(std::memory_order_relaxed);
 }
 
 static int64_t QueryNowNs() {

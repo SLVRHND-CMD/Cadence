@@ -4,6 +4,8 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 using ConsoleModePro.Models;
 using ConsoleModePro.Services;
@@ -11,9 +13,13 @@ using ConsoleModePro.Services.Interfaces;
 using Microsoft.Win32;
 using Application = System.Windows.Application;
 using Brush = System.Windows.Media.Brush;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
+using CheckBox = System.Windows.Controls.CheckBox;
+using ComboBox = System.Windows.Controls.ComboBox;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using OpenFolderDialog = Microsoft.Win32.OpenFolderDialog;
+using RadioButton = System.Windows.Controls.RadioButton;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace ConsoleModePro.UI;
@@ -71,6 +77,8 @@ public partial class MainWindow : Window
     private readonly IGameLibraryScanner? _gameLibraryScanner;
     private readonly StabilityGuardService? _stabilityGuard;
     private readonly IUpdateService? _updateService;
+    private readonly IAudioEndpointService? _audioService;
+    private readonly IGamepadInputService? _gamepadService;
     private readonly PrerequisiteChecker _preflight;
     private readonly ObservableCollection<PreflightItemViewModel> _preflightItems = [];
     private readonly ObservableCollection<ActivityItemViewModel> _activityItems = [];
@@ -103,7 +111,9 @@ public partial class MainWindow : Window
         Action openLogsAction,
         IGameLibraryScanner? gameLibraryScanner = null,
         StabilityGuardService? stabilityGuard = null,
-        IUpdateService? updateService = null)
+        IUpdateService? updateService = null,
+        IAudioEndpointService? audioService = null,
+        IGamepadInputService? gamepadService = null)
     {
         InitializeComponent();
         Version? ver = Assembly.GetExecutingAssembly().GetName().Version;
@@ -129,6 +139,12 @@ public partial class MainWindow : Window
         _gameLibraryScanner = gameLibraryScanner;
         _stabilityGuard = stabilityGuard;
         _updateService = updateService;
+        _audioService = audioService;
+        _gamepadService = gamepadService;
+        if (_gamepadService is not null)
+        {
+            _gamepadService.ActionTriggered += OnGamepadActionTriggered;
+        }
         _preflight = new PrerequisiteChecker(_nativeEngine, _displayService, _vrrProvider, _gameLauncher);
 
         _config = _configStore.LoadConfig();
@@ -180,10 +196,23 @@ public partial class MainWindow : Window
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        UpdateGamepadEnabledState();
         if (_config.Global.CheckForUpdatesOnStartup && _updateService is not null)
         {
             _ = CheckForUpdatesAsync(manual: false);
         }
+    }
+
+    private void Window_Activated(object? sender, EventArgs e) => UpdateGamepadEnabledState();
+
+    private void Window_Deactivated(object? sender, EventArgs e) => UpdateGamepadEnabledState();
+
+    internal static bool ShouldProcessGamepadInput(bool isVisible, bool isActive, bool isMinimized)
+        => isVisible && isActive && !isMinimized;
+
+    private void UpdateGamepadEnabledState()
+    {
+        _gamepadService?.SetEnabled(ShouldProcessGamepadInput(IsVisible, IsActive, WindowState == WindowState.Minimized));
     }
 
     private void Window_StateChanged(object? sender, EventArgs e)
@@ -200,6 +229,8 @@ public partial class MainWindow : Window
             MaximizeRestoreButton.Content = "\uE922";
             MaximizeRestoreButton.ToolTip = "Maximize";
         }
+
+        UpdateGamepadEnabledState();
     }
 
     private void MinimizeButton_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -213,6 +244,7 @@ public partial class MainWindow : Window
 
     private void Window_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        UpdateGamepadEnabledState();
         if (IsVisible && !Dispatcher.HasShutdownStarted)
         {
             UpdateSessionBanner(_orchestrator.State, _orchestrator.StatusMessage);
@@ -240,6 +272,12 @@ public partial class MainWindow : Window
         try { _upscalerVerifyCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _updateCts?.Cancel(); } catch (ObjectDisposedException) { }
         _telemetryTimer.Stop();
+        if (_gamepadService is not null)
+        {
+            _gamepadService.SetEnabled(false);
+            _gamepadService.ActionTriggered -= OnGamepadActionTriggered;
+            _gamepadService.Dispose();
+        }
         Loaded -= Window_Loaded;
         IsVisibleChanged -= Window_IsVisibleChanged;
         _orchestrator.StateChanged -= OnOrchestratorStateChanged;
@@ -554,6 +592,13 @@ public partial class MainWindow : Window
         return $"Primary monitor: {caps.Width}×{caps.Height} at {caps.CurrentRefreshRateHz}Hz";
     }
 
+    internal static string FormatDisplayOptionLabel(DisplayInfo info)
+    {
+        string primaryBadge = info.IsPrimary ? " [Primary]" : string.Empty;
+        string hdrBadge = info.HdrSupported ? " [HDR]" : string.Empty;
+        return $"{info.FriendlyName} ({info.Width}×{info.Height} @ {info.CurrentRefreshRateHz}Hz){primaryBadge}{hdrBadge}";
+    }
+
     internal static string FormatMonitorCapabilities(DisplayCapabilities caps, IVrrProvider vrrProvider)
     {
         string fpsSummary = caps.MaxRefreshRateHz <= 0
@@ -685,6 +730,7 @@ public partial class MainWindow : Window
         DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
         MonitorSummaryText.Text = FormatMonitorSummary(caps);
         MonitorCapabilityText.Text = FormatMonitorCapabilities(caps, _vrrProvider);
+        RefreshCouchPcDeviceLists(SelectedProfile);
     }
 
     private void RefreshEngineStatus()
@@ -790,8 +836,191 @@ public partial class MainWindow : Window
         ShowAmdUpscalerToolsCheck.IsChecked = _config.Global.ShowAmdUpscalerTools;
         CheckForUpdatesOnStartupCheck.IsChecked = _config.Global.CheckForUpdatesOnStartup;
         Fsr4GpuTierCombo.SelectedIndex = Math.Clamp((int)_config.Global.PreferredFsr4GpuTier, 0, 3);
+        SelectComboByTag(ControllerGlyphsCombo, _config.Global.ControllerGlyphs.ToString());
         _suppressUiEvents = false;
+        RefreshControllerHintAndChordOptions();
         LoadLibraryStatusUi();
+    }
+
+    private void RefreshCouchPcDeviceLists(GameProfile? profile)
+    {
+        if (TargetDisplayCombo is null || TargetAudioCombo is null)
+        {
+            return;
+        }
+
+        bool prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            TargetDisplayCombo.Items.Clear();
+            TargetDisplayCombo.Items.Add(new ComboBoxItem
+            {
+                Content = "Primary Display (Default)",
+                Tag = string.Empty
+            });
+
+            IReadOnlyList<DisplayInfo> displays = [];
+            try
+            {
+                displays = _displayService.GetAvailableDisplays();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Display", $"Failed to enumerate displays: {ex.Message}");
+            }
+
+            string targetDisplay = profile?.TargetDisplayDeviceName?.Trim() ?? string.Empty;
+            bool targetDisplayFound = string.IsNullOrEmpty(targetDisplay);
+            foreach (DisplayInfo info in displays)
+            {
+                TargetDisplayCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = FormatDisplayOptionLabel(info),
+                    Tag = info.DeviceName
+                });
+                if (!targetDisplayFound &&
+                    string.Equals(info.DeviceName, targetDisplay, StringComparison.OrdinalIgnoreCase))
+                {
+                    targetDisplayFound = true;
+                }
+            }
+
+            if (!targetDisplayFound)
+            {
+                TargetDisplayCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{targetDisplay} (Disconnected)",
+                    Tag = targetDisplay
+                });
+            }
+
+            SelectComboByTag(TargetDisplayCombo, targetDisplay);
+
+            TargetAudioCombo.Items.Clear();
+            TargetAudioCombo.Items.Add(new ComboBoxItem
+            {
+                Content = "System Default",
+                Tag = string.Empty
+            });
+
+            IReadOnlyList<AudioEndpointInfo> endpoints = [];
+            if (_audioService is not null)
+            {
+                try
+                {
+                    endpoints = _audioService.GetOutputDevices();
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Audio", $"Failed to enumerate audio output devices: {ex.Message}");
+                }
+            }
+
+            string targetAudio = profile?.TargetAudioDeviceId?.Trim() ?? string.Empty;
+            bool targetAudioFound = string.IsNullOrEmpty(targetAudio);
+            foreach (AudioEndpointInfo ep in endpoints)
+            {
+                string label = ep.IsDefault ? $"{ep.FriendlyName} [Default]" : ep.FriendlyName;
+                TargetAudioCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = label,
+                    Tag = ep.Id
+                });
+                if (!targetAudioFound &&
+                    string.Equals(ep.Id, targetAudio, StringComparison.OrdinalIgnoreCase))
+                {
+                    targetAudioFound = true;
+                }
+            }
+
+            if (!targetAudioFound)
+            {
+                TargetAudioCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{targetAudio} (Disconnected)",
+                    Tag = targetAudio
+                });
+            }
+
+            SelectComboByTag(TargetAudioCombo, targetAudio);
+        }
+        finally
+        {
+            _suppressUiEvents = prevSuppress;
+        }
+    }
+
+    private void RefreshControllerHintAndChordOptions()
+    {
+        if (OverlayChordCombo is null || ControllerHintBarText is null)
+        {
+            return;
+        }
+
+        ControllerGlyphStyle style = _config.Global.ControllerGlyphs;
+        OverlayChordPreset selectedPreset = _config.Global.OverlayChordPreset;
+
+        bool prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            OverlayChordPreset[] presets = Enum.GetValues<OverlayChordPreset>();
+            bool rebuild = OverlayChordCombo.Items.Count != presets.Length;
+            if (rebuild)
+            {
+                OverlayChordCombo.Items.Clear();
+            }
+
+            for (int i = 0; i < presets.Length; i++)
+            {
+                OverlayChordPreset preset = presets[i];
+                string label = preset == OverlayChordPreset.Default
+                    ? $"Default ({ControllerGlyphFormatter.FormatChordPreset(preset, style)})"
+                    : ControllerGlyphFormatter.FormatChordPreset(preset, style);
+
+                if (rebuild)
+                {
+                    OverlayChordCombo.Items.Add(new ComboBoxItem
+                    {
+                        Content = label,
+                        Tag = preset.ToString()
+                    });
+                }
+                else if (OverlayChordCombo.Items[i] is ComboBoxItem existing)
+                {
+                    existing.Content = label;
+                    existing.Tag = preset.ToString();
+                }
+            }
+
+            SelectComboByTag(OverlayChordCombo, selectedPreset.ToString());
+            ControllerHintBarText.Text = ControllerGlyphFormatter.FormatHintBar(style, selectedPreset);
+        }
+        finally
+        {
+            _suppressUiEvents = prevSuppress;
+        }
+    }
+
+    private static void SelectComboByTag(System.Windows.Controls.ComboBox combo, string tag)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem item &&
+                string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        }
+
+        combo.SelectedIndex = combo.Items.Count > 0 ? 0 : -1;
+    }
+
+    private static string GetSelectedComboTag(System.Windows.Controls.ComboBox combo)
+    {
+        return (combo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty;
     }
 
     private void ReloadProfilesList(int selectIndex = -1)
@@ -868,6 +1097,10 @@ public partial class MainWindow : Window
         CustomFsr4Panel.Visibility = profile.Fsr4OverrideVariant == Fsr4OverrideVariant.CustomFile
             ? Visibility.Visible
             : Visibility.Collapsed;
+
+        RefreshCouchPcDeviceLists(profile);
+        MakePrimaryDisplayCheck.IsChecked = profile.MakeTargetDisplayPrimary;
+        SelectComboByTag(HdrModeCombo, profile.HdrMode.ToString());
 
         _suppressUiEvents = false;
         UpdateUpscalerCardVisibility(profile);
@@ -946,12 +1179,15 @@ public partial class MainWindow : Window
         ReloadProfilesList(0);
     }
 
-    private void ProfileOptionChanged(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
+    private void ProfileOptionChanged(object sender, RoutedEventArgs e)
+        => SaveEditorToSelectedProfile(reloadProfileList: !ReferenceEquals(sender, MakePrimaryDisplayCheck));
     private void PacingModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) => SaveEditorToSelectedProfile();
+    private void CouchPcProfileOption_Changed(object sender, SelectionChangedEventArgs e)
+        => SaveEditorToSelectedProfile(reloadProfileList: false);
     private void CustomFpsTextBox_LostFocus(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
     private void SteamAppIdTextBox_LostFocus(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
 
-    private void SaveEditorToSelectedProfile()
+    private void SaveEditorToSelectedProfile(bool reloadProfileList = true)
     {
         if (_suppressUiEvents)
         {
@@ -1010,13 +1246,23 @@ public partial class MainWindow : Window
         }
 
         profile.CustomFsr4DllPath = CustomFsr4TextBox.Text?.Trim() ?? string.Empty;
+        profile.TargetDisplayDeviceName = GetSelectedComboTag(TargetDisplayCombo);
+        profile.MakeTargetDisplayPrimary = MakePrimaryDisplayCheck.IsChecked == true;
+        if (Enum.TryParse<ProfileHdrMode>(GetSelectedComboTag(HdrModeCombo), out ProfileHdrMode hdrMode))
+        {
+            profile.HdrMode = hdrMode;
+        }
+        profile.TargetAudioDeviceId = GetSelectedComboTag(TargetAudioCombo);
 
         _configStore.SaveConfig(_config);
         _orchestrator.SyncWatchedProcesses();
         _orchestrator.UpdateActiveProfileIfMatching(profile);
 
-        int selectedIdx = ProfilesListBox.SelectedIndex;
-        ReloadProfilesList(selectedIdx);
+        if (reloadProfileList)
+        {
+            int selectedIdx = ProfilesListBox.SelectedIndex;
+            ReloadProfilesList(selectedIdx);
+        }
     }
 
     private void ApplyRecommendedTierButton_Click(object sender, RoutedEventArgs e)
@@ -1071,6 +1317,156 @@ public partial class MainWindow : Window
         _configStore.SaveConfig(_config);
         _orchestrator.RefreshActiveGlobalSettings();
         UpdateUpscalerCardVisibility(SelectedProfile);
+    }
+
+    private void GlobalControllerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents)
+        {
+            return;
+        }
+
+        if (Enum.TryParse<ControllerGlyphStyle>(GetSelectedComboTag(ControllerGlyphsCombo), out ControllerGlyphStyle style))
+        {
+            _config.Global.ControllerGlyphs = style;
+        }
+
+        if (Enum.TryParse<OverlayChordPreset>(GetSelectedComboTag(OverlayChordCombo), out OverlayChordPreset preset))
+        {
+            _config.Global.OverlayChordPreset = preset;
+        }
+
+        RefreshControllerHintAndChordOptions();
+        _configStore.SaveConfig(_config);
+        _orchestrator.RefreshActiveGlobalSettings();
+    }
+
+    private void OnGamepadActionTriggered(object? sender, GamepadAction action)
+    {
+        if (Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() => HandleGamepadAction(action));
+    }
+
+    private void HandleGamepadAction(GamepadAction action)
+    {
+        if (!ShouldProcessGamepadInput(IsVisible, IsActive, WindowState == WindowState.Minimized))
+        {
+            return;
+        }
+
+        IInputElement? focused = Keyboard.FocusedElement;
+        ComboBox? activeCombo = focused as ComboBox
+            ?? (focused is ComboBoxItem comboItem
+                ? ItemsControl.ItemsControlFromItemContainer(comboItem) as ComboBox
+                : null);
+
+        switch (action)
+        {
+            case GamepadAction.PrevSection:
+                ProfilesListBox.Focus();
+                break;
+
+            case GamepadAction.NextSection:
+                if (ProfileWorkspacePanel.Visibility == Visibility.Visible && !Mode60Radio.Focus())
+                {
+                    ProfileWorkspacePanel.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+                }
+                break;
+
+            case GamepadAction.MoveUp:
+            case GamepadAction.MoveDown:
+            {
+                int delta = action == GamepadAction.MoveUp ? -1 : 1;
+                if (activeCombo is { IsDropDownOpen: true } openCombo && openCombo.Items.Count > 0)
+                {
+                    openCombo.SelectedIndex = Math.Clamp(openCombo.SelectedIndex + delta, 0, openCombo.Items.Count - 1);
+                }
+                else if (ProfilesListBox.IsKeyboardFocusWithin && _profileItems.Count > 0)
+                {
+                    int next = Math.Clamp(ProfilesListBox.SelectedIndex + delta, 0, _profileItems.Count - 1);
+                    ProfilesListBox.SelectedIndex = next;
+                    ProfilesListBox.ScrollIntoView(ProfilesListBox.SelectedItem);
+                }
+                else if (focused is UIElement element)
+                {
+                    element.MoveFocus(new TraversalRequest(delta < 0 ? FocusNavigationDirection.Up : FocusNavigationDirection.Down));
+                }
+                else
+                {
+                    ProfilesListBox.Focus();
+                }
+                break;
+            }
+
+            case GamepadAction.MoveLeft:
+            case GamepadAction.MoveRight:
+            {
+                int delta = action == GamepadAction.MoveLeft ? -1 : 1;
+                if (activeCombo is not null && activeCombo.Items.Count > 0)
+                {
+                    activeCombo.SelectedIndex = Math.Clamp(activeCombo.SelectedIndex + delta, 0, activeCombo.Items.Count - 1);
+                }
+                else if (focused is UIElement element)
+                {
+                    element.MoveFocus(new TraversalRequest(delta < 0 ? FocusNavigationDirection.Left : FocusNavigationDirection.Right));
+                }
+                else
+                {
+                    ProfilesListBox.Focus();
+                }
+                break;
+            }
+
+            case GamepadAction.Confirm:
+                if (activeCombo is not null)
+                {
+                    activeCombo.IsDropDownOpen = !activeCombo.IsDropDownOpen;
+                }
+                else if (focused is CheckBox check && check.IsEnabled)
+                {
+                    check.IsChecked = check.IsChecked != true;
+                    check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                else if (focused is RadioButton radio && radio.IsEnabled)
+                {
+                    radio.IsChecked = true;
+                }
+                else if (focused is System.Windows.Controls.Button button && button.IsEnabled)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                else if (ProfilesListBox.IsKeyboardFocusWithin && ProfileWorkspacePanel.Visibility == Visibility.Visible)
+                {
+                    Mode60Radio.Focus();
+                }
+                break;
+
+            case GamepadAction.Back:
+                if (activeCombo is { IsDropDownOpen: true } expandedCombo)
+                {
+                    expandedCombo.IsDropDownOpen = false;
+                }
+                else
+                {
+                    ProfilesListBox.Focus();
+                }
+                break;
+
+            case GamepadAction.LaunchSelected:
+                if (LaunchGameButton.IsEnabled)
+                {
+                    LaunchGameButton_Click(LaunchGameButton, new RoutedEventArgs());
+                }
+                else if (ActivateToggleButton.IsEnabled)
+                {
+                    ActivateToggleButton_Click(ActivateToggleButton, new RoutedEventArgs());
+                }
+                break;
+        }
     }
 
     private void ActivateToggleButton_Click(object sender, RoutedEventArgs e)

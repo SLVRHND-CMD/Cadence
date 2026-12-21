@@ -37,12 +37,14 @@ public interface INativeEngineService : IDisposable
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
         string? expectedExePath = null,
-        uint targetSyncInterval = 0);
+        uint targetSyncInterval = 0,
+        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default);
     bool UpdateActiveConfig(
         RationalFps targetFps,
         NativePacingMode pacingMode,
         NativeFeatureFlags flags,
-        uint targetSyncInterval = 0);
+        uint targetSyncInterval = 0,
+        OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default);
     bool UpdateStabilityStatus(
         StabilityVerdict verdict,
         StabilityOptimizationFlags flags,
