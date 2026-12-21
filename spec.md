@@ -24,7 +24,7 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 - Native x64 DLL injector service (`NativeEngineService`) + automated Windows CI (MSVC + .NET 10).
 
 ### Milestone 2 — In-Game Console UX, Hardware VRR & Multi-API Hooks *(Implemented — M2A / M2B / M2C)*
-- **M2A (In-Game Overlay):** In-game **Dear ImGui Quick Access Overlay** rendered directly onto the game's swapchain across DX11, DX12, Vulkan, and OpenGL (controller chord + `Alt+Insert` menu, `Alt+O` bar toggle, global master off switch, and live frametime graph).
+- **M2A (In-Game Overlay):** In-game **Dear ImGui Quick Access Overlay** rendered directly onto the game's swapchain across DX11, DX12, Vulkan, and OpenGL (controller chord + `Alt+C` menu, `Alt+O` bar toggle, global master off switch, and live frametime graph).
 - **M2B (Hardware VRR Control):** Direct GPU driver integration (**NVIDIA NVAPI** for G-Sync and **AMD ADLX** for FreeSync) via `ConsoleModePro.Drivers.x64.dll` implementing `IVrrProvider` for automatic per-game VRR toggling and crash-safe restoration. *(Intel IGCL VRR is not yet implemented; per-game Windows HDR Auto-Toggle was added in v1.3.0.)*
 - **M2C (Vulkan & OpenGL):** Expanded graphics API support to **Vulkan** (`vkQueuePresentKHR` + direct ICD entrypoints) and **OpenGL** (`wglSwapBuffers` / `wglDeleteContext`), with `PresentArbiter` protection against DXGI-interop double-pacing.
 

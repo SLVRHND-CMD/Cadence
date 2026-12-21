@@ -283,8 +283,8 @@ bool PollKeyboardHotkey() {
     }
 
     const bool alt_down = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    const bool insert_down = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-    return alt_down && insert_down;
+    const bool c_down = (GetAsyncKeyState('C') & 0x8000) != 0;
+    return alt_down && c_down;
 }
 
 bool PollHudToggleHotkey() {

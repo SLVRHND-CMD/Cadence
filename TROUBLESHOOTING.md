@@ -12,7 +12,7 @@ Common fixes and diagnostic steps for **Cadence** *(formerly ConsoleMode Pro)*. 
    - Confirm the per-game overlay style under **Advanced Settings → Display & Sync** is not set to **Hidden**.
 2. **Controller shortcut doesn't open the Quick Menu:**
    - On Windows, the **Guide** button often opens Xbox Game Bar before Cadence sees it. Use **`LB + RB + View`** instead, or switch to one of the other **5 overlay menu chord presets** under **Advanced Settings → App Settings**.
-   - On keyboard, press **`Alt + Insert`**.
+   - On keyboard, press **`Alt + C`** *(changed from `Alt + Insert` to avoid colliding with OptiScaler's `Insert` menu key)*.
 3. **Overlay missing in Vulkan, OpenGL, DX11, or DX12 games:**
    - Confirm the game shows as **attached** in Cadence's Control Center status / **Recent Activity** log.
    - Try switching the game between **Borderless Fullscreen** and **Exclusive Fullscreen** (some drivers and Vulkan swapchains behave differently on resize or Alt-Tab).

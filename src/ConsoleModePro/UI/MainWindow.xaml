@@ -452,7 +452,7 @@
                                           Click="ProfileOptionChanged" />
                                 <CheckBox x:Name="EnableOverlayCheck"
                                           Style="{StaticResource ToggleSwitchStyle}"
-                                          Content="In-game FPS bar &amp; quick menu (Alt+Insert menu, Alt+O hide/show)"
+                                          Content="In-game FPS bar &amp; quick menu (Alt+C menu, Alt+O hide/show)"
                                           Click="ProfileOptionChanged" />
                             </StackPanel>
                         </Border>

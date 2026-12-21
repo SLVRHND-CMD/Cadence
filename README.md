@@ -26,7 +26,7 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 **Cadence** handles everything in one standalone, retro-minimalist dark utility:
 - Picks the best refresh rate (or turns on **FreeSync / G-Sync**) on your target monitor or living-room TV while you play, then restores everything in reverse order when you quit.
 - Locks your game to **60 FPS**, **40 FPS** (the sweet spot on 120Hz+ screens), **30 FPS**, or a **Custom FPS** with even, steady frame delivery.
-- Gives you a clean **in-game quick menu** (`Alt + Insert` or `Guide + A` / `LB + RB + View`, plus 5 controller chord presets) and **controller-first launcher navigation** with Xbox and PlayStation (DualSense) glyphs.
+- Gives you a clean **in-game quick menu** (`Alt + C` or `Guide + A` / `LB + RB + View`, plus 5 controller chord presets) and **controller-first launcher navigation** with Xbox and PlayStation (DualSense) glyphs.
 - Keeps an eye on performance with **Stability Guard** (including dark offline **HTML** session reports), checks GitHub for **built-in 1-click updates**, and can optionally manage **AMD FSR 4 & OptiScaler** with automatic backups and file checks.
 
 > **Important Note for Online Games:** Cadence is built for **single-player and offline games**. Because it injects a native graphics hook directly into a game to pace frames, **do not use it with online multiplayer games that use anti-cheat** (like Vanguard, Easy Anti-Cheat, BattlEye, or Ricochet). While Cadence scans game folders for common anti-cheat files and warns you, **no check can guarantee a game is safe to attach to**. For multiplayer/anti-cheat games, use [**ConsoleMode Lite**](https://github.com/SLVRHND-CMD/ConsoleMode) instead.
@@ -89,7 +89,7 @@ You don't need to install any coding tools, run an installer, or configure extra
 - **Xbox & PlayStation (DualSense) Glyphs:** Switch button prompts live between **Xbox** and **PlayStation (DualSense)** styles under **Advanced Settings → App Settings**.
 
 ### Simple In-Game Menu & FPS Bar
-- **Open Quick Menu:** Press **`Alt + Insert`** on your keyboard, or **`Guide + A`** / **`LB + RB + View`** on your controller (with **5 customizable chord presets** in **App Settings**), to change FPS targets or timing modes without leaving your game.
+- **Open Quick Menu:** Press **`Alt + C`** on your keyboard, or **`Guide + A`** / **`LB + RB + View`** on your controller (with **5 customizable chord presets** in **App Settings**), to change FPS targets or timing modes without leaving your game.
 - **Hide or Show Anytime:** Press **`Alt + O`** to toggle the FPS bar on or off in-game.
 - **Choose Your Style:** Pick **Compact Bar**, **Live Frame-Time Graph**, or **Hidden** per game under **Advanced Settings → Display & Sync**, or turn off the overlay globally under **Advanced Settings → App Settings**.
 
@@ -115,7 +115,7 @@ Automatically shown on AMD graphics cards (or toggleable for any GPU under **Adv
 | :--- | :--- | :--- |
 | **Extra Software Needed** | **None** — everything is built in | Needs RTSS (+ optional Lossless Scaling) |
 | **Best For** | **Single-player / offline games** | **Multiplayer / anti-cheat games** (no injection) |
-| **In-Game Menu** | Built-in menu (`Alt + Insert` / controller) | Uses RTSS overlay |
+| **In-Game Menu** | Built-in menu (`Alt + C` / controller) | Uses RTSS overlay |
 | **FPS Targets** | 60 / 40 / 30 / Custom FPS | 60 / 40 / 30 / LSFG 3x |
 | **Extras** | Stability Guard, HTML reports, FreeSync/G-Sync, HDR/audio/TV targeting, 5-storefront picker, optional FSR 4 manager | Lightweight tray profile switcher |
 

@@ -42,6 +42,10 @@ public sealed class SessionOrchestrator : IDisposable
     private int? _preparedTargetHz;
     private int _preparedActiveHz;
     private DisplayCapabilities? _preparedDisplayCaps;
+    private readonly int _autoApplyRetryCount;
+    private readonly TimeSpan _autoApplyRetryDelay;
+    private CancellationTokenSource? _autoApplyRetryCts;
+    private string? _autoApplyRetryExe;
     private bool _disposed;
 
     public SessionOrchestrator(
@@ -54,7 +58,9 @@ public sealed class SessionOrchestrator : IDisposable
         Func<DateTime>? bootTimestampProvider = null,
         IProcessOptimizer? processOptimizer = null,
         IUpscalerManager? upscalerManager = null,
-        IAudioEndpointService? audioService = null)
+        IAudioEndpointService? audioService = null,
+        int autoApplyRetryCount = 5,
+        TimeSpan? autoApplyRetryDelay = null)
     {
         _displayService = displayService;
         _nativeEngine = nativeEngine;
@@ -66,6 +72,8 @@ public sealed class SessionOrchestrator : IDisposable
         _processOptimizer = processOptimizer;
         _upscalerManager = upscalerManager;
         _audioService = audioService;
+        _autoApplyRetryCount = Math.Max(0, autoApplyRetryCount);
+        _autoApplyRetryDelay = autoApplyRetryDelay ?? TimeSpan.FromMilliseconds(1500);
 
         _processWatcher.ProfileProcessStarted += OnWatchedProcessStarted;
         _processWatcher.ProfileProcessExited += OnWatchedProcessExited;
@@ -298,81 +306,95 @@ public sealed class SessionOrchestrator : IDisposable
 
         lock (_sync)
         {
-            bool reusedStaged = string.Equals(_environmentPreparedForExe, exeName, StringComparison.OrdinalIgnoreCase);
-            if (!reusedStaged && _environmentPreparedForExe is not null)
+            return ActivateProfileLocked(profile, exeName, isManual, restoreEnvironmentOnAttachFailure: true);
+        }
+    }
+
+    private bool ActivateProfileLocked(
+        GameProfile profile,
+        string exeName,
+        bool isManual,
+        bool restoreEnvironmentOnAttachFailure)
+    {
+        bool reusedStaged = string.Equals(_environmentPreparedForExe, exeName, StringComparison.OrdinalIgnoreCase);
+        if (!reusedStaged && _environmentPreparedForExe is not null)
+        {
+            RestoreSessionEnvironmentLocked(restoreRefreshRate: true);
+        }
+
+        if (!reusedStaged && !ApplySessionEnvironmentLocked(profile, exeName, out string? envError))
+        {
+            SetState(SessionState.Idle, null, envError ?? "Display does not support requested mode.");
+            return false;
+        }
+
+        DisplayCapabilities caps = _preparedDisplayCaps ?? _displayService.GetPrimaryDisplayCapabilities();
+        int? targetHz = _preparedTargetHz;
+        int activeHz = _preparedActiveHz > 0
+            ? _preparedActiveHz
+            : (targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz));
+        RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+            profile,
+            activeHz,
+            caps.GetTargetRationalFps(profile.TargetFpsMode, profile.CustomTargetFps, activeHz > 0 ? activeHz : targetHz));
+        uint targetSyncInterval = profile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+            ? DisplayCapabilities.ComputeFixedSyncInterval(profile.TargetFpsMode, activeHz, profile.CustomTargetFps)
+            : 0u;
+
+        AppConfig config = _configStore.LoadConfig();
+        bool managedFg = _upscalerManager?.InspectGame(profile).HasManagedFrameGenDll == true;
+        NativeFeatureFlags flags = BuildFeatureFlags(profile, config.Global, managedFg);
+
+        RecoveryState? recovery = _configStore.LoadRecoveryState();
+        if (recovery is not null)
+        {
+            recovery.NativeEngineWasActive = true;
+            _configStore.SaveRecoveryStateAtomic(recovery);
+        }
+
+        NativeAttachResult attachResult = _nativeEngine.AttachAndConfigure(
+            exeName,
+            rationalFps,
+            profile.PacingMode,
+            flags,
+            expectedExePath: profile.ExePath,
+            targetSyncInterval: targetSyncInterval,
+            overlayChordPreset: config.Global.OverlayChordPreset);
+
+        if (!attachResult.Succeeded)
+        {
+            _logger.Warn("Orchestrator", $"Attach failed for '{exeName}': {attachResult.Message}");
+            _nativeEngine.ClearActiveConfig();
+            if (restoreEnvironmentOnAttachFailure)
             {
-                RestoreSessionEnvironmentLocked(restoreRefreshRate: true);
-            }
-
-            if (!reusedStaged && !ApplySessionEnvironmentLocked(profile, exeName, out string? envError))
-            {
-                SetState(SessionState.Idle, null, envError ?? "Display does not support requested mode.");
-                return false;
-            }
-
-            DisplayCapabilities caps = _preparedDisplayCaps ?? _displayService.GetPrimaryDisplayCapabilities();
-            int? targetHz = _preparedTargetHz;
-            int activeHz = _preparedActiveHz > 0
-                ? _preparedActiveHz
-                : (targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz));
-            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
-                profile,
-                activeHz,
-                caps.GetTargetRationalFps(profile.TargetFpsMode, profile.CustomTargetFps, activeHz > 0 ? activeHz : targetHz));
-            uint targetSyncInterval = profile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
-                ? DisplayCapabilities.ComputeFixedSyncInterval(profile.TargetFpsMode, activeHz, profile.CustomTargetFps)
-                : 0u;
-
-            AppConfig config = _configStore.LoadConfig();
-            bool managedFg = _upscalerManager?.InspectGame(profile).HasManagedFrameGenDll == true;
-            NativeFeatureFlags flags = BuildFeatureFlags(profile, config.Global, managedFg);
-
-            RecoveryState? recovery = _configStore.LoadRecoveryState();
-            if (recovery is not null)
-            {
-                recovery.NativeEngineWasActive = true;
-                _configStore.SaveRecoveryStateAtomic(recovery);
-            }
-
-            NativeAttachResult attachResult = _nativeEngine.AttachAndConfigure(
-                exeName,
-                rationalFps,
-                profile.PacingMode,
-                flags,
-                expectedExePath: profile.ExePath,
-                targetSyncInterval: targetSyncInterval,
-                overlayChordPreset: config.Global.OverlayChordPreset);
-
-            if (!attachResult.Succeeded)
-            {
-                _nativeEngine.ClearActiveConfig();
                 RestoreSessionEnvironmentLocked(restoreRefreshRate: true);
                 SetState(SessionState.Idle, null, $"Native Engine Warning: {attachResult.Message}");
-                return false;
             }
-
-            _environmentPreparedForExe = null;
-            _activeTargetPid = attachResult.TargetPid;
-            _activeOptimizationFlags = StabilityOptimizationFlags.None;
-            _effectiveRuntimeFpsMode = profile.TargetFpsMode;
-            _hasActiveOverlayOverride = false;
-            if (profile.OptimizeCpuScheduling && _processOptimizer is not null && _activeTargetPid != 0)
-            {
-                ProcessOptimizationResult opt = _processOptimizer.Apply(_activeTargetPid, exeName);
-                _activeOptimizationFlags = opt.Flags;
-            }
-
-            _lastProcessedOverlaySeq = 0;
-            _activeHzLabel = targetHz.HasValue ? $"{targetHz.Value}Hz" : "VRR";
-            string fpsLabel = rationalFps.Denominator == 1
-                ? $"{rationalFps.Numerator} FPS"
-                : $"{rationalFps.EffectiveFps:0.00} FPS";
-
-            SessionState newState = isManual ? SessionState.ActiveManual : SessionState.ActiveAuto;
-            SetState(newState, profile.Clone(), $"Active: {profile.DisplayName} ({fpsLabel} @ {_activeHzLabel})");
-            SyncWatchedProcessesLocked();
-            return true;
+            return false;
         }
+
+        CancelAutoApplyRetryLocked();
+        _environmentPreparedForExe = null;
+        _activeTargetPid = attachResult.TargetPid;
+        _activeOptimizationFlags = StabilityOptimizationFlags.None;
+        _effectiveRuntimeFpsMode = profile.TargetFpsMode;
+        _hasActiveOverlayOverride = false;
+        if (profile.OptimizeCpuScheduling && _processOptimizer is not null && _activeTargetPid != 0)
+        {
+            ProcessOptimizationResult opt = _processOptimizer.Apply(_activeTargetPid, exeName);
+            _activeOptimizationFlags = opt.Flags;
+        }
+
+        _lastProcessedOverlaySeq = 0;
+        _activeHzLabel = targetHz.HasValue ? $"{targetHz.Value}Hz" : "VRR";
+        string fpsLabel = rationalFps.Denominator == 1
+            ? $"{rationalFps.Numerator} FPS"
+            : $"{rationalFps.EffectiveFps:0.00} FPS";
+
+        SessionState newState = isManual ? SessionState.ActiveManual : SessionState.ActiveAuto;
+        SetState(newState, profile.Clone(), $"Active: {profile.DisplayName} ({fpsLabel} @ {_activeHzLabel})");
+        SyncWatchedProcessesLocked();
+        return true;
     }
 
     private string ResolveTargetDisplayDeviceName(GameProfile profile, DisplayCapabilities primaryCaps)
@@ -691,9 +713,16 @@ public sealed class SessionOrchestrator : IDisposable
                             }
 
                             _logger.Info("Launcher", $"{exeName} detected — injecting native hook.");
-                            activated = ActivateProfile(profile, isManual: !profile.AutoApply);
-                            return activated;
+                            if (ActivateProfileLocked(profile, exeName, isManual: !profile.AutoApply, restoreEnvironmentOnAttachFailure: false))
+                            {
+                                activated = true;
+                                return true;
+                            }
                         }
+
+                        TimeSpan retryDelay = pollInterval ?? TimeSpan.FromMilliseconds(500);
+                        await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
+                        continue;
                     }
                 }
 
@@ -734,6 +763,7 @@ public sealed class SessionOrchestrator : IDisposable
     {
         lock (_sync)
         {
+            CancelAutoApplyRetryLocked();
             if (_activeTargetPid != 0 && _processOptimizer is not null)
             {
                 _processOptimizer.Restore(_activeTargetPid);
@@ -1140,6 +1170,7 @@ public sealed class SessionOrchestrator : IDisposable
 
     private void OnWatchedProcessStarted(object? sender, string exeName)
     {
+        string normalizedExe = NativeEngineService.NormalizeExeName(exeName);
         lock (_sync)
         {
             if (_state != SessionState.Idle)
@@ -1150,22 +1181,132 @@ public sealed class SessionOrchestrator : IDisposable
             AppConfig config = _configStore.LoadConfig();
             GameProfile? match = config.Profiles.FirstOrDefault(p =>
                 p.AutoApply &&
+                p.TargetFpsMode != TargetFpsMode.Off &&
                 string.Equals(
                     NativeEngineService.NormalizeExeName(p.ExeName),
-                    NativeEngineService.NormalizeExeName(exeName),
+                    normalizedExe,
                     StringComparison.OrdinalIgnoreCase));
 
-            if (match is not null)
+            if (match is not null && !ActivateProfileLocked(match, normalizedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
             {
-                ActivateProfile(match, isManual: false);
+                ScheduleAutoApplyRetryLocked(normalizedExe);
             }
+        }
+    }
+
+    private void ScheduleAutoApplyRetryLocked(string normalizedExe)
+    {
+        if (_disposed || _autoApplyRetryCount <= 0 || string.IsNullOrWhiteSpace(normalizedExe))
+        {
+            return;
+        }
+
+        CancelAutoApplyRetryLocked();
+        var cts = new CancellationTokenSource();
+        _autoApplyRetryCts = cts;
+        _autoApplyRetryExe = normalizedExe;
+        CancellationToken token = cts.Token;
+        _ = Task.Run(() => RunAutoApplyRetryLoopAsync(normalizedExe, cts, token));
+    }
+
+    private void CancelAutoApplyRetryLocked()
+    {
+        if (_autoApplyRetryCts is null)
+        {
+            _autoApplyRetryExe = null;
+            return;
+        }
+
+        CancellationTokenSource cts = _autoApplyRetryCts;
+        _autoApplyRetryCts = null;
+        _autoApplyRetryExe = null;
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed by loop completion.
+        }
+    }
+
+    private async Task RunAutoApplyRetryLoopAsync(string normalizedExe, CancellationTokenSource cts, CancellationToken token)
+    {
+        try
+        {
+            for (int attempt = 1; attempt <= _autoApplyRetryCount; attempt++)
+            {
+                try
+                {
+                    await Task.Delay(_autoApplyRetryDelay, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                lock (_sync)
+                {
+                    if (_disposed || token.IsCancellationRequested || _state != SessionState.Idle)
+                    {
+                        return;
+                    }
+
+                    AppConfig config = _configStore.LoadConfig();
+                    GameProfile? match = config.Profiles.FirstOrDefault(p =>
+                        p.AutoApply &&
+                        p.TargetFpsMode != TargetFpsMode.Off &&
+                        string.Equals(
+                            NativeEngineService.NormalizeExeName(p.ExeName),
+                            normalizedExe,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (match is null)
+                    {
+                        return;
+                    }
+
+                    if (ActivateProfileLocked(match, normalizedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
+                    {
+                        _logger.Info("Orchestrator", $"Auto-apply succeeded for '{normalizedExe}' on retry {attempt}/{_autoApplyRetryCount}.");
+                        return;
+                    }
+                }
+            }
+
+            lock (_sync)
+            {
+                if (!_disposed && !token.IsCancellationRequested && _state == SessionState.Idle)
+                {
+                    _logger.Warn("Orchestrator", $"Auto-apply exhausted {_autoApplyRetryCount} retries for '{normalizedExe}'. Click 'Apply Now' once the game finishes loading.");
+                }
+            }
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                if (ReferenceEquals(_autoApplyRetryCts, cts))
+                {
+                    _autoApplyRetryCts = null;
+                    _autoApplyRetryExe = null;
+                }
+            }
+
+            cts.Dispose();
         }
     }
 
     private void OnWatchedProcessExited(object? sender, string exeName)
     {
+        string normalizedExe = NativeEngineService.NormalizeExeName(exeName);
         lock (_sync)
         {
+            if (_autoApplyRetryExe is not null &&
+                string.Equals(_autoApplyRetryExe, normalizedExe, StringComparison.OrdinalIgnoreCase))
+            {
+                CancelAutoApplyRetryLocked();
+            }
+
             if (_state == SessionState.Idle || _activeProfile is null)
             {
                 return;
@@ -1173,7 +1314,7 @@ public sealed class SessionOrchestrator : IDisposable
 
             if (string.Equals(
                 NativeEngineService.NormalizeExeName(_activeProfile.ExeName),
-                NativeEngineService.NormalizeExeName(exeName),
+                normalizedExe,
                 StringComparison.OrdinalIgnoreCase))
             {
                 Deactivate();
@@ -1183,15 +1324,34 @@ public sealed class SessionOrchestrator : IDisposable
 
     private void OnWatchedProcessInstanceChanged(object? sender, string exeName)
     {
+        string changedExe = NativeEngineService.NormalizeExeName(exeName);
         lock (_sync)
         {
-            if (_state == SessionState.Idle || _activeProfile is null)
+            if (_state == SessionState.Idle)
+            {
+                AppConfig config = _configStore.LoadConfig();
+                GameProfile? match = config.Profiles.FirstOrDefault(p =>
+                    p.AutoApply &&
+                    p.TargetFpsMode != TargetFpsMode.Off &&
+                    string.Equals(
+                        NativeEngineService.NormalizeExeName(p.ExeName),
+                        changedExe,
+                        StringComparison.OrdinalIgnoreCase));
+
+                if (match is not null && !ActivateProfileLocked(match, changedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
+                {
+                    ScheduleAutoApplyRetryLocked(changedExe);
+                }
+
+                return;
+            }
+
+            if (_activeProfile is null)
             {
                 return;
             }
 
             string activeExe = NativeEngineService.NormalizeExeName(_activeProfile.ExeName);
-            string changedExe = NativeEngineService.NormalizeExeName(exeName);
             if (!string.Equals(activeExe, changedExe, StringComparison.OrdinalIgnoreCase))
             {
                 return;
@@ -1262,12 +1422,17 @@ public sealed class SessionOrchestrator : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_sync)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            CancelAutoApplyRetryLocked();
         }
 
-        _disposed = true;
         _processWatcher.ProfileProcessStarted -= OnWatchedProcessStarted;
         _processWatcher.ProfileProcessExited -= OnWatchedProcessExited;
         _processWatcher.ProfileProcessInstanceChanged -= OnWatchedProcessInstanceChanged;

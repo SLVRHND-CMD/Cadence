@@ -48,6 +48,7 @@ public sealed class SessionOrchestratorTests
         public OverlayChordPreset LastUpdateChordPreset { get; private set; }
         public int ClearCalls { get; private set; }
         public bool ShouldFailAttach { get; set; }
+        public int FailAttachAttemptsRemaining { get; set; }
 
         public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
 
@@ -58,6 +59,11 @@ public sealed class SessionOrchestratorTests
             AttachCalls.Add((exeName, targetFps, pacingMode, flags));
             LastAttachSyncInterval = targetSyncInterval;
             LastAttachChordPreset = overlayChordPreset;
+            if (FailAttachAttemptsRemaining > 0)
+            {
+                FailAttachAttemptsRemaining--;
+                return new NativeAttachResult(false, 0, "Simulated transient attach failure");
+            }
             return ShouldFailAttach
                 ? new NativeAttachResult(false, 0, "Simulated attach failure")
                 : new NativeAttachResult(true, 1234, "Attached");
@@ -1705,6 +1711,168 @@ public sealed class SessionOrchestratorTests
                 @"Hdr:\\.\DISPLAY2:False",
                 @"Hz:\\.\DISPLAY2:144",
                 @"Primary:\\.\DISPLAY1"
+            ],
+            display.Events);
+    }
+
+    [Fact]
+    public async Task AutoApply_WhenFirstAttachFails_RetriesAndActivatesOnSubsequentAttempt()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine { FailAttachAttemptsRemaining = 2 };
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        store.Config.Profiles.Add(new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Test Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            AutoApply = true
+        });
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            new NoOpVrrProvider(),
+            store,
+            autoApplyRetryCount: 4,
+            autoApplyRetryDelay: TimeSpan.FromMilliseconds(15));
+
+        watcher.TriggerStart("game.exe");
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(1);
+        while (orchestrator.State != SessionState.ActiveAuto && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(SessionState.ActiveAuto, orchestrator.State);
+        Assert.Equal(3, engine.AttachCalls.Count);
+    }
+
+    [Fact]
+    public async Task AutoApply_WhenProcessExitsDuringRetry_CancelsRetryLoop()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine { ShouldFailAttach = true };
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        store.Config.Profiles.Add(new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Test Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            AutoApply = true
+        });
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            new NoOpVrrProvider(),
+            store,
+            autoApplyRetryCount: 5,
+            autoApplyRetryDelay: TimeSpan.FromMilliseconds(40));
+
+        watcher.TriggerStart("game.exe");
+        watcher.TriggerExit("game.exe");
+
+        await Task.Delay(150);
+
+        Assert.Equal(SessionState.Idle, orchestrator.State);
+        Assert.Single(engine.AttachCalls);
+    }
+
+    [Fact]
+    public void InstanceChanged_WhenIdle_TriggersAutoApplyForNewPid()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine { FailAttachAttemptsRemaining = 1 };
+        var watcher = new FakeProcessWatcher();
+        var store = new InMemoryConfigStore();
+        store.Config.Profiles.Add(new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Test Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            AutoApply = true
+        });
+
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            watcher,
+            new NoOpVrrProvider(),
+            store,
+            autoApplyRetryCount: 0);
+
+        watcher.TriggerStart("game.exe");
+        Assert.Equal(SessionState.Idle, orchestrator.State);
+        Assert.Single(engine.AttachCalls);
+
+        watcher.TriggerInstanceChanged("game.exe");
+        Assert.Equal(SessionState.ActiveAuto, orchestrator.State);
+        Assert.Equal(2, engine.AttachCalls.Count);
+    }
+
+    [Fact]
+    public async Task LaunchAndActivateAsync_WhenFirstAttachFails_RetriesWithoutFlappingEnvironment()
+    {
+        var display = new CouchDisplayService
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "OLED TV", false, 3840, 2160, 144, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY1"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY1", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities { DeviceName = @"\\.\DISPLAY2", CurrentRefreshRateHz = 144, SupportedRefreshRatesHz = [60, 120, 144] };
+        display.HdrByDevice[@"\\.\DISPLAY2"] = false;
+
+        var audio = new FakeAudioService(display.Events);
+        var store = new InMemoryConfigStore();
+        var engine = new FakeNativeEngine { FailAttachAttemptsRemaining = 1 };
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store,
+            audioService: audio);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = true,
+            HdrMode = ProfileHdrMode.ForceOn,
+            TargetAudioDeviceId = "audio-tv",
+            AutoApply = true
+        };
+
+        bool ok = await orch.LaunchAndActivateAsync(
+            profile,
+            new ImmediateTestLauncher(),
+            TimeSpan.FromSeconds(2),
+            pollInterval: TimeSpan.FromMilliseconds(10));
+
+        Assert.True(ok);
+        Assert.Equal(SessionState.ActiveAuto, orch.State);
+        Assert.Equal(2, engine.AttachCalls.Count);
+        Assert.Equal(
+            [
+                @"Primary:\\.\DISPLAY2",
+                @"Hz:\\.\DISPLAY2:120",
+                @"Hdr:\\.\DISPLAY2:True",
+                "Audio:audio-tv"
             ],
             display.Events);
     }
