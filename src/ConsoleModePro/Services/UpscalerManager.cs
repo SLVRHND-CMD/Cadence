@@ -160,8 +160,9 @@ public sealed class UpscalerManager : IUpscalerManager
             }
         }
 
-        string manifestPath = Path.Combine(gameDir, ManifestFileName);
-        bool hasManagedDeployment = File.Exists(manifestPath);
+        bool hasManagedDeployment =
+            TryResolveSafeGamePath(gameDir, ManifestFileName, requireRelativeInput: true, out string manifestPath, out _) &&
+            File.Exists(manifestPath);
         bool hasManagedFrameGenDll = false;
         if (hasManagedDeployment && TryLoadManifest(manifestPath, out _) is { OptiScalerDeployed: true } manifest)
         {
@@ -176,6 +177,11 @@ public sealed class UpscalerManager : IUpscalerManager
                 hasManagedFrameGenDll = manifest.Files.Any(entry =>
                 {
                     if (entry is null || string.IsNullOrWhiteSpace(entry.RelativePath))
+                    {
+                        return false;
+                    }
+
+                    if (!TryResolveSafeGamePath(gameDir, entry.RelativePath, requireRelativeInput: true, out _, out _))
                     {
                         return false;
                     }
@@ -236,7 +242,17 @@ public sealed class UpscalerManager : IUpscalerManager
                 []);
         }
 
-        string manifestPath = Path.Combine(gameDir, ManifestFileName);
+        if (!TryResolveSafeGamePath(gameDir, ManifestFileName, requireRelativeInput: true, out string manifestPath, out string? manifestPathError))
+        {
+            return new UpscalerVerificationReport(
+                UpscalerVerificationHealth.Broken,
+                true,
+                true,
+                "Backup manifest path is unsafe",
+                manifestPathError ?? $"The tracking file ({ManifestFileName}) redirects outside the game folder.",
+                []);
+        }
+
         if (!File.Exists(manifestPath))
         {
             if (profile.EnableOptiScaler || profile.EnableDlssSwap || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
@@ -307,9 +323,6 @@ public sealed class UpscalerManager : IUpscalerManager
             libraryFsr4Sha = null;
         }
 
-        string normalizedRoot = Path.GetFullPath(gameDir)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
         List<UpscalerFileCheckResult> results = [];
         foreach (UpscalerManagedFileEntry? entry in manifest.Files)
         {
@@ -325,14 +338,25 @@ public sealed class UpscalerManager : IUpscalerManager
 
             string fileName = Path.GetFileName(entry.RelativePath);
             bool isUserConfig = string.Equals(fileName, "OptiScaler.ini", StringComparison.OrdinalIgnoreCase);
-            string targetPath = Path.GetFullPath(Path.Combine(gameDir, entry.RelativePath));
 
-            if (!targetPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            if (!TryResolveSafeGamePath(gameDir, entry.RelativePath, requireRelativeInput: true, out string targetPath, out string? targetPathError))
             {
                 results.Add(new UpscalerFileCheckResult(
                     entry.RelativePath,
                     UpscalerFileVerificationStatus.Corrupt,
-                    "Unsafe file path outside game folder.",
+                    targetPathError ?? "Unsafe file path outside game folder.",
+                    isUserConfig));
+                continue;
+            }
+
+            if ((entry.HadOriginal || !string.IsNullOrWhiteSpace(entry.BackupRelativePath)) &&
+                !string.IsNullOrWhiteSpace(entry.BackupRelativePath) &&
+                !TryResolveSafeGamePath(gameDir, entry.BackupRelativePath, requireRelativeInput: true, out _, out string? backupPathError))
+            {
+                results.Add(new UpscalerFileCheckResult(
+                    entry.RelativePath,
+                    UpscalerFileVerificationStatus.Corrupt,
+                    backupPathError ?? "Unsafe backup path outside game folder.",
                     isUserConfig));
                 continue;
             }
@@ -686,6 +710,12 @@ public sealed class UpscalerManager : IUpscalerManager
             inspection = InspectGame(profile);
         }
 
+        if (!TryResolveSafeGamePath(gameDir, ManifestFileName, requireRelativeInput: true, out string manifestPath, out string? manifestPathError))
+        {
+            _logger.Warn("Upscaler", $"Blocked unsafe manifest path for {profile.DisplayName}: {manifestPathError}");
+            return new UpscalerActionResult(false, $"Blocked: {manifestPathError}");
+        }
+
         var manifest = new UpscalerDeploymentManifest
         {
             InstalledAtUtc = DateTime.UtcNow,
@@ -695,7 +725,6 @@ public sealed class UpscalerManager : IUpscalerManager
         };
 
         List<DeployedFileJournalEntry> journal = [];
-        string manifestPath = Path.Combine(gameDir, ManifestFileName);
 
         try
         {
@@ -706,7 +735,12 @@ public sealed class UpscalerManager : IUpscalerManager
                 bool copiedIni = false;
                 foreach ((string optionalFile, string src) in optiOptionalSources)
                 {
-                    string optionalTarget = Path.Combine(gameDir, optionalFile);
+                    if (!TryResolveSafeGamePath(gameDir, optionalFile, requireRelativeInput: true, out string optionalTarget, out string? optionalTargetError))
+                    {
+                        _logger.Warn("Upscaler", $"Blocked unsafe optional target '{optionalFile}': {optionalTargetError}");
+                        throw new InvalidOperationException(optionalTargetError);
+                    }
+
                     if (string.Equals(optionalFile, "OptiScaler.ini", StringComparison.OrdinalIgnoreCase))
                     {
                         if (File.Exists(optionalTarget))
@@ -721,16 +755,28 @@ public sealed class UpscalerManager : IUpscalerManager
                     DeployFileWithBackup(src, optionalTarget, gameDir, manifest, journal);
                 }
 
-                string targetIni = Path.Combine(gameDir, "OptiScaler.ini");
+                if (!TryResolveSafeGamePath(gameDir, "OptiScaler.ini", requireRelativeInput: true, out string targetIni, out string? iniPathError))
+                {
+                    _logger.Warn("Upscaler", $"Blocked unsafe OptiScaler.ini path: {iniPathError}");
+                    throw new InvalidOperationException(iniPathError);
+                }
+
                 if (!copiedIni && !File.Exists(targetIni))
                 {
+                    string iniBackupPath = targetIni + BackupSuffix;
+                    if (!TryResolveSafeGamePath(gameDir, iniBackupPath, requireRelativeInput: false, out string safeIniBackupPath, out string? iniBackupErr))
+                    {
+                        _logger.Warn("Upscaler", $"Blocked unsafe OptiScaler.ini backup path: {iniBackupErr}");
+                        throw new InvalidOperationException(iniBackupErr);
+                    }
+
                     const string defaultIni = "[Upscalers]\r\nDx12Upscaler=fsr31\r\n[FSR]\r\nFsr4Update=true\r\n";
                     var iniJournalEntry = new DeployedFileJournalEntry
                     {
                         TargetPath = targetIni,
-                        BackupPath = targetIni + BackupSuffix,
+                        BackupPath = safeIniBackupPath,
                         TargetExistedBeforeAttempt = false,
-                        BackupExistedBeforeAttempt = File.Exists(targetIni + BackupSuffix),
+                        BackupExistedBeforeAttempt = File.Exists(safeIniBackupPath),
                         TargetModified = true
                     };
                     journal.Add(iniJournalEntry);
@@ -763,7 +809,12 @@ public sealed class UpscalerManager : IUpscalerManager
             {
                 foreach ((string sourcePath, string targetRelativePath) in dlssSwaps)
                 {
-                    string targetPath = Path.Combine(gameDir, targetRelativePath);
+                    if (!TryResolveSafeGamePath(gameDir, targetRelativePath, requireRelativeInput: true, out string targetPath, out string? targetError))
+                    {
+                        _logger.Warn("Upscaler", $"Blocked unsafe DLSS target '{targetRelativePath}': {targetError}");
+                        throw new InvalidOperationException(targetError);
+                    }
+
                     DeployFileWithBackup(sourcePath, targetPath, gameDir, manifest, journal);
                 }
             }
@@ -798,7 +849,14 @@ public sealed class UpscalerManager : IUpscalerManager
                 return new UpscalerActionResult(false, "Locate the game's .exe first before restoring files.");
             }
 
-            string manifestPath = Path.Combine(gameDir, ManifestFileName);
+            if (!TryResolveSafeGamePath(gameDir, ManifestFileName, requireRelativeInput: true, out string manifestPath, out string? manifestPathError))
+            {
+                _logger.Warn("Upscaler", $"Blocked unsafe manifest path while restoring {profile.DisplayName}: {manifestPathError}");
+                return new UpscalerActionResult(
+                    false,
+                    $"Blocked: {manifestPathError ?? "backup manifest redirects outside the game folder."}");
+            }
+
             if (!File.Exists(manifestPath))
             {
                 List<string> orphanedBackups = FindBackupFiles(gameDir);
@@ -827,9 +885,6 @@ public sealed class UpscalerManager : IUpscalerManager
                     $"Saved backup manifest '{ManifestFileName}' is corrupted or unreadable ({reason}). {backupGuidance}");
             }
 
-            string normalizedRoot = Path.GetFullPath(gameDir)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
             List<string> restoredFiles = [];
             List<string> preservedModifiedFiles = [];
             List<string> failedItems = [];
@@ -846,10 +901,10 @@ public sealed class UpscalerManager : IUpscalerManager
 
                 try
                 {
-                    string targetPath = Path.GetFullPath(Path.Combine(gameDir, entry.RelativePath));
-                    if (!targetPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                    if (!TryResolveSafeGamePath(gameDir, entry.RelativePath, requireRelativeInput: true, out string targetPath, out string? targetPathError))
                     {
-                        failedItems.Add($"{entry.RelativePath} (unsafe path outside game folder)");
+                        _logger.Warn("Upscaler", $"Blocked unsafe restore target '{entry.RelativePath}': {targetPathError}");
+                        failedItems.Add($"{entry.RelativePath} ({targetPathError ?? "unsafe path outside game folder"})");
                         continue;
                     }
 
@@ -862,10 +917,10 @@ public sealed class UpscalerManager : IUpscalerManager
                             continue;
                         }
 
-                        string backupPath = Path.GetFullPath(Path.Combine(gameDir, entry.BackupRelativePath));
-                        if (!backupPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                        if (!TryResolveSafeGamePath(gameDir, entry.BackupRelativePath, requireRelativeInput: true, out string backupPath, out string? backupPathError))
                         {
-                            failedItems.Add($"{entry.RelativePath} (unsafe backup path outside game folder)");
+                            _logger.Warn("Upscaler", $"Blocked unsafe restore backup '{entry.BackupRelativePath}': {backupPathError}");
+                            failedItems.Add($"{entry.RelativePath} ({backupPathError ?? "unsafe backup path outside game folder"})");
                             continue;
                         }
 
@@ -1154,6 +1209,156 @@ public sealed class UpscalerManager : IUpscalerManager
         return $"{driverText} • {upscalerText} • {statusText}";
     }
 
+    private static bool IsReparsePointOrSymlink(string path)
+    {
+        try
+        {
+            var fileInfo = new FileInfo(path);
+            if (fileInfo.LinkTarget is not null)
+            {
+                return true;
+            }
+
+            var dirInfo = new DirectoryInfo(path);
+            if (dirInfo.LinkTarget is not null)
+            {
+                return true;
+            }
+
+            FileAttributes attrs = File.GetAttributes(path);
+            return (attrs & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch
+        {
+            // Conservatively treat unreadable existing entries as unsafe.
+            return true;
+        }
+    }
+
+    internal static bool TryResolveSafeGamePath(
+        string gameRoot,
+        string candidatePath,
+        bool requireRelativeInput,
+        out string fullPath,
+        out string? error)
+    {
+        fullPath = string.Empty;
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(gameRoot) || string.IsNullOrWhiteSpace(candidatePath))
+        {
+            error = "Unsafe empty path.";
+            return false;
+        }
+
+        if (requireRelativeInput)
+        {
+            if (Path.IsPathRooted(candidatePath) || candidatePath.Contains(':'))
+            {
+                error = $"Unsafe rooted or stream path '{candidatePath}'.";
+                return false;
+            }
+
+            string[] inputSegments = candidatePath.Split(['/', '\\'], StringSplitOptions.None);
+            foreach (string seg in inputSegments)
+            {
+                if (seg == "..")
+                {
+                    error = $"Unsafe traversal path '{candidatePath}'.";
+                    return false;
+                }
+            }
+        }
+
+        string normalizedRoot;
+        string resolvedCandidate;
+        try
+        {
+            normalizedRoot = Path.GetFullPath(gameRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string combined = requireRelativeInput ? Path.Combine(gameRoot, candidatePath) : candidatePath;
+            resolvedCandidate = Path.GetFullPath(combined);
+        }
+        catch (Exception ex)
+        {
+            error = $"Invalid path '{candidatePath}': {ex.Message}";
+            return false;
+        }
+
+        if (!resolvedCandidate.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+            resolvedCandidate.Length <= normalizedRoot.Length)
+        {
+            error = $"Unsafe path outside game folder: '{candidatePath}'.";
+            return false;
+        }
+
+        string relTail = resolvedCandidate[normalizedRoot.Length..];
+        if (relTail.Contains(':'))
+        {
+            error = $"Unsafe alternate data stream path: '{candidatePath}'.";
+            return false;
+        }
+
+        // Resolve root target once so legitimate symlinked library roots outside gameDir keep working.
+        string finalRoot;
+        try
+        {
+            var rootInfo = new DirectoryInfo(normalizedRoot);
+            finalRoot = (rootInfo.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? normalizedRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        }
+        catch
+        {
+            finalRoot = normalizedRoot;
+        }
+
+        // Walk strictly inside gameRoot and reject any reparse point / symlink component.
+        string current = normalizedRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string[] relSegments = relTail.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string segment in relSegments)
+        {
+            current = Path.Combine(current, segment);
+            if (IsReparsePointOrSymlink(current))
+            {
+                error = $"Unsafe link or junction inside game folder: '{candidatePath}'.";
+                return false;
+            }
+
+            try
+            {
+                FileSystemInfo? target = File.Exists(current)
+                    ? new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true)
+                    : (Directory.Exists(current) ? new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true) : null);
+
+                if (target is not null)
+                {
+                    string targetFull = Path.GetFullPath(target.FullName);
+                    if (!targetFull.StartsWith(finalRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        error = $"Unsafe link target outside game folder: '{candidatePath}'.";
+                        return false;
+                    }
+                }
+            }
+            catch
+            {
+                error = $"Could not safely verify path inside game folder: '{candidatePath}'.";
+                return false;
+            }
+        }
+
+        fullPath = resolvedCandidate;
+        return true;
+    }
+
     private static IEnumerable<string> EnumerateFilesBounded(string rootDir, int maxDepth)
     {
         var stack = new Stack<(string Dir, int Depth)>();
@@ -1175,6 +1380,11 @@ public sealed class UpscalerManager : IUpscalerManager
 
             foreach (string file in files)
             {
+                if (IsReparsePointOrSymlink(file))
+                {
+                    continue;
+                }
+
                 yield return file;
             }
 
@@ -1195,6 +1405,11 @@ public sealed class UpscalerManager : IUpscalerManager
 
             foreach (string sub in subDirs)
             {
+                if (IsReparsePointOrSymlink(sub))
+                {
+                    continue;
+                }
+
                 stack.Push((sub, depth + 1));
             }
         }
@@ -1207,22 +1422,34 @@ public sealed class UpscalerManager : IUpscalerManager
         UpscalerDeploymentManifest manifest,
         List<DeployedFileJournalEntry> journal)
     {
-        string? parent = Path.GetDirectoryName(targetPath);
+        if (!TryResolveSafeGamePath(gameDir, targetPath, requireRelativeInput: false, out string safeTargetPath, out string? targetError))
+        {
+            _logger.Warn("Upscaler", $"Blocked unsafe deployment target '{targetPath}': {targetError}");
+            throw new InvalidOperationException(targetError ?? "Unsafe deployment target outside game folder.");
+        }
+
+        string rawBackupPath = safeTargetPath + BackupSuffix;
+        if (!TryResolveSafeGamePath(gameDir, rawBackupPath, requireRelativeInput: false, out string safeBackupPath, out string? backupError))
+        {
+            _logger.Warn("Upscaler", $"Blocked unsafe backup path '{rawBackupPath}': {backupError}");
+            throw new InvalidOperationException(backupError ?? "Unsafe backup path outside game folder.");
+        }
+
+        string? parent = Path.GetDirectoryName(safeTargetPath);
         if (!string.IsNullOrEmpty(parent))
         {
             Directory.CreateDirectory(parent);
         }
 
-        string relTarget = Path.GetRelativePath(gameDir, targetPath);
-        string backupPath = targetPath + BackupSuffix;
-        bool targetExisted = File.Exists(targetPath);
-        bool backupAlreadyExisted = File.Exists(backupPath);
+        string relTarget = Path.GetRelativePath(gameDir, safeTargetPath);
+        bool targetExisted = File.Exists(safeTargetPath);
+        bool backupAlreadyExisted = File.Exists(safeBackupPath);
         bool hadOriginal = targetExisted || backupAlreadyExisted;
 
         var journalEntry = new DeployedFileJournalEntry
         {
-            TargetPath = targetPath,
-            BackupPath = backupPath,
+            TargetPath = safeTargetPath,
+            BackupPath = safeBackupPath,
             TargetExistedBeforeAttempt = targetExisted,
             BackupExistedBeforeAttempt = backupAlreadyExisted
         };
@@ -1236,28 +1463,28 @@ public sealed class UpscalerManager : IUpscalerManager
             if (!backupAlreadyExisted)
             {
                 // Create the original backup once; never overwrite an existing .cmpro.orig.
-                _fileCopyAction(targetPath, backupPath, false);
+                _fileCopyAction(safeTargetPath, safeBackupPath, false);
                 journalEntry.CreatedNewBackup = true;
             }
             else if (targetExisted)
             {
                 // Keep a temporary snapshot of the pre-attempt target for rollback without modifying .cmpro.orig.
                 string snapshotPath = Path.Combine(Path.GetTempPath(), $"cmpro-rollback-{Guid.NewGuid():N}.tmp");
-                File.Copy(targetPath, snapshotPath, overwrite: true);
+                File.Copy(safeTargetPath, snapshotPath, overwrite: true);
                 journalEntry.PreAttemptSnapshotPath = snapshotPath;
             }
 
-            backupRel = Path.GetRelativePath(gameDir, backupPath);
-            originalSha = ComputeSha256Hex(backupPath);
+            backupRel = Path.GetRelativePath(gameDir, safeBackupPath);
+            originalSha = ComputeSha256Hex(safeBackupPath);
         }
 
         journalEntry.TargetModified = true;
-        _fileCopyAction(sourcePath, targetPath, true);
+        _fileCopyAction(sourcePath, safeTargetPath, true);
 
         manifest.Files.Add(new UpscalerManagedFileEntry
         {
             RelativePath = relTarget,
-            DeployedSha256 = ComputeSha256Hex(targetPath),
+            DeployedSha256 = ComputeSha256Hex(safeTargetPath),
             HadOriginal = hadOriginal,
             BackupRelativePath = backupRel,
             OriginalSha256 = originalSha

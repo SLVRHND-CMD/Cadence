@@ -924,4 +924,222 @@ public sealed class UpscalerManagerTests : IDisposable
         Assert.Equal(OptiScalerCompatibility.Unlikely, inspection.OptiScalerCompatibility);
         Assert.Contains("probably won't work", inspection.OptiScalerGuidance, StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool TryCreateDirectorySymlink(string linkPath, string targetPath)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryCreateFileSymlink(string linkPath, string targetPath)
+    {
+        try
+        {
+            File.CreateSymbolicLink(linkPath, targetPath);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    [Fact]
+    public void InspectGame_SkipsSymlinkedSubdirectoryContainingExternalDlls()
+    {
+        string gameDir = CreateSubDir("game_symlink_scan");
+        string externalDir = CreateSubDir("external_dlls");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        File.WriteAllText(Path.Combine(externalDir, "nvngx_dlss.dll"), "external-dlss");
+
+        string linkDir = Path.Combine(gameDir, "linked_bin");
+        if (!TryCreateDirectorySymlink(linkDir, externalDir))
+        {
+            return;
+        }
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Symlink Game" };
+
+        GameUpscalerInspection inspection = manager.InspectGame(profile);
+        Assert.False(inspection.HasDlssDll);
+        Assert.Empty(inspection.DetectedDlssDlls ?? []);
+    }
+
+    [Theory]
+    [InlineData(@"..\outside.dll", @"..\outside.dll.cmpro.orig")]
+    [InlineData("nvngx_dlss.dll", @"..\outside.dll.cmpro.orig")]
+    [InlineData("nvngx_dlss.dll:evilstream", "nvngx_dlss.dll.cmpro.orig")]
+    [InlineData(@"C:\Windows\System32\nvngx_dlss.dll", "nvngx_dlss.dll.cmpro.orig")]
+    [InlineData("/etc/passwd", "nvngx_dlss.dll.cmpro.orig")]
+    public void VerifyAndRestore_RejectUnsafeManifestPathsWithoutTouchingExternalFiles(
+        string unsafeRelativePath,
+        string unsafeBackupPath)
+    {
+        string gameDir = CreateSubDir($"unsafe_manifest_{Guid.NewGuid():N}");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        string externalPath = Path.Combine(_tempRoot, "outside.dll");
+        string externalBackup = Path.Combine(_tempRoot, "outside.dll.cmpro.orig");
+        File.WriteAllText(externalPath, "keep-external");
+        File.WriteAllText(externalBackup, "keep-backup");
+
+        string manifestJson = $$"""
+        {
+          "OptiScalerDeployed": false,
+          "DlssDeployed": true,
+          "Files": [
+            {
+              "RelativePath": {{System.Text.Json.JsonSerializer.Serialize(unsafeRelativePath)}},
+              "HadOriginal": true,
+              "BackupRelativePath": {{System.Text.Json.JsonSerializer.Serialize(unsafeBackupPath)}},
+              "DeployedSha256": "0000"
+            }
+          ]
+        }
+        """;
+        File.WriteAllText(Path.Combine(gameDir, UpscalerManager.ManifestFileName), manifestJson);
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var global = new GlobalSettings();
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Unsafe Manifest Game" };
+
+        UpscalerVerificationReport verify = manager.VerifyGame(profile, global);
+        Assert.Equal(UpscalerVerificationHealth.Broken, verify.Health);
+        Assert.Contains(verify.Files, f => f.Status == UpscalerFileVerificationStatus.Corrupt);
+
+        UpscalerActionResult restore = manager.RestoreGame(profile);
+        Assert.False(restore.Succeeded);
+        Assert.Equal("keep-external", File.ReadAllText(externalPath));
+        Assert.Equal("keep-backup", File.ReadAllText(externalBackup));
+    }
+
+    [Fact]
+    public void VerifyAndRestore_RejectManifestPathsRedirectedThroughSymlink()
+    {
+        string gameDir = CreateSubDir("symlink_manifest_game");
+        string externalDir = CreateSubDir("symlink_manifest_external");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+        string extTarget = Path.Combine(externalDir, "nvngx_dlss.dll");
+        string extBackup = Path.Combine(externalDir, "nvngx_dlss.dll.cmpro.orig");
+        File.WriteAllText(extTarget, "ext-target-original");
+        File.WriteAllText(extBackup, "ext-backup-original");
+
+        string linkedSubdir = Path.Combine(gameDir, "bin");
+        if (!TryCreateDirectorySymlink(linkedSubdir, externalDir))
+        {
+            return;
+        }
+
+        string relTarget = Path.Combine("bin", "nvngx_dlss.dll");
+        string relBackup = Path.Combine("bin", "nvngx_dlss.dll.cmpro.orig");
+        string manifestJson = $$"""
+        {
+          "OptiScalerDeployed": false,
+          "DlssDeployed": true,
+          "Files": [
+            {
+              "RelativePath": {{System.Text.Json.JsonSerializer.Serialize(relTarget)}},
+              "HadOriginal": true,
+              "BackupRelativePath": {{System.Text.Json.JsonSerializer.Serialize(relBackup)}},
+              "DeployedSha256": "0000"
+            }
+          ]
+        }
+        """;
+        File.WriteAllText(Path.Combine(gameDir, UpscalerManager.ManifestFileName), manifestJson);
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => false);
+        var profile = new GameProfile { ExeName = "game.exe", ExePath = exePath, DisplayName = "Redirected Game" };
+
+        UpscalerVerificationReport verify = manager.VerifyGame(profile, new GlobalSettings());
+        Assert.Equal(UpscalerVerificationHealth.Broken, verify.Health);
+
+        UpscalerActionResult restore = manager.RestoreGame(profile);
+        Assert.False(restore.Succeeded);
+        Assert.Equal("ext-target-original", File.ReadAllText(extTarget));
+        Assert.Equal("ext-backup-original", File.ReadAllText(extBackup));
+    }
+
+    [Fact]
+    public void ApplyToGame_RollsBackAndPreservesPreExistingBackup_WhenSymlinkTargetEncountered()
+    {
+        string gameDir = CreateSubDir("apply_rollback_symlink");
+        string optiLib = CreateSubDir("apply_rollback_opti");
+        string externalDir = CreateSubDir("apply_rollback_external");
+        string exePath = Path.Combine(gameDir, "game.exe");
+        File.WriteAllText(exePath, "exe");
+
+        string origDxgi = Path.Combine(gameDir, "dxgi.dll");
+        string preExistingBackup = origDxgi + UpscalerManager.BackupSuffix;
+        File.WriteAllText(origDxgi, "previous-dxgi");
+        File.WriteAllText(preExistingBackup, "original-cmpro-backup");
+
+        File.WriteAllText(Path.Combine(optiLib, "OptiScaler.dll"), "new-opti");
+        File.WriteAllText(Path.Combine(optiLib, "fakenvapi.dll"), "new-fakenvapi");
+
+        string extFake = Path.Combine(externalDir, "fakenvapi.dll");
+        File.WriteAllText(extFake, "external-fakenvapi");
+        if (!TryCreateFileSymlink(Path.Combine(gameDir, "fakenvapi.dll"), extFake))
+        {
+            return;
+        }
+
+        var manager = new UpscalerManager(amdDriverFsr4Probe: () => true);
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            ExePath = exePath,
+            DisplayName = "Rollback Game",
+            EnableOptiScaler = true
+        };
+        var global = new GlobalSettings { OptiScalerLibraryDirectory = optiLib };
+
+        UpscalerActionResult result = manager.ApplyToGame(profile, global);
+        Assert.False(result.Succeeded);
+        Assert.Equal("previous-dxgi", File.ReadAllText(origDxgi));
+        Assert.Equal("original-cmpro-backup", File.ReadAllText(preExistingBackup));
+        Assert.Equal("external-fakenvapi", File.ReadAllText(extFake));
+    }
+
+    [Fact]
+    public void TryResolveSafeGamePath_AllowsNormalInFolderPaths_AndRejectsEscapes()
+    {
+        string gameDir = CreateSubDir("safe_path_checks");
+        string subDir = CreateSubDir("safe_path_checks", "Engine", "Binaries");
+        string validFile = Path.Combine(subDir, "nvngx_dlss.dll");
+        File.WriteAllText(validFile, "ok");
+
+        Assert.True(UpscalerManager.TryResolveSafeGamePath(
+            gameDir,
+            Path.Combine("Engine", "Binaries", "nvngx_dlss.dll"),
+            requireRelativeInput: true,
+            out string resolved,
+            out string? err));
+        Assert.Null(err);
+        Assert.Equal(Path.GetFullPath(validFile), resolved);
+
+        Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, "", requireRelativeInput: true, out _, out _));
+        Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, "../outside.dll", requireRelativeInput: true, out _, out _));
+        Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, "sub/../../outside.dll", requireRelativeInput: true, out _, out _));
+        Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, "nvngx_dlss.dll:ads", requireRelativeInput: true, out _, out _));
+        Assert.False(UpscalerManager.TryResolveSafeGamePath(gameDir, @"C:\evil.dll", requireRelativeInput: true, out _, out _));
+    }
 }
