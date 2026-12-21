@@ -46,6 +46,9 @@ public sealed class SessionOrchestrator : IDisposable
     private readonly TimeSpan _autoApplyRetryDelay;
     private CancellationTokenSource? _autoApplyRetryCts;
     private string? _autoApplyRetryExe;
+    private string? _lastBlockedExeName;
+    private string? _lastAttachFailureReason;
+    private string _activeTargetDisplayLabel = "Primary Display";
     private bool _disposed;
 
     public SessionOrchestrator(
@@ -166,6 +169,26 @@ public sealed class SessionOrchestrator : IDisposable
         get { lock (_sync) return _manualOverrideSequence; }
     }
 
+    public string? LastBlockedExeName
+    {
+        get { lock (_sync) return _lastBlockedExeName; }
+    }
+
+    public string? LastAttachFailureReason
+    {
+        get { lock (_sync) return _lastAttachFailureReason; }
+    }
+
+    public string ActiveTargetDisplayLabel
+    {
+        get { lock (_sync) return _activeTargetDisplayLabel; }
+    }
+
+    public bool IsVrrProviderSupported
+    {
+        get { return _vrrProvider.IsSupported; }
+    }
+
     public void SyncWatchedProcesses()
     {
         lock (_sync)
@@ -231,17 +254,26 @@ public sealed class SessionOrchestrator : IDisposable
             !string.IsNullOrWhiteSpace(recovery.OriginalAudioDeviceId) &&
             _audioService is not null)
         {
-            _audioService.SetDefaultOutputDevice(recovery.OriginalAudioDeviceId);
+            if (!_audioService.SetDefaultOutputDevice(recovery.OriginalAudioDeviceId))
+            {
+                _logger.Warn("Orchestrator", $"Skipped audio endpoint recovery for '{recovery.ActiveExeName}' (previous output unavailable).");
+            }
         }
 
         if (recovery.HdrWasChanged && !string.IsNullOrWhiteSpace(recovery.HdrDisplayDeviceName))
         {
-            _displayService.SetHdrEnabled(recovery.HdrDisplayDeviceName, recovery.OriginalHdrEnabled);
+            if (!_displayService.SetHdrEnabled(recovery.HdrDisplayDeviceName, recovery.OriginalHdrEnabled))
+            {
+                _logger.Warn("Orchestrator", $"Skipped HDR recovery on '{recovery.HdrDisplayDeviceName}' (display unavailable or rejected toggle).");
+            }
         }
 
         if (recovery.VrrWasChanged && _vrrProvider.IsSupported)
         {
-            _vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled);
+            if (!_vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled))
+            {
+                _logger.Warn("Orchestrator", $"Skipped hardware VRR recovery for '{recovery.ActiveExeName}' (driver rejected toggle).");
+            }
         }
 
         bool displayRestored = true;
@@ -274,6 +306,7 @@ public sealed class SessionOrchestrator : IDisposable
         {
             if (!_displayService.SetPrimaryDisplay(recovery.OriginalPrimaryDisplayDeviceName))
             {
+                _logger.Warn("Orchestrator", $"Skipped primary-display recovery to '{recovery.OriginalPrimaryDisplayDeviceName}' (display disconnected or rejected switch).");
                 displayRestored = false;
             }
         }
@@ -294,6 +327,11 @@ public sealed class SessionOrchestrator : IDisposable
         string exeName = NativeEngineService.NormalizeExeName(profile.ExeName);
         if (_nativeEngine.IsProtectedExecutable(exeName))
         {
+            lock (_sync)
+            {
+                _lastBlockedExeName = string.IsNullOrWhiteSpace(exeName) ? "(empty)" : exeName;
+                _lastAttachFailureReason = null;
+            }
             SetIdleMessage($"Blocked protected executable '{exeName}'.");
             return false;
         }
@@ -364,6 +402,10 @@ public sealed class SessionOrchestrator : IDisposable
 
         if (!attachResult.Succeeded)
         {
+            _lastAttachFailureReason = string.IsNullOrWhiteSpace(attachResult.Message)
+                ? "Native hook attachment failed."
+                : attachResult.Message;
+            _lastBlockedExeName = null;
             _logger.Warn("Orchestrator", $"Attach failed for '{exeName}': {attachResult.Message}");
             _nativeEngine.ClearActiveConfig();
             if (restoreEnvironmentOnAttachFailure)
@@ -375,6 +417,9 @@ public sealed class SessionOrchestrator : IDisposable
         }
 
         CancelAutoApplyRetryLocked();
+        _lastBlockedExeName = null;
+        _lastAttachFailureReason = null;
+        _activeTargetDisplayLabel = FormatDisplayLabel(caps, activeHz);
         _environmentPreparedForExe = null;
         _activeTargetPid = attachResult.TargetPid;
         _activeOptimizationFlags = StabilityOptimizationFlags.None;
@@ -396,6 +441,17 @@ public sealed class SessionOrchestrator : IDisposable
         SetState(newState, profile.Clone(), $"Active: {profile.DisplayName} ({fpsLabel} @ {_activeHzLabel})");
         SyncWatchedProcessesLocked();
         return true;
+    }
+
+    private static string FormatDisplayLabel(DisplayCapabilities caps, int activeHz)
+    {
+        string name = string.IsNullOrWhiteSpace(caps.DeviceName) ? "Primary Display" : caps.DeviceName.Trim();
+        int hz = activeHz > 0 ? activeHz : caps.CurrentRefreshRateHz;
+        if (caps.Width > 0 && caps.Height > 0 && hz > 0)
+        {
+            return $"{name} ({caps.Width}x{caps.Height} @ {hz}Hz)";
+        }
+        return hz > 0 ? $"{name} ({hz}Hz)" : name;
     }
 
     private string ResolveTargetDisplayDeviceName(GameProfile profile, DisplayCapabilities primaryCaps)

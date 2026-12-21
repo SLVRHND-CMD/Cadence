@@ -15,6 +15,7 @@ using Application = System.Windows.Application;
 using Brush = System.Windows.Media.Brush;
 using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 using CheckBox = System.Windows.Controls.CheckBox;
+using Clipboard = System.Windows.Clipboard;
 using ComboBox = System.Windows.Controls.ComboBox;
 using MessageBox = System.Windows.MessageBox;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
@@ -1274,6 +1275,36 @@ public partial class MainWindow : Window
         if (_stabilityGuard?.ApplyRecommendedTier() == true)
         {
             RefreshStabilityGuardUi();
+        }
+    }
+
+    private async void CopyDiagnosticSummaryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stabilityGuard is null)
+        {
+            return;
+        }
+
+        try
+        {
+            string summary = _stabilityGuard.BuildDiagnosticSummaryText(_config.Global.RedactBackgroundProcessInReports);
+            Clipboard.SetText(summary);
+            _logger.Info("Stability", "Copied diagnostic summary to clipboard.");
+
+            if (CopyDiagnosticSummaryButton is not null)
+            {
+                CopyDiagnosticSummaryButton.Content = "Copied!";
+                await Task.Delay(2000);
+                if (!Dispatcher.HasShutdownStarted)
+                {
+                    CopyDiagnosticSummaryButton.Content = "Copy Summary";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Stability", "Failed to copy diagnostic summary to clipboard.", ex);
+            MessageBox.Show(this, $"Could not copy summary: {ex.Message}", "Copy Summary", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

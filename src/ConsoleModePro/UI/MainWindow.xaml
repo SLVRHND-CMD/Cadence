@@ -544,6 +544,11 @@
                                             Margin="0,0,8,0"
                                             Visibility="Collapsed"
                                             Click="ApplyRecommendedTierButton_Click" />
+                                    <Button x:Name="CopyDiagnosticSummaryButton"
+                                            Content="Copy Summary"
+                                            Style="{StaticResource BaseButtonStyle}"
+                                            Margin="0,0,8,0"
+                                            Click="CopyDiagnosticSummaryButton_Click" />
                                     <Button x:Name="ExportDiagnosticReportButton"
                                             Content="Export Report…"
                                             Style="{StaticResource BaseButtonStyle}"

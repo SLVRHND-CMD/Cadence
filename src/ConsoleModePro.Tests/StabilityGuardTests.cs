@@ -606,7 +606,7 @@ public sealed class StabilityGuardTests
             Assert.StartsWith("<!DOCTYPE html>", File.ReadAllText(htmlPath));
             Assert.StartsWith("<!DOCTYPE html>", File.ReadAllText(htmPath));
             Assert.StartsWith("# Cadence — Stability Guard Diagnostic Report", File.ReadAllText(mdPath));
-            Assert.StartsWith("# Cadence — Stability Guard Diagnostic Report", File.ReadAllText(txtPath));
+            Assert.StartsWith("Cadence — Stability Guard Diagnostic Report", File.ReadAllText(txtPath));
         }
         finally
         {
@@ -630,30 +630,128 @@ public sealed class StabilityGuardTests
             engine,
             display,
             new StubSystemTelemetryProvider { NextSample = Sys(topBg: "PrivateWorkApp.exe", topBgCpu: 32.0) },
-            sampleSynchronously: true);
+            sampleSynchronously: true,
+            cadenceVersion: "v1.6.0");
 
         Assert.True(orchestrator.ActivateProfile(new GameProfile
         {
             ExeName = "game.exe",
+            ExePath = @"C:\Users\Alice\Games\Secret\game.exe",
             DisplayName = "Test Game",
-            TargetFpsMode = TargetFpsMode.Balanced40
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.Vrr,
+            HdrMode = ProfileHdrMode.ForceOn,
+            TargetAudioDeviceId = "local-endpoint-guid-1234"
         }, isManual: true));
 
         DateTimeOffset t = new(2026, 12, 21, 8, 0, 0, TimeSpan.Zero);
-        var status = new NativeEngineStatus(
-            true, "hook.dll", true, 7777, NativeGraphicsApi.DirectX12, 40.0, 25.0, true,
-            StabilityTelemetry: new FrameStabilitySnapshot(100, 14.0, 14.0, 25.0, 40.0, 0, 0, 44.0, 0.2));
-        guard.ProcessTick(status, t);
-        guard.ProcessTick(status, t.AddSeconds(1));
+        for (int i = 1; i <= 4; i++)
+        {
+            var status = new NativeEngineStatus(
+                true, "hook.dll", true, 7777, NativeGraphicsApi.DirectX12, 40.0, 25.0, true,
+                StabilityTelemetry: new FrameStabilitySnapshot((ulong)i * 40, 18.0, 18.0, 42.0, 23.0, (uint)i * 2, (uint)i * 5, 28.0, 5.2));
+            guard.ProcessTick(status, t.AddSeconds(i));
+        }
 
         string unredactedHtml = guard.BuildDiagnosticReportHtml(redactBackgroundProcess: false);
         string redactedHtml = guard.BuildDiagnosticReportHtml(redactBackgroundProcess: true);
         string redactedMd = guard.BuildDiagnosticReportMarkdown(redactBackgroundProcess: true);
+        string redactedTxt = guard.BuildDiagnosticReportText(redactBackgroundProcess: true);
+        string redactedSummary = guard.BuildDiagnosticSummaryText(redactBackgroundProcess: true);
 
+        Assert.Equal(StabilityVerdict.BackgroundInterference, guard.CurrentDiagnosis!.Verdict);
         Assert.Contains("PrivateWorkApp.exe", unredactedHtml);
-        Assert.DoesNotContain("PrivateWorkApp.exe", redactedHtml);
-        Assert.Contains("[Redacted]", redactedHtml);
-        Assert.DoesNotContain("PrivateWorkApp.exe", redactedMd);
-        Assert.Contains("[Redacted]", redactedMd);
+
+        foreach (string export in new[] { redactedHtml, redactedMd, redactedTxt, redactedSummary })
+        {
+            Assert.DoesNotContain("PrivateWorkApp.exe", export, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("[Redacted]", export);
+            Assert.DoesNotContain(@"C:\Users\Alice\Games\Secret\game.exe", export, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("local-endpoint-guid-1234", export, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(Environment.MachineName, export, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("v1.6.0", export);
+            Assert.Contains("DirectX12", export);
+            Assert.Contains("40 FPS (Balanced40)", export);
+            Assert.Contains("VRR", export);
+            Assert.Contains("ForceOn", export);
+        }
+
+        Assert.Contains("<details><summary>Technical Details</summary>", redactedHtml);
+    }
+
+    [Fact]
+    public void StabilityGuardService_DistinguishesAllDiagnosticAttachStates()
+    {
+        var display = new FakeDisplay();
+        var engine = new FakeEngine();
+        var watcher = new FakeWatcher();
+        var config = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, new NoOpVrrProvider(), config);
+        using var guard = new StabilityGuardService(
+            orchestrator,
+            engine,
+            display,
+            new StubSystemTelemetryProvider { NextSample = Sys() },
+            sampleSynchronously: true,
+            cadenceVersion: "v1.6.0");
+
+        // 1. IdleNoSession
+        Assert.Equal(DiagnosticAttachState.IdleNoSession, guard.CurrentAttachState);
+        Assert.Contains("Idle (No Session)", guard.BuildDiagnosticSummaryText());
+
+        // 2. BlockedExecutable
+        Assert.False(orchestrator.ActivateProfile(new GameProfile { ExeName = "explorer.exe", DisplayName = "Explorer" }, isManual: true));
+        Assert.Equal(DiagnosticAttachState.BlockedExecutable, guard.CurrentAttachState);
+        Assert.Contains("Blocked Executable", guard.BuildDiagnosticReportMarkdown());
+
+        // 3. AttachFailed
+        var failEngine = new AlwaysFailAttachEngine();
+        using var failOrch = new SessionOrchestrator(display, failEngine, watcher, new NoOpVrrProvider(), config);
+        using var failGuard = new StabilityGuardService(failOrch, failEngine, display, new StubSystemTelemetryProvider(), sampleSynchronously: true, cadenceVersion: "v1.6.0");
+        Assert.False(failOrch.ActivateProfile(new GameProfile { ExeName = "game.exe", DisplayName = "Game", TargetFpsMode = TargetFpsMode.Balanced40 }, isManual: true));
+        Assert.Equal(DiagnosticAttachState.AttachFailed, failGuard.CurrentAttachState);
+        Assert.Contains("Attach Failed", failGuard.BuildDiagnosticReportText());
+        Assert.DoesNotContain(@"C:\Users\Alice", failGuard.BuildDiagnosticReportText());
+
+        // 4. HookLoadedNoTelemetry
+        Assert.True(orchestrator.ActivateProfile(new GameProfile { ExeName = "game.exe", DisplayName = "Game", TargetFpsMode = TargetFpsMode.Balanced40 }, isManual: true));
+        DateTimeOffset t = new(2026, 12, 21, 9, 0, 0, TimeSpan.Zero);
+        guard.ProcessTick(new NativeEngineStatus(true, "hook.dll", true, 7777, NativeGraphicsApi.Unknown, 0, 0, false), t);
+        Assert.Equal(DiagnosticAttachState.HookLoadedNoTelemetry, guard.CurrentAttachState);
+        Assert.Contains("Hook Loaded (No Telemetry Yet)", guard.BuildDiagnosticSummaryText());
+
+        // 5. GraphicsApiUnrecognized
+        guard.ProcessTick(new NativeEngineStatus(
+            true, "hook.dll", true, 7777, NativeGraphicsApi.Unknown, 40.0, 25.0, true,
+            StabilityTelemetry: new FrameStabilitySnapshot(40, 14.0, 14.0, 25.0, 40.0, 0, 0, 44.0, 0.2)), t.AddSeconds(1));
+        Assert.Equal(DiagnosticAttachState.GraphicsApiUnrecognized, guard.CurrentAttachState);
+        Assert.Contains("Unrecognized Graphics API", guard.BuildDiagnosticReportHtml());
+
+        // 6. ActiveTelemetry
+        guard.ProcessTick(new NativeEngineStatus(
+            true, "hook.dll", true, 7777, NativeGraphicsApi.Vulkan, 40.0, 25.0, true,
+            StabilityTelemetry: new FrameStabilitySnapshot(80, 14.0, 14.0, 25.0, 40.0, 0, 0, 44.0, 0.2)), t.AddSeconds(2));
+        Assert.Equal(DiagnosticAttachState.ActiveTelemetry, guard.CurrentAttachState);
+        Assert.Contains("Active (Receiving Telemetry)", guard.BuildDiagnosticSummaryText());
+
+        // 7. SessionEnded (retains metadata)
+        orchestrator.Deactivate();
+        guard.ProcessTick(new NativeEngineStatus(true, "hook.dll", true, 0, NativeGraphicsApi.Unknown, 0, 0, false), t.AddSeconds(3));
+        Assert.Equal(DiagnosticAttachState.SessionEnded, guard.CurrentAttachState);
+        Assert.NotNull(guard.LastSessionSummary?.Metadata);
+        Assert.Contains("v1.6.0", guard.BuildDiagnosticSummaryText());
+        Assert.Contains("Vulkan", guard.BuildDiagnosticSummaryText());
+    }
+
+    private sealed class AlwaysFailAttachEngine : INativeEngineService
+    {
+        public bool IsProtectedExecutable(string? exeName) => NativeEngineService.CheckProtectedExecutable(exeName);
+        public NativeEngineStatus GetStatus() => new(true, "hook.dll", true, 0, NativeGraphicsApi.Unknown, 0, 0, false);
+        public NativeAttachResult AttachAndConfigure(string exeName, RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, string? expectedExePath = null, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default, OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC) =>
+            new(false, 0, @"Failed loading C:\Users\Alice\App\hook.dll");
+        public bool UpdateActiveConfig(RationalFps targetFps, NativePacingMode pacingMode, NativeFeatureFlags flags, uint targetSyncInterval = 0, OverlayChordPreset overlayChordPreset = OverlayChordPreset.Default, OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC) => false;
+        public bool UpdateStabilityStatus(StabilityVerdict verdict, StabilityOptimizationFlags flags, uint recommendedFps, string? culpritProcessName) => false;
+        public void ClearActiveConfig() { }
+        public void Dispose() { }
     }
 }

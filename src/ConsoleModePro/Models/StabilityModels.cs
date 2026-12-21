@@ -73,6 +73,29 @@ public sealed record ProcessOptimizationResult(
     StabilityOptimizationFlags Flags,
     string Summary);
 
+public enum DiagnosticAttachState
+{
+    IdleNoSession,
+    BlockedExecutable,
+    AttachFailed,
+    HookLoadedNoTelemetry,
+    GraphicsApiUnrecognized,
+    ActiveTelemetry,
+    SessionEnded
+}
+
+public sealed record SessionDiagnosticMetadata(
+    string CadenceVersion,
+    DiagnosticAttachState AttachState,
+    string AttachStateDetail,
+    string TargetFpsLabel,
+    SyncStrategy SyncStrategy,
+    string TargetDisplayLabel,
+    bool VrrRequested,
+    bool VrrSupported,
+    ProfileHdrMode HdrMode,
+    bool AudioSwitchRequested);
+
 public sealed record SessionHealthSummary(
     string GameDisplayName,
     string ExeName,
@@ -86,7 +109,8 @@ public sealed record SessionHealthSummary(
     StabilityVerdict DominantVerdict,
     string SummaryText,
     string RecommendationText,
-    StabilityOptimizationFlags AppliedOptimizations)
+    StabilityOptimizationFlags AppliedOptimizations,
+    SessionDiagnosticMetadata? Metadata = null)
 {
     public TimeSpan Duration => EndedAtUtc >= StartedAtUtc ? EndedAtUtc - StartedAtUtc : TimeSpan.Zero;
 }
