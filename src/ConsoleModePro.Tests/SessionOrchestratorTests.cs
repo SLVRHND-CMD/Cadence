@@ -528,7 +528,7 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(SessionState.Idle, orchestrator.State);
         Assert.Single(engine.AttachCalls);
         Assert.Equal(1, engine.ClearCalls);
-        Assert.Empty(display.SetRefreshCalls);
+        Assert.Equal([120, 144], display.SetRefreshCalls);
         Assert.Null(store.Recovery);
     }
 
