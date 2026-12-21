@@ -656,4 +656,187 @@ public sealed class ControlCenterTests
         public bool TrySetVrrEnabled(bool value) => false;
         public void Dispose() { }
     }
+
+    private sealed class MultiDisplayFake : IDisplayService
+    {
+        public DisplayCapabilities PrimaryCaps { get; set; } = new()
+        {
+            DeviceName = @"\\.\DISPLAY1",
+            Width = 1920,
+            Height = 1080,
+            CurrentRefreshRateHz = 60,
+            SupportedRefreshRatesHz = [60]
+        };
+        public List<DisplayInfo> Displays { get; set; } = [];
+        public Dictionary<string, DisplayCapabilities> CapsByDevice { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, bool?> HdrByDevice { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public DisplayCapabilities GetPrimaryDisplayCapabilities() => PrimaryCaps;
+        public bool SetRefreshRate(int refreshRateHz) => true;
+        public IReadOnlyList<DisplayInfo> GetAvailableDisplays() => Displays;
+        public DisplayCapabilities GetDisplayCapabilities(string? deviceName) =>
+            !string.IsNullOrWhiteSpace(deviceName) && CapsByDevice.TryGetValue(deviceName, out DisplayCapabilities? caps)
+                ? caps
+                : PrimaryCaps;
+        public bool? GetHdrEnabled(string? deviceName) =>
+            !string.IsNullOrWhiteSpace(deviceName) && HdrByDevice.TryGetValue(deviceName, out bool? enabled)
+                ? enabled
+                : null;
+    }
+
+    private sealed class FakeAudioEndpoints(IReadOnlyList<AudioEndpointInfo> devices) : IAudioEndpointService
+    {
+        public IReadOnlyList<AudioEndpointInfo> GetOutputDevices() => devices;
+        public string? GetDefaultOutputDeviceId() => devices.FirstOrDefault(d => d.IsDefault)?.Id;
+        public bool SetDefaultOutputDevice(string deviceId) => true;
+    }
+
+    [Fact]
+    public void Preflight_TargetDisplayConnected_EvaluatesTargetDisplayCapabilities()
+    {
+        var display = new MultiDisplayFake
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 60, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "Living Room OLED", false, 3840, 2160, 120, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities
+        {
+            DeviceName = @"\\.\DISPLAY2",
+            Width = 3840,
+            Height = 2160,
+            CurrentRefreshRateHz = 120,
+            SupportedRefreshRatesHz = [60, 120]
+        };
+
+        var checker = new PrerequisiteChecker(
+            new FakeEngine(),
+            display,
+            new FakeVrr(),
+            new FakeLauncher(),
+            fileExists: _ => true,
+            isElevated: () => true,
+            driversDllPath: "drivers.dll");
+
+        GameProfile profile = Profile();
+        profile.TargetDisplayDeviceName = @"\\.\DISPLAY2";
+        profile.TargetFpsMode = TargetFpsMode.Balanced40;
+        profile.SyncStrategy = SyncStrategy.FixedIntegerRefresh;
+
+        PrerequisiteReport report = checker.Run(profile);
+
+        Assert.True(report.IsReady);
+        PrerequisiteCheck targetCheck = Find(report, "Target Display");
+        Assert.Equal(PrerequisiteStatus.Pass, targetCheck.Status);
+        Assert.Contains("Living Room OLED", targetCheck.Detail);
+        Assert.Equal(PrerequisiteStatus.Pass, Find(report, "Game Profile").Status);
+        Assert.Equal(PrerequisiteStatus.Pass, Find(report, "Anti-Cheat Caution").Status);
+    }
+
+    [Fact]
+    public void Preflight_TargetDisplayDisconnected_WarnsAndFallsBackToPrimary()
+    {
+        var display = new MultiDisplayFake
+        {
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 60, false, false)
+            ]
+        };
+
+        var checker = new PrerequisiteChecker(
+            new FakeEngine(),
+            display,
+            new FakeVrr(),
+            new FakeLauncher(),
+            fileExists: _ => true,
+            isElevated: () => true,
+            driversDllPath: "drivers.dll");
+
+        GameProfile profile = Profile();
+        profile.TargetDisplayDeviceName = @"\\.\DISPLAY9";
+        profile.TargetFpsMode = TargetFpsMode.Performance60;
+
+        PrerequisiteReport report = checker.Run(profile);
+
+        PrerequisiteCheck targetCheck = Find(report, "Target Display");
+        Assert.Equal(PrerequisiteStatus.Warn, targetCheck.Status);
+        Assert.Contains("disconnected", targetCheck.Detail);
+    }
+
+    [Fact]
+    public void Preflight_HdrModeOnSdrVsHdrDisplay_DistinguishesNotSupportedFromOff()
+    {
+        var sdrDisplay = new MultiDisplayFake();
+        sdrDisplay.HdrByDevice[@"\\.\DISPLAY1"] = null;
+        var sdrChecker = new PrerequisiteChecker(
+            new FakeEngine(),
+            sdrDisplay,
+            new FakeVrr(),
+            new FakeLauncher(),
+            fileExists: _ => true,
+            isElevated: () => true,
+            driversDllPath: "drivers.dll");
+
+        GameProfile profile = Profile();
+        profile.HdrMode = ProfileHdrMode.ForceOn;
+        PrerequisiteReport sdrReport = sdrChecker.Run(profile);
+        PrerequisiteCheck sdrCheck = Find(sdrReport, "Windows HDR");
+        Assert.Equal(PrerequisiteStatus.Warn, sdrCheck.Status);
+        Assert.Contains("SDR", sdrCheck.Detail);
+        Assert.Contains("skipped", sdrCheck.Detail);
+
+        var hdrDisplay = new MultiDisplayFake();
+        hdrDisplay.HdrByDevice[@"\\.\DISPLAY1"] = false;
+        var hdrChecker = new PrerequisiteChecker(
+            new FakeEngine(),
+            hdrDisplay,
+            new FakeVrr(),
+            new FakeLauncher(),
+            fileExists: _ => true,
+            isElevated: () => true,
+            driversDllPath: "drivers.dll");
+
+        PrerequisiteReport hdrReport = hdrChecker.Run(profile);
+        PrerequisiteCheck hdrCheck = Find(hdrReport, "Windows HDR");
+        Assert.Equal(PrerequisiteStatus.Pass, hdrCheck.Status);
+        Assert.Contains("HDR supported", hdrCheck.Detail);
+        Assert.Contains("Off", hdrCheck.Detail);
+    }
+
+    [Fact]
+    public void Preflight_TargetAudioAvailableVsMissing_ReportsStatus()
+    {
+        var audio = new FakeAudioEndpoints(
+        [
+            new AudioEndpointInfo("audio-desk", "Desk Headset", true),
+            new AudioEndpointInfo("audio-tv", "TV HDMI Audio", false)
+        ]);
+        var checker = new PrerequisiteChecker(
+            new FakeEngine(),
+            new FakeDisplay(),
+            new FakeVrr(),
+            new FakeLauncher(),
+            fileExists: _ => true,
+            isElevated: () => true,
+            driversDllPath: "drivers.dll",
+            audioService: audio);
+
+        GameProfile availableProfile = Profile();
+        availableProfile.TargetAudioDeviceId = "audio-tv";
+        PrerequisiteReport availableReport = checker.Run(availableProfile);
+        PrerequisiteCheck okCheck = Find(availableReport, "Audio Output");
+        Assert.Equal(PrerequisiteStatus.Pass, okCheck.Status);
+        Assert.Contains("TV HDMI Audio", okCheck.Detail);
+        Assert.Equal(PrerequisiteStatus.Pass, Find(availableReport, "Anti-Cheat Caution").Status);
+
+        GameProfile missingProfile = Profile();
+        missingProfile.TargetAudioDeviceId = "audio-missing";
+        PrerequisiteReport missingReport = checker.Run(missingProfile);
+        PrerequisiteCheck warnCheck = Find(missingReport, "Audio Output");
+        Assert.Equal(PrerequisiteStatus.Warn, warnCheck.Status);
+        Assert.Contains("unavailable", warnCheck.Detail);
+    }
 }

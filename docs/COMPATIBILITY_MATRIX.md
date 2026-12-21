@@ -1,0 +1,80 @@
+# Cadence Hardware Compatibility Matrix
+
+This document is the repeatable **manual validation protocol and results template** for testing **Cadence** on physical Windows x64 hardware.
+
+> **Testing Rule:** Automated unit tests in CI mock hardware and process boundaries (`IDisplayService`, `INativeEngineService`, `IProcessWatcher`, `IVrrProvider`, `IConfigStore`). Never rely solely on green CI builds as proof of smooth frame pacing or driver recovery on a real GPU/monitor combination — record physical observations below before major native changes.
+
+---
+
+## Test Environment Template
+
+Copy this block for each test rig:
+
+| Field | Value |
+| :--- | :--- |
+| **Date** | `YYYY-MM-DD` |
+| **Cadence Version / Commit** | `v1.4.0` / `<commit>` |
+| **Windows Version / Build** | e.g., Windows 11 24H2 (`26100.xxxx`) |
+| **CPU** | e.g., Ryzen 7 7800X3D / Core i7-13700K |
+| **GPU & Driver Version** | e.g., RX 7800 XT (Adrenalin xx.x.x) / RTX 4070 (Game Ready xxx.xx) |
+| **Display(s) & VRR Range** | e.g., OLED TV 4K 120 Hz (HDMI 2.1, 40–120 Hz VRR) |
+| **Audio Output(s)** | e.g., Desk Headset + TV HDMI eARC |
+| **Controller** | e.g., Xbox Wireless / DualSense (XInput bridge) |
+
+---
+
+## Validation Checklist
+
+### 1. GPU Vendors & Hardware VRR
+- [ ] **AMD (FreeSync / ADLX):** Detects VRR state accurately; toggles On/Off per profile; restores original state on exit.
+- [ ] **NVIDIA (G-Sync / NVAPI):** Detects VRR state accurately; toggles On/Off per profile; restores original state on exit.
+- [ ] **Intel:** Confirm Compatibility Check clearly reports VRR control as unavailable (IGCL VRR is not yet implemented) and falls back safely to Fixed-Hz pacing without errors.
+
+### 2. Graphics APIs
+- [ ] **DirectX 11:** Swapchain hook attaches, paces smoothly, resizes cleanly, and renders overlay (including optional **DX11 Flip Model** upgrade when launched from Cadence).
+- [ ] **DirectX 12:** Swapchain + command queue hook attaches, paces smoothly, and renders overlay without device-removed errors.
+- [ ] **Vulkan:** `vkQueuePresentKHR` hook attaches, paces smoothly, handles resize/Alt-Tab, and renders overlay.
+- [ ] **OpenGL:** `wglSwapBuffers` hook attaches, paces smoothly, and renders overlay without DXGI-interop double-pacing.
+
+### 3. Frame Pacing & Refresh Rates
+Test representative combinations supported by your display:
+
+| Refresh Rate | Targets to Test | Fixed-Hz (`SyncInterval`) | VRR (LFC Ceiling + VRR-Safe Cap) |
+| :--- | :--- | :--- | :--- |
+| **60 Hz** | 30, 60 FPS | Even 2:1 / 1:1 cadence | Inside VRR range, no tearing spikes |
+| **120 Hz** | 30, 40, 45*, 60 FPS | Even 4:1 / 3:1 / 2:1 (*Custom VRR) | 120 Hz ceiling for sub-48 FPS |
+| **144 Hz** | 30, 40, 45, 60, Custom | Best integer divisor / fallback | LFC behavior & frametime graph |
+| **165 Hz** | 30, 40, 45, 60, Custom | Best integer divisor / fallback | Smoothness & jitter < 1 ms |
+| **240 Hz** | 30, 40, 60, Custom | Even 8:1 / 6:1 / 4:1 cadence | Headroom & low-latency feel |
+
+### 4. Display Modes, Overlay & Coexistence
+- [ ] **Borderless Fullscreen:** Overlay renders cleanly; smooth pacing; clean Alt-Tab return.
+- [ ] **Exclusive Fullscreen:** Clean resize/mode transitions; no flicker loop on focus loss/regain.
+- [ ] **`Alt + C` Quick Menu:** Opens and closes reliably without colliding with **OptiScaler's `Insert` menu**.
+- [ ] **`Alt + O` HUD Toggle:** Toggles Compact Bar / Frame-Time Graph / Hidden without interrupting input.
+- [ ] **Controller Chords:** All 5 chord presets work as configured; Xbox and PlayStation (DualSense) glyphs update live.
+- [ ] **Auto-Apply on Launch:** Game launched outside Cadence (Steam/Epic/GOG/Xbox/Playnite) auto-attaches reliably, including games with splash/stub handoffs or OptiScaler `dxgi.dll`.
+
+### 5. Couch PC & Crash-Safe Recovery
+- [ ] **Target Display + Primary Switch:** Switches to target TV/monitor on launch and restores original primary display on exit.
+- [ ] **HDR Auto-Toggle:** `Force On` / `Force Off` applies on HDR display; safely skipped (with Compatibility Check warning) on SDR display.
+- [ ] **Audio Endpoint Switch:** Default Windows output switches on launch and restores original endpoint on exit.
+- [ ] **Launch Failure / Cancel / Attach Failure:** Staged display, HDR, audio, and VRR roll back in reverse order (even when *Restore refresh rate on exit* is disabled).
+- [ ] **Game Crash / App Crash:** Re-opening Cadence restores all state from `%AppData%\ConsoleModePro\recovery.json`.
+- [ ] **Sleep / Resume:** Display refresh rate and session recover cleanly without false reboot skips.
+- [ ] **Unexpected Reboot:** Persistent **Audio**, **HDR**, and **VRR** restore; transient refresh-rate and primary-display switches are skipped safely.
+- [ ] **Display Disconnect:** Disconnected target display triggers Compatibility Check warning and safe fallback to primary display.
+
+### 6. Optional AMD FSR 4 & OptiScaler Management
+- [ ] **Download & SHA-256 Verify:** Downloads from upstream GitHub release into `%AppData%\ConsoleModePro\Upscalers\` and verifies checksums.
+- [ ] **Apply & Backup:** Creates `.cmpro.orig` backups; blocks install if anti-cheat files are present.
+- [ ] **Verify & Repair Files:** Flags overwritten/missing DLLs after a game update and repairs while preserving user `OptiScaler.ini` edits.
+- [ ] **Restore Original Files:** Cleanly returns the game folder to its exact pre-install state.
+
+---
+
+## Results Log
+
+| Date | Rig | Game | API | Profile (FPS / Sync) | Result (`PASS`/`WARN`/`FAIL`) | Notes / Report Link |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `YYYY-MM-DD` | *Example* | *Game Name* | DX12 | 40 FPS / VRR + HDR | `PASS` | Flat 25.0 ms graph; clean exit restore |

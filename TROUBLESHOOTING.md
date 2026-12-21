@@ -43,7 +43,7 @@ Because Cadence is a free open-source tool without a paid code-signing certifica
 1. Download **only** from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) along with `SHA256SUMS.txt`.
 2. Verify the ZIP checksum in PowerShell:
    ```powershell
-   Get-FileHash Cadence-v1.3.1-win-x64.zip -Algorithm SHA256
+   Get-FileHash Cadence-v1.4.0-win-x64.zip -Algorithm SHA256
    ```
    *(Replace the filename with the version you downloaded and compare against `SHA256SUMS.txt`.)*
 3. If the hash matches, click **More info → Run anyway** on the SmartScreen prompt and keep all extracted files together in a normal folder (avoid running directly from inside the `.zip`).

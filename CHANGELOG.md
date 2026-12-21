@@ -2,6 +2,20 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.4.0] - 2026-12-21
+
+*(Reliability, Compatibility & Documentation Polish — [Full release notes](./docs/release-notes/v1.4.0.md))*
+
+### Fixes & Reliability
+- **OptiScaler-Safe Overlay Hotkey (`Alt + C`):** Changed the in-game Quick Access Menu keyboard shortcut from `Alt + Insert` to `Alt + C` to avoid colliding with OptiScaler's `Insert` menu key.
+- **Reliable Auto-Apply & Launch Attachment:** Added bounded retries (with backoff) for transient early-launch attach failures, PID-handoff auto-apply from `Idle`, non-blinking staged retries during **Launch Game**, and explicit attach-failure logging in **Recent Activity**.
+
+### Compatibility Check & Documentation
+- **Upgraded Compatibility Check:** Added target-display awareness (with disconnected display fallback warning), HDR vs. SDR display distinction, target audio endpoint checks, and an explicit single-player/offline anti-cheat caution.
+- **Docs, Visuals & Test Matrix:** Updated `README.md` with Control Center, in-game overlay, and architecture visuals plus a Portable badge; synced `spec.md`, `CHANGELOG.md`, and `AGENTS.md`; added `TROUBLESHOOTING.md` and `docs/COMPATIBILITY_MATRIX.md`.
+
+---
+
 ## [v1.3.1] - 2026-12-21
 
 *(Patch release — [Full release notes](./docs/release-notes/v1.3.1.md))*

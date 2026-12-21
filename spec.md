@@ -69,8 +69,9 @@ Cadence/
 ├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + C++ unit tests
 ├── TROUBLESHOOTING.md                   # User-facing troubleshooting & recovery guide
 ├── docs/
+│   ├── COMPATIBILITY_MATRIX.md          # Manual physical-hardware validation protocol & results log
 │   ├── media/                           # README visual mockups & architecture diagram
-│   └── release-notes/                   # Detailed GitHub release notes (v1.1.0 – v1.3.1)
+│   └── release-notes/                   # Detailed GitHub release notes (v1.1.0 – v1.4.0)
 ├── native/
 │   ├── ConsoleModePro.Hook/
 │   │   ├── include/consolemode/

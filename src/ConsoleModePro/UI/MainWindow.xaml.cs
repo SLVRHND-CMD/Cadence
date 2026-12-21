@@ -145,7 +145,7 @@ public partial class MainWindow : Window
         {
             _gamepadService.ActionTriggered += OnGamepadActionTriggered;
         }
-        _preflight = new PrerequisiteChecker(_nativeEngine, _displayService, _vrrProvider, _gameLauncher);
+        _preflight = new PrerequisiteChecker(_nativeEngine, _displayService, _vrrProvider, _gameLauncher, audioService: _audioService);
 
         _config = _configStore.LoadConfig();
         ProfilesListBox.ItemsSource = _profileItems;
