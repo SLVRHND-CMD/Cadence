@@ -80,6 +80,17 @@ public partial class App : Application
         _nativeEngine = new NativeEngineService(_logger);
         _vrrProvider = new NativeVrrProvider(_logger);
         IStartupService startupService = new StartupService(_logger);
+        try
+        {
+            if (startupService.IsStartWithWindowsEnabled())
+            {
+                startupService.SetStartWithWindows(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Startup", $"Failed to refresh startup entry path: {ex.Message}");
+        }
         _processWatcher = new ProcessWatcher(_logger);
         _processOptimizer = new WindowsProcessOptimizer(_logger);
         _telemetryProvider = new WindowsSystemTelemetryProvider(_logger);

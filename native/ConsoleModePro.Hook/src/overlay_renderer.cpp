@@ -1,6 +1,7 @@
 #include "overlay_renderer.h"
 #include "dxgi_hook.h"
 #include "hook_runtime.h"
+#include "xinput_hook.h"
 
 #include <windows.h>
 #include <d3d11.h>
@@ -113,11 +114,24 @@ HWND g_hwnd = nullptr;
 std::atomic<WNDPROC> g_orig_wndproc{nullptr};
 std::atomic<bool> g_wndproc_is_unicode{true};
 
-// Lock-free flags read by HookedWndProc
+// Lock-free flags read by HookedWndProc and xinput_hook
 std::atomic<bool> g_menu_open_atomic{false};
+std::atomic<uint64_t> g_input_block_grace_until_ms{0};
 std::atomic<bool> g_close_requested_atomic{false};
 std::atomic<bool> g_want_capture_mouse{false};
 std::atomic<bool> g_want_capture_keyboard{false};
+
+void SetMenuOpenAtomic(bool open) {
+    const bool prev = g_menu_open_atomic.exchange(open, std::memory_order_acq_rel);
+    if (!prev && open) {
+        // Ensure any secondary XInput DLL loaded late by the game is hooked as soon as menu opens.
+        xinput_hook::TryInstall();
+    } else if (prev && !open) {
+        // Keep game input suppressed briefly after closing so button release (e.g. B/A)
+        // does not leak into the game on the same press.
+        g_input_block_grace_until_ms.store(GetTickCount64() + 200u, std::memory_order_release);
+    }
+}
 
 // Dynamic XInput loader
 HMODULE g_xinput_module = nullptr;
@@ -244,6 +258,8 @@ bool PollControllerChord() {
         return false;
     }
 
+    xinput_hook::ScopedOverlayXInputAllow xinput_allow;
+
     constexpr uint64_t kDisconnectedRetryMs = 2500u;
     static std::array<uint64_t, 4> next_retry_ms{ 0, 0, 0, 0 };
     const uint64_t now_ms = GetTickCount64();
@@ -336,6 +352,12 @@ bool PollHudToggleHotkey() {
 
 LRESULT CALLBACK HookedWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (g_menu_open_atomic.load(std::memory_order_relaxed)) {
+        if (msg == WM_INPUT) {
+            const bool is_unicode = g_wndproc_is_unicode.load(std::memory_order_relaxed);
+            return is_unicode
+                ? DefWindowProcW(hWnd, msg, wParam, lParam)
+                : DefWindowProcA(hWnd, msg, wParam, lParam);
+        }
         if (msg == WM_KEYDOWN && wParam == VK_ESCAPE) {
             g_close_requested_atomic.store(true, std::memory_order_relaxed);
             return 0;
@@ -670,7 +692,7 @@ void CleanupBackendLocked(bool remove_wndproc = false) {
     if (remove_wndproc) {
         RemoveWndProcIfInstalled();
     }
-    g_menu_open_atomic.store(false, std::memory_order_relaxed);
+    SetMenuOpenAtomic(false);
     g_want_capture_mouse.store(false, std::memory_order_relaxed);
     g_want_capture_keyboard.store(false, std::memory_order_relaxed);
 
@@ -1361,7 +1383,7 @@ bool PollOverlayInputAndCheckVisibility(OverlayState& state, bool& out_menu_open
     state.UpdateHudToggleInput(PollHudToggleHotkey());
 
     out_menu_open = state.IsMenuOpen();
-    g_menu_open_atomic.store(out_menu_open, std::memory_order_relaxed);
+    SetMenuOpenAtomic(out_menu_open);
 
     if (!out_menu_open && state.HudMode() == ipc::OverlayHudMode::Hidden) {
         g_want_capture_mouse.store(false, std::memory_order_relaxed);
@@ -1642,6 +1664,15 @@ bool EnsureVulkanReady(const VulkanOverlayFrameContext& ctx) {
 
 } // namespace
 
+bool ShouldBlockGameInput() {
+    if (g_menu_open_atomic.load(std::memory_order_acquire)) {
+        return true;
+    }
+
+    const uint64_t grace_until = g_input_block_grace_until_ms.load(std::memory_order_acquire);
+    return grace_until != 0u && GetTickCount64() < grace_until;
+}
+
 void OnBeforeResizeBuffers(IDXGISwapChain*) {
     std::lock_guard<std::mutex> lock(g_overlay_mutex);
     if (g_backend == BackendKind::Dx11) {
@@ -1671,7 +1702,7 @@ void RenderFrame(
     bool& out_config_changed) {
     out_config_changed = false;
     if (swap_chain == nullptr || !state.IsOverlayEnabled()) {
-        g_menu_open_atomic.store(false, std::memory_order_relaxed);
+        SetMenuOpenAtomic(false);
         return;
     }
 
@@ -1692,6 +1723,12 @@ void RenderFrame(
         return;
     }
 
+    if (g_backend == BackendKind::Dx12 &&
+        (g_dx12_device == nullptr || FAILED(g_dx12_device->GetDeviceRemovedReason()))) {
+        CleanupBackendLocked();
+        return;
+    }
+
     {
         std::lock_guard<std::mutex> ctx_lock(g_imgui_ctx_mutex);
         if (!g_imgui_ctx_ready) {
@@ -1704,7 +1741,10 @@ void RenderFrame(
             dxgi_hook::ScopedInternalDx12ExecuteGuard exec_guard;
             ImGui_ImplDX12_NewFrame();
         }
-        ImGui_ImplWin32_NewFrame();
+        {
+            xinput_hook::ScopedOverlayXInputAllow xinput_allow;
+            ImGui_ImplWin32_NewFrame();
+        }
 
         ImGuiIO& io = ImGui::GetIO();
         io.MouseDrawCursor = menu_open;
@@ -1713,7 +1753,7 @@ void RenderFrame(
         DrawOverlayUi(api, telemetry, active_flags, state, out_config_changed);
         ImGui::Render();
 
-        g_menu_open_atomic.store(state.IsMenuOpen(), std::memory_order_relaxed);
+        SetMenuOpenAtomic(state.IsMenuOpen());
         g_want_capture_mouse.store(state.IsMenuOpen() && io.WantCaptureMouse, std::memory_order_relaxed);
         g_want_capture_keyboard.store(state.IsMenuOpen() && io.WantCaptureKeyboard, std::memory_order_relaxed);
     }
@@ -1728,6 +1768,10 @@ void RenderFrame(
         if (prev_rtv != nullptr) prev_rtv->Release();
         if (prev_dsv != nullptr) prev_dsv->Release();
     } else if (g_backend == BackendKind::Dx12 && g_dx12_active_queue != nullptr) {
+        if (g_dx12_device == nullptr || FAILED(g_dx12_device->GetDeviceRemovedReason())) {
+            CleanupBackendLocked();
+            return;
+        }
         IDXGISwapChain3* swap_chain3 = nullptr;
         if (FAILED(swap_chain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&swap_chain3))) ||
             swap_chain3 == nullptr) {
@@ -1776,8 +1820,11 @@ void RenderFrame(
                 dxgi_hook::ScopedInternalDx12ExecuteGuard exec_guard;
                 g_dx12_active_queue->ExecuteCommandLists(1, cmd_lists);
             }
-            frame.fence_value = ++g_dx12_fence_last_value;
-            g_dx12_active_queue->Signal(g_dx12_fence, frame.fence_value);
+            const UINT64 next_fence = g_dx12_fence_last_value + 1;
+            if (SUCCEEDED(g_dx12_active_queue->Signal(g_dx12_fence, next_fence))) {
+                g_dx12_fence_last_value = next_fence;
+                frame.fence_value = next_fence;
+            }
         }
     }
 }
@@ -1804,7 +1851,7 @@ void RenderOpenGLFrame(
     bool& out_config_changed) {
     out_config_changed = false;
     if (hdc == nullptr || !state.IsOverlayEnabled()) {
-        g_menu_open_atomic.store(false, std::memory_order_relaxed);
+        SetMenuOpenAtomic(false);
         return;
     }
 
@@ -1831,7 +1878,10 @@ void RenderOpenGLFrame(
         }
 
         ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplWin32_NewFrame();
+        {
+            xinput_hook::ScopedOverlayXInputAllow xinput_allow;
+            ImGui_ImplWin32_NewFrame();
+        }
 
         ImGuiIO& io = ImGui::GetIO();
         io.MouseDrawCursor = menu_open;
@@ -1840,7 +1890,7 @@ void RenderOpenGLFrame(
         DrawOverlayUi(ipc::GraphicsApi::OpenGL, telemetry, active_flags, state, out_config_changed);
         ImGui::Render();
 
-        g_menu_open_atomic.store(state.IsMenuOpen(), std::memory_order_relaxed);
+        SetMenuOpenAtomic(state.IsMenuOpen());
         g_want_capture_mouse.store(state.IsMenuOpen() && io.WantCaptureMouse, std::memory_order_relaxed);
         g_want_capture_keyboard.store(state.IsMenuOpen() && io.WantCaptureKeyboard, std::memory_order_relaxed);
     }
@@ -1900,7 +1950,7 @@ VkSemaphore RenderVulkanFrame(
     bool& out_config_changed) {
     out_config_changed = false;
     if (!state.IsOverlayEnabled()) {
-        g_menu_open_atomic.store(false, std::memory_order_relaxed);
+        SetMenuOpenAtomic(false);
         return VK_NULL_HANDLE;
     }
 
@@ -1921,7 +1971,10 @@ VkSemaphore RenderVulkanFrame(
         }
 
         ImGui_ImplVulkan_NewFrame();
-        ImGui_ImplWin32_NewFrame();
+        {
+            xinput_hook::ScopedOverlayXInputAllow xinput_allow;
+            ImGui_ImplWin32_NewFrame();
+        }
 
         ImGuiIO& io = ImGui::GetIO();
         io.MouseDrawCursor = menu_open;
@@ -1930,7 +1983,7 @@ VkSemaphore RenderVulkanFrame(
         DrawOverlayUi(ipc::GraphicsApi::Vulkan, telemetry, active_flags, state, out_config_changed);
         ImGui::Render();
 
-        g_menu_open_atomic.store(state.IsMenuOpen(), std::memory_order_relaxed);
+        SetMenuOpenAtomic(state.IsMenuOpen());
         g_want_capture_mouse.store(state.IsMenuOpen() && io.WantCaptureMouse, std::memory_order_relaxed);
         g_want_capture_keyboard.store(state.IsMenuOpen() && io.WantCaptureKeyboard, std::memory_order_relaxed);
     }

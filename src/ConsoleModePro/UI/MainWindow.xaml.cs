@@ -840,8 +840,13 @@ public partial class MainWindow : Window
         Fsr4GpuTierCombo.SelectedIndex = Math.Clamp((int)_config.Global.PreferredFsr4GpuTier, 0, 3);
         SelectComboByTag(ControllerGlyphsCombo, _config.Global.ControllerGlyphs.ToString());
         SelectComboByTag(OverlayKeyboardHotkeyCombo, _config.Global.OverlayKeyboardHotkey.ToString());
+        if (AdvancedModeToggle is not null)
+        {
+            AdvancedModeToggle.IsChecked = _config.Global.AdvancedUiMode;
+        }
         _suppressUiEvents = false;
         RefreshControllerHintAndChordOptions();
+        ApplyUiComplexityMode();
         LoadLibraryStatusUi();
     }
 
@@ -1108,8 +1113,83 @@ public partial class MainWindow : Window
 
         _suppressUiEvents = false;
         UpdateUpscalerCardVisibility(profile);
+        ApplyUiComplexityMode();
         RefreshUpscalerInspection();
         RefreshStabilityGuardUi();
+    }
+
+    private (bool ShowAmd, bool ShowNvidia) GetUpscalerControlVisibility(GameProfile? profile)
+    {
+        GpuVrrVendor vendor = GpuVendorDetector.DetectPrimaryVendor(
+            _vrrProvider,
+            () => _upscalerManager.InspectGame(new GameProfile()).AmdDriverFsr4Detected);
+
+        bool showAll = _config.Global.ShowAmdUpscalerTools;
+        bool hasAmdProfile = profile is not null && profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None;
+        bool hasNvidiaProfile = profile is not null && profile.EnableDlssSwap;
+
+        bool showAmd = showAll || vendor == GpuVrrVendor.Amd || hasAmdProfile;
+        bool showNvidia = showAll || vendor == GpuVrrVendor.Nvidia || hasNvidiaProfile;
+        return (showAmd, showNvidia);
+    }
+
+    private string GetDownloadUpscalersButtonLabel(GameProfile? profile)
+    {
+        (bool showAmd, bool showNvidia) = GetUpscalerControlVisibility(profile);
+        if (showAmd && showNvidia)
+        {
+            return "⬇ Download OptiScaler, FSR 4 & DLSS";
+        }
+        if (showNvidia)
+        {
+            return "⬇ Download OptiScaler & NVIDIA DLSS";
+        }
+        return "⬇ Download OptiScaler & FSR 4 Files";
+    }
+
+    private void ApplyUiComplexityMode()
+    {
+        bool advanced = _config.Global.AdvancedUiMode;
+        Visibility advVis = advanced ? Visibility.Visible : Visibility.Collapsed;
+
+        if (StabilityExpander is not null)
+        {
+            StabilityExpander.Visibility = advVis;
+        }
+        if (AdvancedExpander is not null)
+        {
+            AdvancedExpander.Visibility = advVis;
+        }
+        if (SwitchToAdvancedHintButton is not null)
+        {
+            SwitchToAdvancedHintButton.Visibility = advanced ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (AdvancedModeToggle is not null && AdvancedModeToggle.IsChecked != advanced)
+        {
+            bool prev = _suppressUiEvents;
+            _suppressUiEvents = true;
+            AdvancedModeToggle.IsChecked = advanced;
+            _suppressUiEvents = prev;
+        }
+    }
+
+    private void AdvancedModeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents)
+        {
+            return;
+        }
+
+        _config.Global.AdvancedUiMode = AdvancedModeToggle.IsChecked == true;
+        _configStore.SaveConfig(_config);
+        ApplyUiComplexityMode();
+    }
+
+    private void SwitchToAdvancedHintButton_Click(object sender, RoutedEventArgs e)
+    {
+        _config.Global.AdvancedUiMode = true;
+        _configStore.SaveConfig(_config);
+        ApplyUiComplexityMode();
     }
 
     private void UpdateUpscalerCardVisibility(GameProfile? profile)
@@ -1119,15 +1199,50 @@ public partial class MainWindow : Window
             return;
         }
 
-        GpuVrrVendor vendor = GpuVendorDetector.DetectPrimaryVendor(
-            _vrrProvider,
-            () => _upscalerManager.InspectGame(new GameProfile()).AmdDriverFsr4Detected);
-
-        bool show = vendor is GpuVrrVendor.Amd or GpuVrrVendor.Nvidia ||
-                    _config.Global.ShowAmdUpscalerTools ||
-                    (profile is not null && (profile.EnableOptiScaler || profile.EnableDlssSwap || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None));
+        (bool showAmd, bool showNvidia) = GetUpscalerControlVisibility(profile);
+        bool show = showAmd ||
+                    showNvidia ||
+                    (profile is not null && profile.EnableOptiScaler);
 
         UpscalerExpander.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+
+        if (UpscalerExpanderTitleText is not null)
+        {
+            UpscalerExpanderTitleText.Text = (showAmd, showNvidia) switch
+            {
+                (true, true) => "Upscaler Boost — AMD FSR 4, NVIDIA DLSS & OptiScaler (Optional)",
+                (false, true) => "Upscaler Boost — NVIDIA DLSS & OptiScaler (Optional)",
+                (true, false) => "Upscaler Boost — AMD FSR 4 & OptiScaler (Optional)",
+                _ => "Upscaler Boost — OptiScaler (Optional)"
+            };
+        }
+
+        Visibility amdVis = showAmd ? Visibility.Visible : Visibility.Collapsed;
+        Visibility nvidiaVis = showNvidia ? Visibility.Visible : Visibility.Collapsed;
+
+        if (Fsr4GpuTierPanel is not null) Fsr4GpuTierPanel.Visibility = amdVis;
+        if (Fsr4ModePanel is not null) Fsr4ModePanel.Visibility = amdVis;
+        if (SetFsr4FolderButton is not null) SetFsr4FolderButton.Visibility = amdVis;
+        if (Fsr4LibraryText is not null) Fsr4LibraryText.Visibility = amdVis;
+        if (CustomFsr4Panel is not null)
+        {
+            CustomFsr4Panel.Visibility = (showAmd && profile?.Fsr4OverrideVariant == Fsr4OverrideVariant.CustomFile)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        if (EnableDlssSwapCheck is not null) EnableDlssSwapCheck.Visibility = nvidiaVis;
+        if (SetDlssFolderButton is not null) SetDlssFolderButton.Visibility = nvidiaVis;
+        if (DlssLibraryText is not null) DlssLibraryText.Visibility = nvidiaVis;
+        if (DlssPreviewBanner is not null && !showNvidia)
+        {
+            DlssPreviewBanner.Visibility = Visibility.Collapsed;
+        }
+
+        if (!_downloadInProgress && DownloadUpscalersButton is not null)
+        {
+            DownloadUpscalersButton.Content = GetDownloadUpscalersButtonLabel(profile);
+        }
     }
 
     private void ProfilesListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1768,7 +1883,8 @@ public partial class MainWindow : Window
                 installDir,
                 Environment.ProcessId,
                 restartMinimizedToTray: false,
-                out string launchError);
+                out string launchError,
+                targetVersionTag: _availableUpdate.LatestVersion);
 
             if (!started)
             {
@@ -2013,8 +2129,55 @@ public partial class MainWindow : Window
         }
     }
 
+    private void AutoDetectDefaultDlssDirectoryIfUnset()
+    {
+        if (!string.IsNullOrWhiteSpace(_config.Global.DlssLibraryDirectory) &&
+            System.IO.Directory.Exists(_config.Global.DlssLibraryDirectory))
+        {
+            return;
+        }
+
+        string baseDir = !string.IsNullOrWhiteSpace(_configStore.DataDirectory)
+            ? _configStore.DataDirectory
+            : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ConsoleModePro");
+
+        string upscalersRoot = System.IO.Path.Combine(baseDir, "Upscalers");
+        string[] candidates =
+        [
+            System.IO.Path.Combine(upscalersRoot, "DLSS"),
+            upscalersRoot
+        ];
+
+        foreach (string dir in candidates)
+        {
+            try
+            {
+                if (!System.IO.Directory.Exists(dir))
+                {
+                    continue;
+                }
+
+                bool hasAnyDlss = UpscalerManager.DlssDllNames.Any(name =>
+                    System.IO.File.Exists(System.IO.Path.Combine(dir, name)));
+                if (hasAnyDlss)
+                {
+                    _config.Global.DlssLibraryDirectory = dir;
+                    _configStore.SaveConfig(_config);
+                    _logger.Info("Upscaler", $"Auto-detected NVIDIA DLSS library folder at '{dir}'.");
+                    return;
+                }
+            }
+            catch
+            {
+                // Ignore inaccessible paths during best-effort detection.
+            }
+        }
+    }
+
     private void LoadLibraryStatusUi()
     {
+        AutoDetectDefaultDlssDirectoryIfUnset();
+
         OptiScalerLibraryText.Text = string.IsNullOrWhiteSpace(_config.Global.OptiScalerLibraryDirectory)
             ? "OptiScaler folder: Not set"
             : $"OptiScaler folder: {_config.Global.OptiScalerLibraryDirectory}";
@@ -2096,7 +2259,8 @@ public partial class MainWindow : Window
 
         UpscalerStatusText.Text = inspection.Summary;
         ApplyOptiScalerCompatBanner(inspection.OptiScalerCompatibility, inspection.OptiScalerGuidance);
-        ApplyDlssSwapPreview(dlssPreview, showWhenEmpty: current.EnableDlssSwap);
+        (_, bool showNvidia) = GetUpscalerControlVisibility(current);
+        ApplyDlssSwapPreview(showNvidia ? dlssPreview : null, showWhenEmpty: showNvidia && current.EnableDlssSwap);
 
         if (verify.HasManagedDeployment || verify.Health != UpscalerVerificationHealth.NotConfigured)
         {
@@ -2292,6 +2456,17 @@ public partial class MainWindow : Window
         _downloadCts = cts;
         CancellationToken ct = cts.Token;
 
+        (bool showAmd, bool showNvidia) = GetUpscalerControlVisibility(SelectedProfile);
+        bool downloadFsr4 = showAmd;
+        bool downloadDlss = showNvidia;
+        if (!downloadFsr4 && !downloadDlss)
+        {
+            downloadFsr4 = true;
+        }
+
+        int totalSteps = 1 + (downloadFsr4 ? 1 : 0) + (downloadDlss ? 1 : 0);
+        int currentStep = 1;
+
         DownloadUpscalersButton.Content = "Cancel Download";
         DownloadProgressBar.Value = 0;
         DownloadProgressBar.Visibility = Visibility.Visible;
@@ -2300,6 +2475,7 @@ public partial class MainWindow : Window
 
         UpscalerDownloadResult? optiResult = null;
         UpscalerDownloadResult? fsrResult = null;
+        UpscalerDownloadResult? dlssResult = null;
 
         try
         {
@@ -2307,11 +2483,14 @@ public partial class MainWindow : Window
                 ? _configStore.DataDirectory
                 : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ConsoleModePro");
 
+            double stepSlice = 100.0 / totalSteps;
+            int stepIndex = 0;
+
             var optiProgress = new Progress<UpscalerDownloadProgress>(p =>
             {
                 if (Dispatcher.HasShutdownStarted || !IsLoaded) return;
-                DownloadProgressBar.Value = Math.Clamp(p.Percent * 0.45, 0, 45);
-                DownloadStatusText.Text = $"[1/2 {p.Stage}] {p.Detail}";
+                DownloadProgressBar.Value = Math.Clamp(p.Percent * stepSlice / 100.0, 0, 100);
+                DownloadStatusText.Text = $"[1/{totalSteps} {p.Stage}] {p.Detail}";
             });
 
             optiResult = await _upscalerDownloader.DownloadOptiScalerAsync(baseDir, optiProgress, ct);
@@ -2330,13 +2509,17 @@ public partial class MainWindow : Window
                 _logger.Warn("Upscaler", optiResult.Message);
             }
 
-            if (!ct.IsCancellationRequested)
+            if (downloadFsr4 && !ct.IsCancellationRequested)
             {
+                stepIndex++;
+                currentStep++;
+                int capturedStep = currentStep;
+                double capturedOffset = stepIndex * stepSlice;
                 var fsrProgress = new Progress<UpscalerDownloadProgress>(p =>
                 {
                     if (Dispatcher.HasShutdownStarted || !IsLoaded) return;
-                    DownloadProgressBar.Value = Math.Clamp(50 + (p.Percent * 0.50), 50, 100);
-                    DownloadStatusText.Text = $"[2/2 {p.Stage}] {p.Detail}";
+                    DownloadProgressBar.Value = Math.Clamp(capturedOffset + (p.Percent * stepSlice / 100.0), 0, 100);
+                    DownloadStatusText.Text = $"[{capturedStep}/{totalSteps} {p.Stage}] {p.Detail}";
                 });
 
                 fsrResult = await _upscalerDownloader.DownloadFsr4OverridesAsync(
@@ -2361,21 +2544,71 @@ public partial class MainWindow : Window
                 }
             }
 
+            if (downloadDlss && !ct.IsCancellationRequested)
+            {
+                stepIndex++;
+                currentStep++;
+                int capturedStep = currentStep;
+                double capturedOffset = stepIndex * stepSlice;
+                var dlssProgress = new Progress<UpscalerDownloadProgress>(p =>
+                {
+                    if (Dispatcher.HasShutdownStarted || !IsLoaded) return;
+                    DownloadProgressBar.Value = Math.Clamp(capturedOffset + (p.Percent * stepSlice / 100.0), 0, 100);
+                    DownloadStatusText.Text = $"[{capturedStep}/{totalSteps} {p.Stage}] {p.Detail}";
+                });
+
+                dlssResult = await _upscalerDownloader.DownloadNvidiaDlssAsync(baseDir, dlssProgress, ct);
+                if (dlssResult.Succeeded)
+                {
+                    _config.Global.DlssLibraryDirectory = dlssResult.InstalledDirectory;
+                    _configStore.SaveConfig(_config);
+                    if (!Dispatcher.HasShutdownStarted && IsLoaded)
+                    {
+                        LoadLibraryStatusUi();
+                    }
+                    _logger.Info("Upscaler", $"Downloaded NVIDIA DLSS ({dlssResult.VersionTag}) from {dlssResult.SourceName}.");
+                }
+                else if (!ct.IsCancellationRequested)
+                {
+                    _logger.Warn("Upscaler", dlssResult.Message);
+                }
+            }
+
             if (!Dispatcher.HasShutdownStarted && IsLoaded)
             {
                 if (ct.IsCancellationRequested)
                 {
                     DownloadStatusText.Text = "Download canceled.";
                 }
-                else if (optiResult.Succeeded && fsrResult is { Succeeded: true })
-                {
-                    DownloadStatusText.Text = $"Ready! Downloaded {optiResult.VersionTag} ({optiResult.SourceName}) + FSR 4 overrides ({fsrResult.VersionTag}).";
-                }
                 else
                 {
-                    string summary = $"{optiResult.Message} {fsrResult?.Message}".Trim();
-                    DownloadStatusText.Text = summary;
-                    MessageBox.Show(this, summary, "FSR 4 & Upscaler Download", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    bool allOk = optiResult.Succeeded &&
+                                 (!downloadFsr4 || fsrResult is { Succeeded: true }) &&
+                                 (!downloadDlss || dlssResult is { Succeeded: true });
+
+                    if (allOk)
+                    {
+                        var parts = new List<string> { $"OptiScaler {optiResult.VersionTag} ({optiResult.SourceName})" };
+                        if (downloadFsr4 && fsrResult is not null)
+                        {
+                            parts.Add($"FSR 4 overrides ({fsrResult.VersionTag})");
+                        }
+                        if (downloadDlss && dlssResult is not null)
+                        {
+                            parts.Add($"NVIDIA DLSS ({dlssResult.VersionTag})");
+                        }
+                        DownloadStatusText.Text = $"Ready! Downloaded {string.Join(" + ", parts)}.";
+                    }
+                    else
+                    {
+                        var messages = new List<string>();
+                        if (!string.IsNullOrWhiteSpace(optiResult.Message)) messages.Add(optiResult.Message);
+                        if (downloadFsr4 && fsrResult is not null && !string.IsNullOrWhiteSpace(fsrResult.Message)) messages.Add(fsrResult.Message);
+                        if (downloadDlss && dlssResult is not null && !string.IsNullOrWhiteSpace(dlssResult.Message)) messages.Add(dlssResult.Message);
+                        string summary = string.Join(" ", messages).Trim();
+                        DownloadStatusText.Text = summary;
+                        MessageBox.Show(this, summary, "Upscaler Download", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
                 }
             }
         }
@@ -2392,7 +2625,7 @@ public partial class MainWindow : Window
             if (!Dispatcher.HasShutdownStarted && IsLoaded)
             {
                 DownloadStatusText.Text = $"Download error: {ex.Message}";
-                MessageBox.Show(this, ex.Message, "FSR 4 & Upscaler Download", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, ex.Message, "Upscaler Download", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         finally
@@ -2406,7 +2639,7 @@ public partial class MainWindow : Window
             if (!Dispatcher.HasShutdownStarted && IsLoaded)
             {
                 DownloadProgressBar.Visibility = Visibility.Collapsed;
-                DownloadUpscalersButton.Content = "⬇ Download OptiScaler & FSR 4 Files";
+                DownloadUpscalersButton.Content = GetDownloadUpscalersButtonLabel(SelectedProfile);
                 LoadLibraryStatusUi();
                 RefreshUpscalerInspection();
             }

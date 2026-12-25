@@ -297,11 +297,23 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock x:Name="SessionHeadlineText"
-                                   Text="Ready"
-                                   FontSize="14"
-                                   FontWeight="Bold"
-                                   Foreground="{StaticResource TextPrimaryBrush}" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="SessionHeadlineText"
+                                       Text="Ready"
+                                       FontSize="14"
+                                       FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <CheckBox x:Name="AdvancedModeToggle"
+                                      Content="Advanced Mode"
+                                      Style="{StaticResource ToggleSwitchStyle}"
+                                      AutomationProperties.Name="Toggle advanced settings mode"
+                                      FontSize="11.5"
+                                      Margin="14,0,0,0"
+                                      VerticalAlignment="Center"
+                                      ToolTip="Show Stability Guard diagnostics, sync options, hotkeys, Couch PC targeting, and app logs."
+                                      Click="AdvancedModeToggle_Click" />
+                        </StackPanel>
                         <TextBlock x:Name="SessionDetailText"
                                    Text="Select a game profile or add a game to get started."
                                    FontSize="12"
@@ -571,7 +583,8 @@
                                   IsExpanded="False"
                                   Visibility="Collapsed">
                             <Expander.Header>
-                                <TextBlock Text="Upscaler Boost — AMD FSR 4, NVIDIA DLSS &amp; OptiScaler (Optional)"
+                                <TextBlock x:Name="UpscalerExpanderTitleText"
+                                           Text="Upscaler Boost — AMD FSR 4, NVIDIA DLSS &amp; OptiScaler (Optional)"
                                            FontSize="14"
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}" />
@@ -581,7 +594,7 @@
                                            Style="{StaticResource MutedCaptionStyle}"
                                            Margin="0,0,0,10" />
 
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <StackPanel x:Name="Fsr4GpuTierPanel" Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Your AMD GPU:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="135" />
                                     <ComboBox x:Name="Fsr4GpuTierCombo" Width="280" SelectionChanged="Fsr4GpuTierCombo_SelectionChanged">
                                         <ComboBoxItem Content="RX 6000 (RDNA 2 — e.g. RX 6600)" Tag="Rx6000" />
@@ -695,7 +708,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <StackPanel x:Name="Fsr4ModePanel" Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="FSR 4 quality / speed mode:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="160" />
                                     <ComboBox x:Name="Fsr4OverrideCombo" Width="280" SelectionChanged="Fsr4OverrideCombo_SelectionChanged">
                                         <ComboBoxItem Content="None (Keep game's built-in upscaler)" Tag="None" />
@@ -715,8 +728,8 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <Button Content="Set OptiScaler Folder…" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="SetOptiScalerFolderButton_Click" />
-                                    <Button Content="Set FSR 4 Overrides Folder…" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="SetFsr4FolderButton_Click" />
-                                    <Button Content="Set DLSS Library Folder…" Style="{StaticResource BaseButtonStyle}" Click="SetDlssFolderButton_Click" />
+                                    <Button x:Name="SetFsr4FolderButton" Content="Set FSR 4 Overrides Folder…" Style="{StaticResource BaseButtonStyle}" Margin="0,0,8,0" Click="SetFsr4FolderButton_Click" />
+                                    <Button x:Name="SetDlssFolderButton" Content="Set DLSS Library Folder…" Style="{StaticResource BaseButtonStyle}" Click="SetDlssFolderButton_Click" />
                                 </StackPanel>
 
                                 <TextBlock x:Name="OptiScalerLibraryText"
@@ -973,6 +986,16 @@
                                 </Expander>
                             </StackPanel>
                         </Expander>
+
+                        <Button x:Name="SwitchToAdvancedHintButton"
+                                Content="Need sync, hotkeys, Couch PC, or diagnostics? Switch to Advanced Mode →"
+                                Style="{StaticResource BaseButtonStyle}"
+                                HorizontalAlignment="Center"
+                                FontSize="11.5"
+                                Padding="12,6"
+                                Margin="0,8,0,4"
+                                Foreground="{StaticResource TextSecondaryBrush}"
+                                Click="SwitchToAdvancedHintButton_Click" />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

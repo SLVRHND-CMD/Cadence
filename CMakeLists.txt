@@ -105,6 +105,7 @@ if(WIN32)
         native/ConsoleModePro.Hook/src/dxgi_hook.cpp
         native/ConsoleModePro.Hook/src/opengl_hook.cpp
         native/ConsoleModePro.Hook/src/vulkan_hook.cpp
+        native/ConsoleModePro.Hook/src/xinput_hook.cpp
         native/ConsoleModePro.Hook/src/overlay_renderer.cpp
         native/ConsoleModePro.Hook/version.rc
     )

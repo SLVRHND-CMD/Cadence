@@ -247,7 +247,7 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(new RationalFps(48, 1), engine.UpdateCalls[0].Fps);
         Assert.Equal(NativePacingMode.BusyWait, engine.UpdateCalls[0].Mode);
         Assert.Equal(
-            NativeFeatureFlags.ForceFlipModel | NativeFeatureFlags.EnableOverlay | NativeFeatureFlags.FlagGpuFencePacing,
+            NativeFeatureFlags.ForceFlipModel | NativeFeatureFlags.EnableOverlay,
             engine.UpdateCalls[0].Flags);
         Assert.Equal(SessionState.ActiveManual, orchestrator.State);
     }
@@ -1097,9 +1097,13 @@ public sealed class SessionOrchestratorTests
         Assert.Contains(120, display.SetRefreshCalls);
         Assert.Equal(0u, engine.LastAttachSyncInterval);
         Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagVrrMode));
-        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagGpuFencePacing));
+        Assert.False(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagGpuFencePacing));
         Assert.Equal(144, config.Recovery?.OriginalRefreshRateHz);
         Assert.Equal(120, config.Recovery?.AppliedRefreshRateHz);
+
+        profile.EnableGpuFencePacing = true;
+        Assert.True(orchestrator.UpdateActiveProfileIfMatching(profile));
+        Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagGpuFencePacing));
 
         orchestrator.Deactivate();
         Assert.Equal(144, display.SetRefreshCalls[^1]);

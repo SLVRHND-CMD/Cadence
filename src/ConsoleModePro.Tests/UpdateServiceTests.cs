@@ -254,4 +254,47 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Contains("catch {", script, StringComparison.Ordinal);
         Assert.Contains(cleanupRoot, script, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ResolveRenamedVersionedInstallDir_RenamesVersionedFoldersAndSkipsCustomOrSameVersion()
+    {
+        string parent = Path.Combine(_tempRoot, "apps");
+        string oldWithSuffix = Path.Combine(parent, "Cadence-v1.6.0-win-x64");
+        string expectedWithSuffix = Path.Combine(parent, "Cadence-v1.6.2-win-x64");
+        Assert.Equal(expectedWithSuffix, UpdateService.ResolveRenamedVersionedInstallDir(oldWithSuffix, "v1.6.2"));
+
+        string oldNoSuffix = Path.Combine(parent, "Cadence-v1.6.0");
+        string expectedNoSuffix = Path.Combine(parent, "Cadence-v1.6.2");
+        Assert.Equal(expectedNoSuffix, UpdateService.ResolveRenamedVersionedInstallDir(oldNoSuffix, "1.6.2"));
+
+        string customDir = Path.Combine(parent, "Cadence");
+        Assert.Null(UpdateService.ResolveRenamedVersionedInstallDir(customDir, "v1.6.2"));
+
+        string sameVersionDir = Path.Combine(parent, "Cadence-v1.6.2-win-x64");
+        Assert.Null(UpdateService.ResolveRenamedVersionedInstallDir(sameVersionDir, "v1.6.2"));
+    }
+
+    [Fact]
+    public void BuildUpdaterScript_IncludesSafeRenameBlockWhenRenamedInstallDirIsProvided()
+    {
+        string staging = Path.Combine(Path.GetTempPath(), "cadence-update-test", "payload");
+        string install = Path.Combine(_tempRoot, "Cadence-v1.6.0-win-x64");
+        string renamed = Path.Combine(_tempRoot, "Cadence-v1.6.2-win-x64");
+
+        string script = UpdateService.BuildUpdaterScript(
+            staging,
+            install + Path.DirectorySeparatorChar,
+            Path.Combine(install, "Cadence.exe"),
+            string.Empty,
+            1234,
+            cleanupRoot: null,
+            renamedInstallDir: renamed);
+
+        Assert.Contains($"$install = '{install}'", script, StringComparison.Ordinal);
+        Assert.Contains("$renamedInstall =", script, StringComparison.Ordinal);
+        Assert.Contains(renamed, script, StringComparison.Ordinal);
+        Assert.Contains("Set-Location -LiteralPath ([System.IO.Path]::GetTempPath())", script, StringComparison.Ordinal);
+        Assert.Contains("Move-Item -LiteralPath $install -Destination $renamedInstall -Force", script, StringComparison.Ordinal);
+        Assert.Contains("Join-Path $renamedInstall 'Cadence.exe'", script, StringComparison.Ordinal);
+    }
 }

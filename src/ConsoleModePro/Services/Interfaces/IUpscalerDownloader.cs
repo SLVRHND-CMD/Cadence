@@ -14,4 +14,9 @@ public interface IUpscalerDownloader
         Fsr4GpuTier gpuTier,
         IProgress<UpscalerDownloadProgress>? progress = null,
         CancellationToken cancellationToken = default);
+
+    Task<UpscalerDownloadResult> DownloadNvidiaDlssAsync(
+        string baseDirectory,
+        IProgress<UpscalerDownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default);
 }

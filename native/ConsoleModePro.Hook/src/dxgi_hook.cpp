@@ -651,6 +651,11 @@ uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api,
 
         {
             ScopedInternalDx12ExecuteGuard exec_guard;
+            if (fence->GetCompletedValue() == UINT64_MAX) {
+                fence->Release();
+                queue->Release();
+                return 0;
+            }
             if (SUCCEEDED(queue->Signal(fence, signal_val))) {
                 {
                     std::lock_guard<std::mutex> lock(g_track_mutex);

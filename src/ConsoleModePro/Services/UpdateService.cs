@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ConsoleModePro.Services.Interfaces;
 
 namespace ConsoleModePro.Services;
@@ -332,18 +333,87 @@ public sealed class UpdateService : IUpdateService
         return Path.Combine(fullTemp, topFolder);
     }
 
+    private static readonly Regex VersionedInstallFolderRegex = new(
+        @"^Cadence-v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?(?<suffix>-win-x64)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static string? ResolveRenamedVersionedInstallDir(string installDir, string? targetVersionTag)
+    {
+        if (string.IsNullOrWhiteSpace(installDir) || string.IsNullOrWhiteSpace(targetVersionTag))
+        {
+            return null;
+        }
+
+        if (!TryParseSemVer(targetVersionTag, out Version parsed))
+        {
+            return null;
+        }
+
+        string fullInstall = Path.GetFullPath(installDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string leafName = Path.GetFileName(fullInstall);
+        if (string.IsNullOrWhiteSpace(leafName))
+        {
+            return null;
+        }
+
+        Match match = VersionedInstallFolderRegex.Match(leafName);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        string? parent = Path.GetDirectoryName(fullInstall);
+        if (string.IsNullOrWhiteSpace(parent))
+        {
+            return null;
+        }
+
+        string suffix = match.Groups["suffix"].Value;
+        string newLeafName = $"Cadence-{FormatVersion(parsed)}{suffix}";
+        string newFullPath = Path.Combine(parent, newLeafName);
+
+        return string.Equals(fullInstall, newFullPath, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : newFullPath;
+    }
+
     internal static string BuildUpdaterScript(
         string stagingDir,
         string installDir,
         string targetExePath,
         string launchArgs,
         int currentPid,
-        string? cleanupRoot)
+        string? cleanupRoot,
+        string? renamedInstallDir = null)
     {
+        string normalizedInstall = Path.GetFullPath(installDir);
+        string? installRoot = Path.GetPathRoot(normalizedInstall);
+        if (!string.Equals(normalizedInstall, installRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedInstall = normalizedInstall.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
         string escapedStaging = EscapePowerShellSingleQuoted(Path.GetFullPath(stagingDir));
-        string escapedInstall = EscapePowerShellSingleQuoted(Path.GetFullPath(installDir));
+        string escapedInstall = EscapePowerShellSingleQuoted(normalizedInstall);
         string escapedTargetExe = EscapePowerShellSingleQuoted(Path.GetFullPath(targetExePath));
         string escapedArgs = EscapePowerShellSingleQuoted(launchArgs);
+        string escapedExeLeaf = EscapePowerShellSingleQuoted(Path.GetFileName(targetExePath));
+        string renameBlock = string.IsNullOrWhiteSpace(renamedInstallDir)
+            ? string.Empty
+            : $$"""
+              $renamedInstall = '{{EscapePowerShellSingleQuoted(Path.GetFullPath(renamedInstallDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))}}'
+              if (-not (Test-Path -LiteralPath $renamedInstall)) {
+                  try {
+                      Set-Location -LiteralPath ([System.IO.Path]::GetTempPath())
+                      Move-Item -LiteralPath $install -Destination $renamedInstall -Force
+                      $install = $renamedInstall
+                      $exePath = Join-Path $renamedInstall '{{escapedExeLeaf}}'
+                  } catch {
+                      # Keep original folder if locked by another process (e.g. Explorer).
+                  }
+              }
+              """;
         string cleanupBlock = string.IsNullOrWhiteSpace(cleanupRoot)
             ? string.Empty
             : $"Remove-Item -LiteralPath '{EscapePowerShellSingleQuoted(Path.GetFullPath(cleanupRoot))}' -Recurse -Force -ErrorAction SilentlyContinue";
@@ -424,6 +494,7 @@ public sealed class UpdateService : IUpdateService
             }
 
             $exePath = '{{escapedTargetExe}}'
+            {{renameBlock}}
             $exeArgs = '{{escapedArgs}}'
             if ([string]::IsNullOrWhiteSpace($exeArgs)) {
                 Start-Process -FilePath $exePath -WorkingDirectory $install
@@ -441,7 +512,8 @@ public sealed class UpdateService : IUpdateService
         string installDir,
         int currentPid,
         bool restartMinimizedToTray,
-        out string error)
+        out string error,
+        string? targetVersionTag = null)
     {
         error = string.Empty;
         if (string.IsNullOrWhiteSpace(stagingDir) || !Directory.Exists(stagingDir))
@@ -463,13 +535,15 @@ public sealed class UpdateService : IUpdateService
         string scriptPath = Path.Combine(Path.GetTempPath(), $"cadence-apply-{Guid.NewGuid():N}.ps1");
 
         string? cleanupRoot = ResolveValidatedCleanupRoot(stagingDir, Path.GetTempPath());
+        string? renamedInstallDir = ResolveRenamedVersionedInstallDir(installDir, targetVersionTag);
         string script = BuildUpdaterScript(
             stagingDir,
             installDir,
             Path.Combine(Path.GetFullPath(installDir), exeName),
             launchArgs,
             currentPid,
-            cleanupRoot);
+            cleanupRoot,
+            renamedInstallDir);
 
         try
         {
@@ -484,6 +558,7 @@ public sealed class UpdateService : IUpdateService
             var psi = new ProcessStartInfo
             {
                 FileName = psExe,
+                WorkingDirectory = Path.GetTempPath(),
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden

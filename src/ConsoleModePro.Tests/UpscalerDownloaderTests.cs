@@ -84,6 +84,7 @@ public sealed class UpscalerDownloaderTests : IDisposable
     [InlineData("https://github.com/zgauthier2000/fsr4-shader-performance-overrides/releases/download/v1/a.zip", true)]
     [InlineData("https://objects.githubusercontent.com/github-production-release-asset/123/a.zip", true)]
     [InlineData("https://release-assets.githubusercontent.com/a.zip", true)]
+    [InlineData("https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/nvngx_dlss.dll", true)]
     [InlineData("http://github.com/insecure.zip", false)]
     [InlineData("https://evil.example.com/a.zip", false)]
     [InlineData("file:///C:/Windows/System32/calc.exe", false)]
@@ -303,7 +304,7 @@ public sealed class UpscalerDownloaderTests : IDisposable
     }
 
     [Fact]
-    public async Task DownloadOptiScalerAsync_FailsClosedWhenOfficialReleaseOmitsSha256()
+    public async Task DownloadOptiScalerAsync_FallsBackWhenOfficialReleaseOmitsSha256AndDigest()
     {
         const string officialJson = """
         {
@@ -314,7 +315,8 @@ public sealed class UpscalerDownloaderTests : IDisposable
         }
         """;
 
-        var handler = new FakeHttpMessageHandler(req =>
+        // Case A: BC250 fallback is unavailable -> fails cleanly without leaving temp files.
+        var handlerNoFallback = new FakeHttpMessageHandler(req =>
         {
             string url = req.RequestUri!.ToString();
             if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest")) return JsonResponse(officialJson);
@@ -322,12 +324,214 @@ public sealed class UpscalerDownloaderTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        using var http = new HttpClient(handler);
-        var dl = new UpscalerDownloader(httpClient: http, canExtractSevenZip: () => true, sevenZipExtractor: (_, _, _) => Task.FromResult(true));
-        UpscalerDownloadResult result = await dl.DownloadOptiScalerAsync(_tempRoot);
+        using (var http = new HttpClient(handlerNoFallback))
+        {
+            var dl = new UpscalerDownloader(httpClient: http, canExtractSevenZip: () => true, sevenZipExtractor: (_, _, _) => Task.FromResult(true));
+            UpscalerDownloadResult result = await dl.DownloadOptiScalerAsync(_tempRoot);
+            Assert.False(result.Succeeded);
+            AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+        }
 
+        // Case B: BC250 fallback provides a verified ZIP -> falls back seamlessly.
+        byte[] bc250Zip = CreateZipBytes(("OptiScaler.dll", "BC250-FALLBACK-DLL"));
+        string bc250Sha = $"{Sha256Hex(bc250Zip)}  OptiScaler_BC250_v1.0.0-beta.1.zip\n";
+        const string bc250Json = """
+        [
+          {
+            "tag_name": "v1.0.0-beta.1",
+            "assets": [
+              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip" },
+              { "name": "OptiScaler_BC250_v1.0.0-beta.1.zip.sha256", "browser_download_url": "https://github.com/tuncer-scout24/OptiScaler-BC250/releases/download/v1.0.0-beta.1/OptiScaler_BC250_v1.0.0-beta.1.zip.sha256" }
+            ]
+          }
+        ]
+        """;
+
+        var handlerWithFallback = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest")) return JsonResponse(officialJson);
+            if (url.Contains("api.github.com/repos/tuncer-scout24/OptiScaler-BC250/releases")) return JsonResponse(bc250Json);
+            if (url.EndsWith(".7z")) return BytesResponse(Encoding.UTF8.GetBytes("FAKE-7Z-ARCHIVE"));
+            if (url.EndsWith(".zip.sha256")) return BytesResponse(Encoding.UTF8.GetBytes(bc250Sha));
+            if (url.EndsWith(".zip")) return BytesResponse(bc250Zip);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using (var http = new HttpClient(handlerWithFallback))
+        {
+            var dl = new UpscalerDownloader(httpClient: http, canExtractSevenZip: () => true, sevenZipExtractor: (_, _, _) => Task.FromResult(true));
+            UpscalerDownloadResult result = await dl.DownloadOptiScalerAsync(_tempRoot);
+            Assert.True(result.Succeeded, result.Message);
+            Assert.Equal("tuncer-scout24/OptiScaler-BC250", result.SourceName);
+            Assert.Equal("BC250-FALLBACK-DLL", File.ReadAllText(Path.Combine(result.InstalledDirectory, "OptiScaler.dll")));
+            AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+        }
+    }
+
+    [Fact]
+    public async Task DownloadOptiScalerAsync_VerifiesOfficialReleaseUsingGitHubAssetDigest()
+    {
+        byte[] archiveBytes = Encoding.UTF8.GetBytes("OFFICIAL-7Z-WITH-DIGEST");
+        string digest = $"sha256:{Sha256Hex(archiveBytes)}";
+        string officialJson = $$"""
+        {
+          "tag_name": "v0.9.5",
+          "assets": [
+            {
+              "name": "Optiscaler_0.9.5-final.20261116.7z",
+              "digest": "{{digest}}",
+              "browser_download_url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z"
+            }
+          ]
+        }
+        """;
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest")) return JsonResponse(officialJson);
+            if (url.EndsWith(".7z")) return BytesResponse(archiveBytes);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var dl = new UpscalerDownloader(
+            httpClient: http,
+            canExtractSevenZip: () => true,
+            sevenZipExtractor: (_, destDir, _) =>
+            {
+                Directory.CreateDirectory(destDir);
+                File.WriteAllText(Path.Combine(destDir, "OptiScaler.dll"), "OFFICIAL-DIGEST-VERIFIED");
+                return Task.FromResult(true);
+            });
+
+        UpscalerDownloadResult result = await dl.DownloadOptiScalerAsync(_tempRoot);
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("optiscaler/OptiScaler", result.SourceName);
+        Assert.Equal("v0.9.5", result.VersionTag);
+        Assert.Equal("OFFICIAL-DIGEST-VERIFIED", File.ReadAllText(Path.Combine(result.InstalledDirectory, "OptiScaler.dll")));
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+    }
+
+    [Fact]
+    public async Task DownloadOptiScalerAsync_RejectsMismatchedGitHubAssetDigest()
+    {
+        byte[] archiveBytes = Encoding.UTF8.GetBytes("TAMPERED-7Z-ARCHIVE");
+        string badDigest = $"sha256:{new string('0', 64)}";
+        string officialJson = $$"""
+        {
+          "tag_name": "v0.9.5",
+          "assets": [
+            {
+              "name": "Optiscaler_0.9.5-final.20261116.7z",
+              "digest": "{{badDigest}}",
+              "browser_download_url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z"
+            }
+          ]
+        }
+        """;
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("api.github.com/repos/optiscaler/OptiScaler/releases/latest")) return JsonResponse(officialJson);
+            if (url.EndsWith(".7z")) return BytesResponse(archiveBytes);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var dl = new UpscalerDownloader(
+            httpClient: http,
+            canExtractSevenZip: () => true,
+            sevenZipExtractor: (_, _, _) => Task.FromResult(true));
+
+        UpscalerDownloadResult result = await dl.DownloadOptiScalerAsync(_tempRoot);
         Assert.False(result.Succeeded);
-        Assert.Contains(".sha256", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SHA-256", result.Message, StringComparison.OrdinalIgnoreCase);
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+    }
+
+    private static string GitBlobSha1Hex(byte[] bytes)
+    {
+        byte[] header = Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
+        byte[] combined = new byte[header.Length + bytes.Length];
+        Buffer.BlockCopy(header, 0, combined, 0, header.Length);
+        Buffer.BlockCopy(bytes, 0, combined, header.Length, bytes.Length);
+        return Convert.ToHexString(SHA1.HashData(combined)).ToLowerInvariant();
+    }
+
+    [Fact]
+    public async Task DownloadNvidiaDlssAsync_DownloadsAndVerifiesGitBlobSha1()
+    {
+        byte[] dlssBytes = Encoding.UTF8.GetBytes("FAKE-NVNGX-DLSS");
+        byte[] dlssgBytes = Encoding.UTF8.GetBytes("FAKE-NVNGX-DLSSG");
+        byte[] dlssdBytes = Encoding.UTF8.GetBytes("FAKE-NVNGX-DLSSD");
+
+        const string tagsJson = """[{"name":"v310.9.16"}]""";
+        string contentsJson = $$"""
+        [
+          { "name": "nvngx_dlss.dll", "sha": "{{GitBlobSha1Hex(dlssBytes)}}", "download_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/nvngx_dlss.dll" },
+          { "name": "nvngx_dlssg.dll", "sha": "{{GitBlobSha1Hex(dlssgBytes)}}", "download_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/nvngx_dlssg.dll" },
+          { "name": "nvngx_dlssd.dll", "sha": "{{GitBlobSha1Hex(dlssdBytes)}}", "download_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/nvngx_dlssd.dll" },
+          { "name": "README.txt", "sha": "0000000000000000000000000000000000000000", "download_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/README.txt" }
+        ]
+        """;
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("repos/NVIDIA/DLSS/tags")) return JsonResponse(tagsJson);
+            if (url.Contains("repos/NVIDIA/DLSS/contents/lib/Windows_x86_64/rel")) return JsonResponse(contentsJson);
+            if (url.EndsWith("/nvngx_dlss.dll")) return BytesResponse(dlssBytes);
+            if (url.EndsWith("/nvngx_dlssg.dll")) return BytesResponse(dlssgBytes);
+            if (url.EndsWith("/nvngx_dlssd.dll")) return BytesResponse(dlssdBytes);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var downloader = new UpscalerDownloader(httpClient: http);
+
+        UpscalerDownloadResult result = await downloader.DownloadNvidiaDlssAsync(_tempRoot);
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("v310.9.16", result.VersionTag);
+        Assert.Equal("NVIDIA/DLSS", result.SourceName);
+        Assert.Equal(Path.Combine(_tempRoot, "Upscalers", "DLSS"), result.InstalledDirectory);
+        Assert.Equal(dlssBytes, File.ReadAllBytes(Path.Combine(result.InstalledDirectory, "nvngx_dlss.dll")));
+        Assert.Equal(dlssgBytes, File.ReadAllBytes(Path.Combine(result.InstalledDirectory, "nvngx_dlssg.dll")));
+        Assert.Equal(dlssdBytes, File.ReadAllBytes(Path.Combine(result.InstalledDirectory, "nvngx_dlssd.dll")));
+        Assert.False(File.Exists(Path.Combine(result.InstalledDirectory, "README.txt")));
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
+    }
+
+    [Fact]
+    public async Task DownloadNvidiaDlssAsync_RejectsTamperedDllAndCleansUp()
+    {
+        byte[] tamperedBytes = Encoding.UTF8.GetBytes("TAMPERED-NVNGX-DLSS");
+        const string tagsJson = """[{"name":"v310.9.16"}]""";
+        string contentsJson = $$"""
+        [
+          { "name": "nvngx_dlss.dll", "sha": "{{new string('a', 40)}}", "download_url": "https://raw.githubusercontent.com/NVIDIA/DLSS/main/lib/Windows_x86_64/rel/nvngx_dlss.dll" }
+        ]
+        """;
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri!.ToString();
+            if (url.Contains("repos/NVIDIA/DLSS/tags")) return JsonResponse(tagsJson);
+            if (url.Contains("repos/NVIDIA/DLSS/contents/lib/Windows_x86_64/rel")) return JsonResponse(contentsJson);
+            if (url.EndsWith("/nvngx_dlss.dll")) return BytesResponse(tamperedBytes);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        using var http = new HttpClient(handler);
+        var downloader = new UpscalerDownloader(httpClient: http);
+
+        UpscalerDownloadResult result = await downloader.DownloadNvidiaDlssAsync(_tempRoot);
+        Assert.False(result.Succeeded);
+        Assert.Contains("SHA-1", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(_tempRoot, "Upscalers", "DLSS")));
+        AssertNoTempOrStagingLeftovers(Path.Combine(_tempRoot, "Upscalers"));
     }
 
     [Fact]

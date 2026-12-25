@@ -41,6 +41,7 @@ struct VulkanOverlayFrameContext {
     PFN_vkGetDeviceProcAddr get_device_proc_addr = nullptr;
 };
 
+bool ShouldBlockGameInput();
 void OnBeforeResizeBuffers(IDXGISwapChain* swap_chain);
 void OnDx12CommandQueueDestroying(void* queue_ptr);
 void RenderFrame(

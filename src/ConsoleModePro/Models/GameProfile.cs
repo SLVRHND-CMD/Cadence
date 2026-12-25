@@ -55,7 +55,7 @@ public sealed class GameProfile
     public string CustomFsr4DllPath { get; set; } = string.Empty;
     public bool OptimizeCpuScheduling { get; set; } = false;
     public bool EnableSmartAutoTier { get; set; } = false;
-    public bool EnableGpuFencePacing { get; set; } = true;
+    public bool EnableGpuFencePacing { get; set; } = false;
     public bool EnableVrrSafeCap { get; set; } = false;
     public bool EnableFrameGenCoordination { get; set; } = false;
 

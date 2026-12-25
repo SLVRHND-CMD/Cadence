@@ -33,5 +33,6 @@ public interface IUpdateService
         string installDir,
         int currentPid,
         bool restartMinimizedToTray,
-        out string error);
+        out string error,
+        string? targetVersionTag = null);
 }

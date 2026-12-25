@@ -19,6 +19,7 @@ public sealed class GlobalSettings
     public OverlayChordPreset OverlayChordPreset { get; set; } = OverlayChordPreset.Default;
     public OverlayKeyboardHotkey OverlayKeyboardHotkey { get; set; } = OverlayKeyboardHotkey.AltC;
     public bool RedactBackgroundProcessInReports { get; set; } = false;
+    public bool AdvancedUiMode { get; set; } = false;
 }
 
 public sealed class AppConfig

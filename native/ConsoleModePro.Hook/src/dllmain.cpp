@@ -3,6 +3,7 @@
 #include "opengl_hook.h"
 #include "overlay_renderer.h"
 #include "vulkan_hook.h"
+#include "xinput_hook.h"
 
 #include <windows.h>
 #include <timeapi.h>
@@ -31,10 +32,13 @@ DWORD WINAPI HookInitThread(LPVOID) {
     consolemode::dxgi_hook::Initialize();
     consolemode::opengl_hook::TryInstall();
     consolemode::vulkan_hook::TryInstall();
+    consolemode::xinput_hook::TryInstall();
 
     for (int attempt = 0;
          attempt < kLateLoadMaxAttempts &&
-         (!consolemode::opengl_hook::IsHooked() || !consolemode::vulkan_hook::IsHooked());
+         (!consolemode::opengl_hook::IsHooked() ||
+          !consolemode::vulkan_hook::IsHooked() ||
+          !consolemode::xinput_hook::IsHooked());
          ++attempt) {
         if (g_shutdown_event != nullptr) {
             if (WaitForSingleObject(g_shutdown_event, kLateLoadPollIntervalMs) == WAIT_OBJECT_0) {
@@ -49,6 +53,9 @@ DWORD WINAPI HookInitThread(LPVOID) {
         }
         if (!consolemode::vulkan_hook::IsHooked()) {
             consolemode::vulkan_hook::TryInstall();
+        }
+        if (!consolemode::xinput_hook::IsHooked()) {
+            consolemode::xinput_hook::TryInstall();
         }
     }
 
@@ -103,6 +110,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
             consolemode::dxgi_hook::Shutdown();
             consolemode::opengl_hook::Shutdown();
             consolemode::vulkan_hook::Shutdown();
+            consolemode::xinput_hook::Shutdown();
             consolemode::hook_runtime::Shutdown();
 
             if (g_timer_boosted.exchange(false, std::memory_order_acq_rel)) {

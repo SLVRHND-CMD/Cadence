@@ -2,6 +2,20 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.6.2] - 2026-12-25
+
+*(Upscaler Downloads, Overlay Input Isolation, Auto-Updater Rename, DX12 Hardening & Simple UI Mode — [Full release notes](./docs/release-notes/v1.6.2.md))*
+
+### Fixes & Improvements
+- **OptiScaler Download Fix:** Updated `UpscalerDownloader` to verify GitHub's built-in asset `digest` (`sha256:...`) alongside `.sha256` sidecar files so official OptiScaler releases (such as v0.9.5) download and verify cleanly, and fall back to the verified `OptiScaler-BC250` ZIP if an official release omits both.
+- **NVIDIA DLSS Auto-Download & Auto-Detection:** Added one-click official NVIDIA DLSS download (`nvngx_dlss.dll`, `nvngx_dlssg.dll`, `nvngx_dlssd.dll`) from `NVIDIA/DLSS` on GitHub with Git blob SHA-1 verification into `AppData\Upscalers\DLSS`, automatically sets the DLSS library folder, and auto-detects existing DLLs on startup.
+- **Auto-Updater Versioned Folder Rename:** When installed inside a versioned release folder (e.g., `Cadence-v1.6.1-win-x64`), the auto-updater now switches its working directory to `%TEMP%`, renames the folder to the new version after updating, and refreshes the Windows Startup registry path on next launch.
+- **Overlay Controller & RawInput Isolation:** Added an XInput hook (`xinput1_4.dll`, `xinput1_3.dll`, `xinput9_1_0.dll`, covering `XInputGetState` and ordinal 100 `XInputGetStateEx`) plus `WM_INPUT` suppression so navigating the in-game overlay menu no longer sends controller or raw input through to the game (with a 200 ms close grace window so releasing `B`/`A` doesn't leak).
+- **DirectX 12 Stability Hardening:** Changed `EnableGpuFencePacing` to opt-in (`false` by default) to prevent DX12 queue fence stalls (`ERR_GFX_STATE`) when toggling FPS targets in games like Red Dead Redemption 2, and guarded DX12 overlay/fence signaling against device-removed states.
+- **Simple / Advanced UI Mode:** Added a **Simple Mode** default (with a one-click **Advanced Mode** toggle) that keeps everyday game & FPS controls front-and-center while hiding Diagnostics and Advanced Settings until needed, and automatically hides AMD FSR 4 controls on NVIDIA GPUs (and NVIDIA DLSS controls on AMD GPUs).
+
+---
+
 ## [v1.6.1] - 2026-12-21
 
 *(Security, Stability, Accessibility & CI Hardening Patch — [Full release notes](./docs/release-notes/v1.6.1.md))*

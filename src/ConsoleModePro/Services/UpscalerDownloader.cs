@@ -19,11 +19,14 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
     private const string OfficialOptiScalerLatestUrl = "https://api.github.com/repos/optiscaler/OptiScaler/releases/latest";
     private const string Bc250OptiScalerReleasesUrl = "https://api.github.com/repos/tuncer-scout24/OptiScaler-BC250/releases?per_page=10";
     private const string Fsr4OverridesLatestUrl = "https://api.github.com/repos/zgauthier2000/fsr4-shader-performance-overrides/releases/latest";
+    private const string NvidiaDlssTagsUrl = "https://api.github.com/repos/NVIDIA/DLSS/tags?per_page=1";
+    private const string NvidiaDlssRelContentsUrl = "https://api.github.com/repos/NVIDIA/DLSS/contents/lib/Windows_x86_64/rel";
 
     private static readonly HashSet<string> AllowedHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "api.github.com",
         "github.com",
+        "raw.githubusercontent.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
         "github-releases.githubusercontent.com"
@@ -201,7 +204,8 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         out string tag,
                         out string assetName,
                         out string assetUrl,
-                        out string? shaUrl))
+                        out string? shaUrl,
+                        out string? assetDigest))
                 {
                     bool isZip = assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
                     bool is7z = assetName.EndsWith(".7z", StringComparison.OrdinalIgnoreCase);
@@ -211,12 +215,17 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         await DownloadFileAsync(assetUrl, tempArchive, "OptiScaler", 10, 75, progress, cancellationToken)
                             .ConfigureAwait(false);
 
+                        string? expectedSha256 = null;
                         if (!string.IsNullOrWhiteSpace(shaUrl))
                         {
                             progress?.Report(new UpscalerDownloadProgress("OptiScaler", 78, "Verifying OptiScaler checksum..."));
                             string shaText = await FetchTextAsync(shaUrl, acceptJson: false, cancellationToken).ConfigureAwait(false);
-                            string? expected = ParseChecksumForFile(shaText, assetName);
-                            if (string.IsNullOrEmpty(expected))
+                            expectedSha256 = ParseChecksumForFile(shaText, assetName);
+                            if (string.IsNullOrEmpty(expectedSha256) && !string.IsNullOrWhiteSpace(assetDigest))
+                            {
+                                expectedSha256 = assetDigest;
+                            }
+                            else if (string.IsNullOrEmpty(expectedSha256))
                             {
                                 return new UpscalerDownloadResult(
                                     false,
@@ -225,8 +234,16 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                                     "optiscaler/OptiScaler",
                                     $"SHA-256 checksum entry for '{assetName}' could not be parsed. Temporary files were cleaned up.");
                             }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(assetDigest))
+                        {
+                            progress?.Report(new UpscalerDownloadProgress("OptiScaler", 78, "Verifying OptiScaler checksum..."));
+                            expectedSha256 = assetDigest;
+                        }
 
-                            if (!VerifyFileSha256(tempArchive, expected))
+                        if (!string.IsNullOrEmpty(expectedSha256))
+                        {
+                            if (!VerifyFileSha256(tempArchive, expectedSha256))
                             {
                                 return new UpscalerDownloadResult(
                                     false,
@@ -235,52 +252,48 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                                     "optiscaler/OptiScaler",
                                     $"Downloaded '{assetName}' failed SHA-256 checksum verification. Temporary files were discarded.");
                             }
-                        }
-                        else
-                        {
-                            return new UpscalerDownloadResult(
-                                false,
-                                string.Empty,
-                                tag,
-                                "optiscaler/OptiScaler",
-                                $"Official OptiScaler release '{tag}' did not publish a .sha256 checksum asset for '{assetName}'. Refusing unverified download.");
-                        }
 
-                        progress?.Report(new UpscalerDownloadProgress("OptiScaler", 85, $"Extracting {assetName}..."));
-                        ResetDirectory(stagingDir);
+                            progress?.Report(new UpscalerDownloadProgress("OptiScaler", 85, $"Extracting {assetName}..."));
+                            ResetDirectory(stagingDir);
 
-                        bool extracted = false;
-                        if (isZip)
-                        {
-                            ExtractZipSafely(tempArchive, stagingDir);
-                            extracted = true;
-                        }
-                        else
-                        {
-                            extracted = await _sevenZipExtractor(tempArchive, stagingDir, cancellationToken).ConfigureAwait(false);
-                        }
-
-                        if (extracted)
-                        {
-                            string? payloadRoot = ResolveOptiScalerPayloadDirectory(stagingDir);
-                            if (payloadRoot is not null)
+                            bool extracted = false;
+                            if (isZip)
                             {
-                                SwapDirectoryAtomically(payloadRoot, targetDir);
-                                progress?.Report(new UpscalerDownloadProgress("OptiScaler", 100, $"Installed OptiScaler {tag}."));
-                                _logger.Info("Upscaler", $"Downloaded official OptiScaler {tag} to '{targetDir}'.");
-                                return new UpscalerDownloadResult(
-                                    true,
-                                    targetDir,
-                                    tag,
-                                    "optiscaler/OptiScaler",
-                                    $"Downloaded OptiScaler {tag}.");
+                                ExtractZipSafely(tempArchive, stagingDir);
+                                extracted = true;
+                            }
+                            else
+                            {
+                                extracted = await _sevenZipExtractor(tempArchive, stagingDir, cancellationToken).ConfigureAwait(false);
                             }
 
-                            officialFailureReason = "Official archive did not contain a valid non-empty OptiScaler.dll or dxgi.dll.";
+                            if (extracted)
+                            {
+                                string? payloadRoot = ResolveOptiScalerPayloadDirectory(stagingDir);
+                                if (payloadRoot is not null)
+                                {
+                                    SwapDirectoryAtomically(payloadRoot, targetDir);
+                                    progress?.Report(new UpscalerDownloadProgress("OptiScaler", 100, $"Installed OptiScaler {tag}."));
+                                    _logger.Info("Upscaler", $"Downloaded official OptiScaler {tag} to '{targetDir}'.");
+                                    return new UpscalerDownloadResult(
+                                        true,
+                                        targetDir,
+                                        tag,
+                                        "optiscaler/OptiScaler",
+                                        $"Downloaded OptiScaler {tag}.");
+                                }
+
+                                officialFailureReason = "Official archive did not contain a valid non-empty OptiScaler.dll or dxgi.dll.";
+                            }
+                            else
+                            {
+                                officialFailureReason = "System extractor could not unpack .7z archive; trying ZIP mirror...";
+                            }
                         }
                         else
                         {
-                            officialFailureReason = "System extractor could not unpack .7z archive; trying ZIP mirror...";
+                            officialFailureReason = $"Official OptiScaler release '{tag}' did not publish a SHA-256 checksum; trying ZIP fallback...";
+                            _logger.Warn("Upscaler", officialFailureReason);
                         }
                     }
                     else
@@ -314,6 +327,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             string? fallbackName = null;
             string? fallbackUrl = null;
             string? fallbackShaUrl = null;
+            string? fallbackAssetDigest = null;
 
             if (bcDoc.RootElement.ValueKind == JsonValueKind.Array)
             {
@@ -325,12 +339,14 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                             out string tag,
                             out string name,
                             out string url,
-                            out string? sha))
+                            out string? sha,
+                            out string? digest))
                     {
                         fallbackTag = tag;
                         fallbackName = name;
                         fallbackUrl = url;
                         fallbackShaUrl = sha;
+                        fallbackAssetDigest = digest;
                         break;
                     }
                 }
@@ -349,12 +365,17 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             await DownloadFileAsync(fallbackUrl, tempArchive, "OptiScaler", 35, 78, progress, cancellationToken)
                 .ConfigureAwait(false);
 
+            string? fallbackExpectedSha256 = null;
             if (!string.IsNullOrWhiteSpace(fallbackShaUrl))
             {
                 progress?.Report(new UpscalerDownloadProgress("OptiScaler", 82, $"Verifying SHA-256 for {fallbackName}..."));
                 string shaText = await FetchTextAsync(fallbackShaUrl, acceptJson: false, cancellationToken).ConfigureAwait(false);
-                string? expected = ParseChecksumForFile(shaText, fallbackName);
-                if (string.IsNullOrEmpty(expected))
+                fallbackExpectedSha256 = ParseChecksumForFile(shaText, fallbackName);
+                if (string.IsNullOrEmpty(fallbackExpectedSha256) && !string.IsNullOrWhiteSpace(fallbackAssetDigest))
+                {
+                    fallbackExpectedSha256 = fallbackAssetDigest;
+                }
+                else if (string.IsNullOrEmpty(fallbackExpectedSha256))
                 {
                     return new UpscalerDownloadResult(
                         false,
@@ -363,16 +384,11 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         "tuncer-scout24/OptiScaler-BC250",
                         $"SHA-256 entry for '{fallbackName}' could not be parsed. Temporary files were cleaned up.");
                 }
-
-                if (!VerifyFileSha256(tempArchive, expected))
-                {
-                    return new UpscalerDownloadResult(
-                        false,
-                        string.Empty,
-                        fallbackTag ?? string.Empty,
-                        "tuncer-scout24/OptiScaler-BC250",
-                        $"Downloaded '{fallbackName}' failed SHA-256 checksum verification. Temporary files were discarded.");
-                }
+            }
+            else if (!string.IsNullOrWhiteSpace(fallbackAssetDigest))
+            {
+                progress?.Report(new UpscalerDownloadProgress("OptiScaler", 82, $"Verifying SHA-256 for {fallbackName}..."));
+                fallbackExpectedSha256 = fallbackAssetDigest;
             }
             else
             {
@@ -382,6 +398,16 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                     fallbackTag ?? string.Empty,
                     "tuncer-scout24/OptiScaler-BC250",
                     $"Release '{fallbackTag}' did not publish a SHA-256 checksum for '{fallbackName}'. Temporary files were cleaned up.");
+            }
+
+            if (!VerifyFileSha256(tempArchive, fallbackExpectedSha256))
+            {
+                return new UpscalerDownloadResult(
+                    false,
+                    string.Empty,
+                    fallbackTag ?? string.Empty,
+                    "tuncer-scout24/OptiScaler-BC250",
+                    $"Downloaded '{fallbackName}' failed SHA-256 checksum verification. Temporary files were discarded.");
             }
 
             progress?.Report(new UpscalerDownloadProgress("OptiScaler", 90, $"Extracting {fallbackName}..."));
@@ -481,6 +507,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
 
             string? zipName = null;
             string? zipUrl = null;
+            string? zipDigest = null;
             string? shaSumsUrl = null;
 
             if (root.TryGetProperty("assets", out JsonElement assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
@@ -504,6 +531,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                     {
                         zipName = name;
                         zipUrl = url;
+                        zipDigest = TryGetAssetSha256Digest(asset);
                     }
                 }
             }
@@ -521,12 +549,17 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             await DownloadFileAsync(zipUrl, tempArchive, "FSR 4 Overrides", 10, 75, progress, cancellationToken)
                 .ConfigureAwait(false);
 
+            string? expectedSha256 = null;
             if (!string.IsNullOrWhiteSpace(shaSumsUrl))
             {
                 progress?.Report(new UpscalerDownloadProgress("FSR 4 Overrides", 80, $"Verifying SHA-256 for {zipName}..."));
                 string shaText = await FetchTextAsync(shaSumsUrl, acceptJson: false, cancellationToken).ConfigureAwait(false);
-                string? expected = ParseChecksumForFile(shaText, zipName);
-                if (string.IsNullOrEmpty(expected))
+                expectedSha256 = ParseChecksumForFile(shaText, zipName);
+                if (string.IsNullOrEmpty(expectedSha256) && !string.IsNullOrWhiteSpace(zipDigest))
+                {
+                    expectedSha256 = zipDigest;
+                }
+                else if (string.IsNullOrEmpty(expectedSha256))
                 {
                     return new UpscalerDownloadResult(
                         false,
@@ -535,16 +568,11 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                         "zgauthier2000/fsr4-shader-performance-overrides",
                         $"SHA256SUMS did not list a checksum for '{zipName}'. Temporary files were cleaned up.");
                 }
-
-                if (!VerifyFileSha256(tempArchive, expected))
-                {
-                    return new UpscalerDownloadResult(
-                        false,
-                        string.Empty,
-                        tag,
-                        "zgauthier2000/fsr4-shader-performance-overrides",
-                        $"Downloaded '{zipName}' failed SHA-256 checksum verification. Temporary files were discarded.");
-                }
+            }
+            else if (!string.IsNullOrWhiteSpace(zipDigest))
+            {
+                progress?.Report(new UpscalerDownloadProgress("FSR 4 Overrides", 80, $"Verifying SHA-256 for {zipName}..."));
+                expectedSha256 = zipDigest;
             }
             else
             {
@@ -554,6 +582,16 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
                     tag,
                     "zgauthier2000/fsr4-shader-performance-overrides",
                     $"Release '{tag}' did not publish a SHA256SUMS file for '{zipName}'. Temporary files were cleaned up.");
+            }
+
+            if (!VerifyFileSha256(tempArchive, expectedSha256))
+            {
+                return new UpscalerDownloadResult(
+                    false,
+                    string.Empty,
+                    tag,
+                    "zgauthier2000/fsr4-shader-performance-overrides",
+                    $"Downloaded '{zipName}' failed SHA-256 checksum verification. Temporary files were discarded.");
             }
 
             progress?.Report(new UpscalerDownloadProgress("FSR 4 Overrides", 90, $"Extracting {zipName}..."));
@@ -639,6 +677,184 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         }
     }
 
+    public async Task<UpscalerDownloadResult> DownloadNvidiaDlssAsync(
+        string baseDirectory,
+        IProgress<UpscalerDownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(baseDirectory))
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", "App data folder path is empty.");
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", "NVIDIA DLSS download was canceled.");
+        }
+
+        string upscalersRoot = Path.Combine(baseDirectory, "Upscalers");
+        Directory.CreateDirectory(upscalersRoot);
+
+        string targetDir = Path.Combine(upscalersRoot, "DLSS");
+        string stagingDir = Path.Combine(upscalersRoot, $"DLSS.staging-{Guid.NewGuid():N}");
+
+        try
+        {
+            progress?.Report(new UpscalerDownloadProgress("NVIDIA DLSS", 5, "Checking latest NVIDIA DLSS release on GitHub..."));
+
+            string versionTag = "latest";
+            try
+            {
+                string tagsJson = await FetchTextAsync(NvidiaDlssTagsUrl, acceptJson: true, cancellationToken).ConfigureAwait(false);
+                using JsonDocument tagsDoc = JsonDocument.Parse(tagsJson);
+                if (tagsDoc.RootElement.ValueKind == JsonValueKind.Array && tagsDoc.RootElement.GetArrayLength() > 0)
+                {
+                    JsonElement firstTag = tagsDoc.RootElement[0];
+                    if (firstTag.TryGetProperty("name", out JsonElement tagNameEl) &&
+                        !string.IsNullOrWhiteSpace(tagNameEl.GetString()))
+                    {
+                        versionTag = tagNameEl.GetString()!;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Upscaler", $"Could not fetch NVIDIA DLSS tag metadata; continuing with contents API: {ex.Message}");
+            }
+
+            string contentsJson = await FetchTextAsync(NvidiaDlssRelContentsUrl, acceptJson: true, cancellationToken).ConfigureAwait(false);
+            using JsonDocument contentsDoc = JsonDocument.Parse(contentsJson);
+            if (contentsDoc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return new UpscalerDownloadResult(
+                    false,
+                    string.Empty,
+                    versionTag,
+                    "NVIDIA/DLSS",
+                    "Could not read NVIDIA DLSS file listing from GitHub.");
+            }
+
+            var targets = new List<(string Name, string DownloadUrl, string GitBlobSha1)>();
+            foreach (JsonElement entry in contentsDoc.RootElement.EnumerateArray())
+            {
+                string name = entry.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString() ?? string.Empty : string.Empty;
+                if (!UpscalerManager.DlssDllNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string downloadUrl = entry.TryGetProperty("download_url", out JsonElement uEl) ? uEl.GetString() ?? string.Empty : string.Empty;
+                string sha = entry.TryGetProperty("sha", out JsonElement sEl) ? sEl.GetString() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(downloadUrl) || !IsHexLen(sha, 40))
+                {
+                    return new UpscalerDownloadResult(
+                        false,
+                        string.Empty,
+                        versionTag,
+                        "NVIDIA/DLSS",
+                        $"NVIDIA DLSS entry '{name}' is missing a valid download URL or Git blob SHA-1.");
+                }
+
+                targets.Add((name, downloadUrl, sha));
+            }
+
+            if (targets.Count == 0)
+            {
+                return new UpscalerDownloadResult(
+                    false,
+                    string.Empty,
+                    versionTag,
+                    "NVIDIA/DLSS",
+                    "No NVIDIA DLSS DLL files were found in NVIDIA/DLSS repository.");
+            }
+
+            ResetDirectory(stagingDir);
+
+            int downloadedCount = 0;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                (string name, string downloadUrl, string expectedSha1) = targets[i];
+                int startPct = 10 + (int)Math.Round((i / (double)targets.Count) * 80.0);
+                int endPct = 10 + (int)Math.Round(((i + 1) / (double)targets.Count) * 80.0);
+                string destPath = Path.Combine(stagingDir, name);
+
+                progress?.Report(new UpscalerDownloadProgress("NVIDIA DLSS", startPct, $"Downloading {name} ({i + 1}/{targets.Count})..."));
+                await DownloadFileAsync(downloadUrl, destPath, "NVIDIA DLSS", startPct, endPct, progress, cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (!IsNonEmptyFile(destPath))
+                {
+                    return new UpscalerDownloadResult(
+                        false,
+                        string.Empty,
+                        versionTag,
+                        "NVIDIA/DLSS",
+                        $"Downloaded '{name}' was empty. Temporary files were cleaned up.");
+                }
+
+                progress?.Report(new UpscalerDownloadProgress("NVIDIA DLSS", endPct, $"Verifying {name}..."));
+                if (!VerifyGitBlobSha1(destPath, expectedSha1))
+                {
+                    return new UpscalerDownloadResult(
+                        false,
+                        string.Empty,
+                        versionTag,
+                        "NVIDIA/DLSS",
+                        $"Downloaded '{name}' failed Git blob SHA-1 verification. Temporary files were discarded.");
+                }
+
+                downloadedCount++;
+            }
+
+            SwapDirectoryAtomically(stagingDir, targetDir);
+            progress?.Report(new UpscalerDownloadProgress("NVIDIA DLSS", 100, $"Installed {downloadedCount} NVIDIA DLSS DLL(s) ({versionTag})."));
+            _logger.Info("Upscaler", $"Downloaded {downloadedCount} NVIDIA DLSS DLL(s) ({versionTag}) from NVIDIA/DLSS to '{targetDir}'.");
+
+            return new UpscalerDownloadResult(
+                true,
+                targetDir,
+                versionTag,
+                "NVIDIA/DLSS",
+                $"Downloaded {downloadedCount} NVIDIA DLSS DLL(s) ({versionTag}).");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", "NVIDIA DLSS download was canceled.");
+        }
+        catch (OperationCanceledException)
+        {
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", "NVIDIA DLSS download timed out. Check your internet connection and try again.");
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.Error("Upscaler", "NVIDIA DLSS download failed with HTTP error.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", FormatHttpError("NVIDIA DLSS", ex));
+        }
+        catch (InvalidDataException ex)
+        {
+            _logger.Error("Upscaler", "NVIDIA DLSS file validation failed.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", $"NVIDIA DLSS file is invalid: {ex.Message}");
+        }
+        catch (JsonException ex)
+        {
+            _logger.Error("Upscaler", "NVIDIA DLSS GitHub metadata parsing failed.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", $"Could not read NVIDIA DLSS metadata from GitHub: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Upscaler", "NVIDIA DLSS download failed.", ex);
+            return new UpscalerDownloadResult(false, string.Empty, string.Empty, "NVIDIA/DLSS", $"NVIDIA DLSS download failed: {ex.Message}");
+        }
+        finally
+        {
+            TryDeleteDirectory(stagingDir);
+        }
+    }
+
     internal static async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(
         HttpClient httpClient,
         Uri initialUri,
@@ -707,7 +923,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         using HttpResponseMessage resp = await SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
-            "Cadence/1.6.1",
+            "Cadence/1.6.2",
             acceptJson,
             HttpCompletionOption.ResponseContentRead,
             ct).ConfigureAwait(false);
@@ -733,7 +949,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         using HttpResponseMessage resp = await SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
-            "Cadence/1.6.1",
+            "Cadence/1.6.2",
             acceptJson: false,
             HttpCompletionOption.ResponseHeadersRead,
             ct).ConfigureAwait(false);
@@ -822,12 +1038,14 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         out string tag,
         out string chosenName,
         out string chosenUrl,
-        out string? shaUrl)
+        out string? shaUrl,
+        out string? assetSha256Digest)
     {
         tag = release.TryGetProperty("tag_name", out JsonElement tagEl) ? tagEl.GetString() ?? string.Empty : string.Empty;
         chosenName = string.Empty;
         chosenUrl = string.Empty;
         shaUrl = null;
+        assetSha256Digest = null;
 
         if (!release.TryGetProperty("assets", out JsonElement assetsEl) || assetsEl.ValueKind != JsonValueKind.Array)
         {
@@ -836,8 +1054,10 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
 
         string? zipName = null;
         string? zipUrl = null;
+        string? zipDigest = null;
         string? sevenZipName = null;
         string? sevenZipUrl = null;
+        string? sevenZipDigest = null;
         Dictionary<string, string> shaMap = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (JsonElement asset in assetsEl.EnumerateArray())
@@ -859,6 +1079,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             {
                 zipName = name;
                 zipUrl = url;
+                zipDigest = TryGetAssetSha256Digest(asset);
             }
             else if (!preferZipOnly &&
                      name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase) &&
@@ -867,6 +1088,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             {
                 sevenZipName = name;
                 sevenZipUrl = url;
+                sevenZipDigest = TryGetAssetSha256Digest(asset);
             }
         }
 
@@ -875,6 +1097,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             chosenName = zipName;
             chosenUrl = zipUrl;
             shaMap.TryGetValue(zipName + ".sha256", out shaUrl);
+            assetSha256Digest = zipDigest;
             return true;
         }
 
@@ -883,6 +1106,7 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             chosenName = sevenZipName;
             chosenUrl = sevenZipUrl;
             shaMap.TryGetValue(sevenZipName + ".sha256", out shaUrl);
+            assetSha256Digest = sevenZipDigest;
             return true;
         }
 
@@ -959,9 +1183,40 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         return true;
     }
 
-    private static bool IsHex64(string value)
+    internal static string? TryParseSha256Digest(string? raw)
     {
-        if (value.Length != 64)
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string trimmed = raw.Trim();
+        const string prefix = "sha256:";
+        if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string hex = trimmed[prefix.Length..].Trim();
+        return IsHex64(hex) ? hex.ToLowerInvariant() : null;
+    }
+
+    private static string? TryGetAssetSha256Digest(JsonElement asset)
+    {
+        if (!asset.TryGetProperty("digest", out JsonElement digestEl) ||
+            digestEl.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        return TryParseSha256Digest(digestEl.GetString());
+    }
+
+    private static bool IsHex64(string value) => IsHexLen(value, 64);
+
+    private static bool IsHexLen(string value, int expectedLength)
+    {
+        if (value.Length != expectedLength)
         {
             return false;
         }
@@ -984,6 +1239,25 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
     {
         using FileStream stream = File.OpenRead(filePath);
         byte[] hash = SHA256.HashData(stream);
+        string actual = Convert.ToHexString(hash);
+        return string.Equals(actual, expectedHex, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool VerifyGitBlobSha1(string filePath, string expectedHex)
+    {
+        using FileStream stream = File.OpenRead(filePath);
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        byte[] header = System.Text.Encoding.ASCII.GetBytes($"blob {stream.Length}\0");
+        hasher.AppendData(header);
+
+        byte[] buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            hasher.AppendData(buffer.AsSpan(0, read));
+        }
+
+        byte[] hash = hasher.GetHashAndReset();
         string actual = Convert.ToHexString(hash);
         return string.Equals(actual, expectedHex, StringComparison.OrdinalIgnoreCase);
     }
