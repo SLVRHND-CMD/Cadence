@@ -19,6 +19,8 @@
     <Description>Standalone Windows x64 retro-minimalist console frame pacing, overlay, VRR, and upscaler manager</Description>
     <ApplicationIcon>Assets\Cadence.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF entry point requires PerMonitorV2 in app.manifest; WinForms is only used for TrayManager -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
