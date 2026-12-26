@@ -161,9 +161,10 @@ bool AdlxVrrBackend::QueryOrMutatePrimaryFreeSync(
             const char* name_ptr = nullptr;
             if (ADLX_SUCCEEDED(candidate->Name(&name_ptr)) && name_ptr != nullptr) {
                 const std::string adlx_name = ToLowerAscii(name_ptr);
-                if (adlx_name == primary_friendly ||
-                    adlx_name.find(primary_friendly) != std::string::npos ||
-                    primary_friendly.find(adlx_name) != std::string::npos) {
+                if (!adlx_name.empty() &&
+                    (adlx_name == primary_friendly ||
+                     adlx_name.find(primary_friendly) != std::string::npos ||
+                     primary_friendly.find(adlx_name) != std::string::npos)) {
                     target_display = candidate;
                     break;
                 }

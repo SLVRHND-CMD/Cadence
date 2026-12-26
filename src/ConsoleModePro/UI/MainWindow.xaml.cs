@@ -165,27 +165,7 @@ public partial class MainWindow : Window
         Loaded += Window_Loaded;
 
         _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _telemetryTimer.Tick += (_, _) =>
-        {
-            if (!IsVisible)
-            {
-                // Avoid 24/7 Win32 display/driver/preflight polling while idle in the system tray.
-                // Still pump lightweight IPC overlay sync and Stability Guard while a game session is active.
-                if (_orchestrator.State != SessionState.Idle)
-                {
-                    NativeEngineStatus status = _nativeEngine.GetStatus();
-                    _orchestrator.SyncFromOverlayIfChanged(status);
-                    _stabilityGuard?.ProcessTick(status);
-                }
-                return;
-            }
-
-            RefreshEngineStatus();
-            if (++_timerTicks % PreflightRefreshEveryTicks == 0)
-            {
-                RefreshPreflight();
-            }
-        };
+        _telemetryTimer.Tick += OnTelemetryTimerTick;
         _telemetryTimer.Start();
 
         RefreshDisplayCapabilities();
@@ -266,24 +246,77 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Window_Closed(object? sender, EventArgs e)
+    private bool _resourcesCleanedUp;
+
+    private void OnTelemetryTimerTick(object? sender, EventArgs e)
     {
-        try { _launchCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _downloadCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _upscalerVerifyCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _updateCts?.Cancel(); } catch (ObjectDisposedException) { }
+        if (!IsVisible)
+        {
+            // Avoid 24/7 Win32 display/driver/preflight polling while idle in the system tray.
+            // Still pump lightweight IPC overlay sync and Stability Guard while a game session is active.
+            if (_orchestrator.State != SessionState.Idle)
+            {
+                NativeEngineStatus status = _nativeEngine.GetStatus();
+                _orchestrator.SyncFromOverlayIfChanged(status);
+                _stabilityGuard?.ProcessTick(status);
+            }
+            return;
+        }
+
+        RefreshEngineStatus();
+        if (++_timerTicks % PreflightRefreshEveryTicks == 0)
+        {
+            RefreshPreflight();
+        }
+    }
+
+    private static void CancelDisposeCts(ref CancellationTokenSource? cts)
+    {
+        CancellationTokenSource? target = cts;
+        cts = null;
+        if (target is null)
+        {
+            return;
+        }
+
+        try { target.Cancel(); } catch (ObjectDisposedException) { }
+        try { target.Dispose(); } catch (ObjectDisposedException) { }
+    }
+
+    public void CleanupResources()
+    {
+        if (_resourcesCleanedUp)
+        {
+            return;
+        }
+
+        _resourcesCleanedUp = true;
+
+        CancelDisposeCts(ref _launchCts);
+        CancelDisposeCts(ref _downloadCts);
+        CancelDisposeCts(ref _upscalerVerifyCts);
+        CancelDisposeCts(ref _updateCts);
+
         _telemetryTimer.Stop();
+        _telemetryTimer.Tick -= OnTelemetryTimerTick;
+
         if (_gamepadService is not null)
         {
             _gamepadService.SetEnabled(false);
             _gamepadService.ActionTriggered -= OnGamepadActionTriggered;
             _gamepadService.Dispose();
         }
+
         Loaded -= Window_Loaded;
         IsVisibleChanged -= Window_IsVisibleChanged;
         _orchestrator.StateChanged -= OnOrchestratorStateChanged;
         _logger.EntryLogged -= OnLogEntryLogged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+    }
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        CleanupResources();
     }
 
     private void OnLogEntryLogged(object? sender, LogEntry entry)
@@ -1856,6 +1889,11 @@ public partial class MainWindow : Window
 
         var progress = new Progress<UpdateDownloadProgress>(p =>
         {
+            if (Dispatcher.HasShutdownStarted || !IsLoaded)
+            {
+                return;
+            }
+
             UpdateProgressBar.Value = p.Percent;
             UpdateBannerNoteText.Text = p.StatusText;
         });
@@ -1866,6 +1904,11 @@ public partial class MainWindow : Window
                 _availableUpdate,
                 progress,
                 _updateCts.Token);
+
+            if (Dispatcher.HasShutdownStarted || !IsLoaded)
+            {
+                return;
+            }
 
             if (!staged.Succeeded)
             {
@@ -1901,6 +1944,11 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (Dispatcher.HasShutdownStarted || !IsLoaded)
+            {
+                return;
+            }
+
             UpdateProgressBar.Visibility = Visibility.Collapsed;
             UpdateBannerNoteText.Text = $"Update failed: {ex.Message}";
             _updateBusy = false;
@@ -2220,7 +2268,7 @@ public partial class MainWindow : Window
         _upscalerVerifyCts = cts;
         CancellationToken ct = cts.Token;
         GameProfile profileSnapshot = profile.Clone();
-        GlobalSettings globalSnapshot = _config.Global;
+        GlobalSettings globalSnapshot = _config.Global.Clone();
         string expectedExe = profile.ExeName;
 
         GameUpscalerInspection inspection;
@@ -2246,7 +2294,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (ct.IsCancellationRequested || Dispatcher.HasShutdownStarted)
+        if (ct.IsCancellationRequested || Dispatcher.HasShutdownStarted || !IsLoaded)
         {
             return;
         }

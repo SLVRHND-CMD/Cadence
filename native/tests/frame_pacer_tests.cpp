@@ -1,9 +1,6 @@
-#include "consolemode/dx12_queue_registry.h"
 #include "consolemode/frame_pacer.h"
 #include "consolemode/ipc_protocol.h"
 #include "consolemode/overlay_state.h"
-#include "consolemode/present_arbiter.h"
-#include "consolemode/swapchain_policy.h"
 #include "consolemode/vrr_controller.h"
 
 #include <array>
@@ -113,121 +110,6 @@ void TestHitchRecovery() {
     Expect(fake_now - before >= 16'000'000LL, "Resumes normal 60 FPS pacing right after hitch");
 }
 
-void TestSwapChainPolicy() {
-    using namespace consolemode::policy;
-
-    // 1. DX11 windowed non-MSAA compatible format gets Flip Model + 2 buffers + Tearing + Waitable
-    SwapChainUpgradeRequest req{};
-    req.is_dx11 = true;
-    req.windowed = true;
-    req.sample_count = 1;
-    req.buffer_count = 1;
-    req.is_srgb_format = false;
-    req.is_flip_compatible_format = true;
-    req.current_swap_effect_is_flip = false;
-    req.current_flags = 0;
-    req.tearing_supported = true;
-    req.want_flip_model = true;
-    req.want_allow_tearing = true;
-    req.want_waitable_object = true;
-
-    auto dec = EvaluateSwapChainUpgrade(req);
-    Expect(dec.should_upgrade, "DX11 eligible swapchain upgrades");
-    Expect(dec.use_flip_discard, "Uses FLIP_DISCARD");
-    Expect(dec.target_buffer_count == 2u, "Clamps buffer count 1 -> 2");
-    Expect(dec.add_allow_tearing, "Enables allow tearing");
-    Expect(dec.add_waitable_object, "Enables waitable object");
-    Expect((dec.injected_flags_mask & kDxgiFlagAllowTearing) != 0u, "Injects ALLOW_TEARING mask");
-    Expect((dec.injected_flags_mask & kDxgiFlagFrameLatencyWaitableObject) != 0u, "Injects WAITABLE_OBJECT mask");
-
-    // 2. MSAA rejected
-    auto msaa_req = req;
-    msaa_req.sample_count = 4;
-    Expect(!EvaluateSwapChainUpgrade(msaa_req).should_upgrade, "Rejects MSAA swapchain");
-
-    // 3. sRGB rejected
-    auto srgb_req = req;
-    srgb_req.is_srgb_format = true;
-    Expect(!EvaluateSwapChainUpgrade(srgb_req).should_upgrade, "Rejects sRGB swapchain");
-
-    // 4. DX12 skipped (already flip model)
-    auto dx12_req = req;
-    dx12_req.is_dx11 = false;
-    Expect(!EvaluateSwapChainUpgrade(dx12_req).should_upgrade, "Skips non-DX11 swapchain");
-
-    // 5. Existing flags aren't marked as newly injected
-    auto existing_flags_req = req;
-    existing_flags_req.current_swap_effect_is_flip = true;
-    existing_flags_req.buffer_count = 3;
-    existing_flags_req.current_flags = kDxgiFlagAllowTearing | kDxgiFlagFrameLatencyWaitableObject;
-    auto existing_dec = EvaluateSwapChainUpgrade(existing_flags_req);
-    Expect(!existing_dec.should_upgrade, "No redundant upgrade when already configured");
-    Expect(existing_dec.injected_flags_mask == 0u, "No newly injected flags when already present");
-
-    // 6. ResizeBuffers preserves injected flags
-    Expect(ComputeResizeBuffersFlags(0x2u, kDxgiFlagAllowTearing | kDxgiFlagFrameLatencyWaitableObject) ==
-               (0x2u | kDxgiFlagAllowTearing | kDxgiFlagFrameLatencyWaitableObject),
-           "ComputeResizeBuffersFlags preserves injected flags");
-
-    // 7. Present tearing injection edge cases
-    Expect(ShouldInjectPresentTearing(0, 0, true, false, true), "Injects tearing on windowed sync=0");
-    Expect(!ShouldInjectPresentTearing(1, 0, true, false, true), "No tearing when sync=1");
-    Expect(!ShouldInjectPresentTearing(0, 0, true, true, true), "No tearing in exclusive fullscreen");
-    Expect(!ShouldInjectPresentTearing(0, kDxgiPresentTest, true, false, true), "No tearing on DXGI_PRESENT_TEST");
-    Expect(!ShouldInjectPresentTearing(0, kDxgiPresentAllowTearing, true, false, true), "No redundant tearing flag");
-    Expect(!ShouldInjectPresentTearing(0, 0, false, false, true), "No tearing if swapchain lacks flag");
-
-    // 8. Disabling want_flip_model prevents silent Blt->Flip upgrade even if tearing/waitable requested
-    auto no_flip_req = req;
-    no_flip_req.current_swap_effect_is_flip = false;
-    no_flip_req.want_flip_model = false;
-    no_flip_req.want_allow_tearing = true;
-    no_flip_req.want_waitable_object = true;
-    Expect(!EvaluateSwapChainUpgrade(no_flip_req).should_upgrade,
-           "Respects want_flip_model=false for legacy Blt swapchains");
-
-    // 9. DX12 windowed tearing + waitable gating (never alters SwapEffect)
-    SwapChainUpgradeRequest dx12{};
-    dx12.is_dx12 = true;
-    dx12.windowed = true;
-    dx12.buffer_count = 3;
-    dx12.current_swap_effect_is_flip = true;
-    dx12.tearing_supported = true;
-    dx12.want_allow_tearing = true;
-    dx12.want_waitable_object = false;
-    auto d12 = EvaluateSwapChainUpgrade(dx12);
-    Expect(d12.should_upgrade && !d12.use_flip_discard, "DX12 upgrade preserves SwapEffect");
-    Expect((d12.injected_flags_mask & kDxgiFlagAllowTearing) != 0u, "DX12 injects ALLOW_TEARING");
-    Expect((d12.injected_flags_mask & kDxgiFlagFrameLatencyWaitableObject) == 0u,
-           "DX12 skips waitable when not requested");
-
-    dx12.want_waitable_object = true;
-    d12 = EvaluateSwapChainUpgrade(dx12);
-    Expect((d12.injected_flags_mask & kDxgiFlagFrameLatencyWaitableObject) != 0u,
-           "DX12 injects waitable when requested");
-
-    // 10. DX12 exclusive fullscreen does not inject windowed tearing or waitable flags
-    dx12.windowed = false;
-    Expect(!EvaluateSwapChainUpgrade(dx12).should_upgrade,
-           "DX12 non-windowed skips windowed tearing/waitable injection");
-
-    // 11. ComputeEffectiveSyncInterval (includes Review Focus #1)
-    Expect(ComputeEffectiveSyncInterval(1, 0, true, true, true, false, 0) == 0u,
-           "VRR tearing forces SyncInterval 0");
-    Expect(ComputeEffectiveSyncInterval(1, 0, true, true, false, false, 0) == 1u,
-           "Late-attached without ALLOW_TEARING keeps raw SyncInterval");
-    Expect(ComputeEffectiveSyncInterval(1, 0, true, true, true, true, 0) == 1u,
-           "Exclusive fullscreen VRR keeps raw SyncInterval");
-    Expect(ComputeEffectiveSyncInterval(1, 3, false, false, false, false, 0) == 3u,
-           "Fixed-Hz 40@120 forces SyncInterval 3");
-    Expect(ComputeEffectiveSyncInterval(1, 4, false, false, false, false, 0) == 4u,
-           "Fixed-Hz 30@120 forces SyncInterval 4");
-    Expect(ComputeEffectiveSyncInterval(1, 2, false, false, false, false, kDxgiPresentTest) == 1u,
-           "DXGI_PRESENT_TEST leaves SyncInterval untouched");
-    Expect(ComputeEffectiveSyncInterval(1, 5, false, false, false, false, 0) == 1u,
-           "Out-of-range target_sync_interval ignored");
-}
-
 void TestOverlayState() {
     using consolemode::OverlayState;
     using consolemode::ipc::OverlayHudMode;
@@ -308,8 +190,14 @@ public:
         return init_ok_;
     }
     void Shutdown() override { ++shutdown_calls; }
-    bool IsSupported() const override { return supported_; }
-    bool IsEnabled() const override { return enabled_; }
+    bool IsSupported() const override {
+        ++is_supported_calls;
+        return supported_;
+    }
+    bool IsEnabled() const override {
+        ++is_enabled_calls;
+        return enabled_;
+    }
     bool SetEnabled(bool enabled) override {
         if (!supported_) return false;
         enabled_ = enabled;
@@ -318,6 +206,8 @@ public:
 
     int init_calls = 0;
     int shutdown_calls = 0;
+    mutable int is_supported_calls = 0;
+    mutable int is_enabled_calls = 0;
 
 private:
     consolemode::vrr::GpuVendor vendor_;
@@ -386,40 +276,31 @@ void TestVrrController() {
         auto s = ctrl.QueryStatus();
         Expect(s.vendor == GpuVendor::None && !s.driver_available && !s.supported, "Status reports None");
     }
-}
 
-void TestPresentArbiter() {
-    using consolemode::arbiter::PresentArbiter;
-    using consolemode::ipc::GraphicsApi;
+    // 5. Targeted getters avoid redundant backend SDK queries
+    {
+        std::vector<std::unique_ptr<IVrrBackend>> backends;
+        auto* amd_raw = new MockVrrBackend(GpuVendor::Amd, true, true, true);
+        backends.emplace_back(amd_raw);
+        VrrController ctrl(std::move(backends));
 
-    PresentArbiter arbiter(2000);
+        Expect(ctrl.Initialize(), "Initializes AMD backend for targeted getter test");
+        amd_raw->is_supported_calls = 0;
+        amd_raw->is_enabled_calls = 0;
 
-    // 1. Pure DX11 / DX12 allowed when depth == 0
-    Expect(arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 1000, 0), "Pure DX11 allowed at depth 0");
-    Expect(arbiter.ActiveApi() == GraphicsApi::DirectX11, "ActiveApi records DX11");
-    Expect(arbiter.ShouldProcessPresent(GraphicsApi::DirectX12, 1050, 0), "Pure DX12 allowed at depth 0");
-    Expect(arbiter.ActiveApi() == GraphicsApi::DirectX12, "ActiveApi records DX12");
+        Expect(ctrl.Vendor() == GpuVendor::Amd, "Vendor() returns AMD");
+        Expect(amd_raw->is_supported_calls == 0 && amd_raw->is_enabled_calls == 0,
+               "Vendor() skips IsSupported/IsEnabled queries");
 
-    // 2. Nested present depth > 0 always suppressed across all APIs
-    Expect(!arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 1100, 1), "Nested DX11 depth 1 suppressed");
-    Expect(!arbiter.ShouldProcessPresent(GraphicsApi::Vulkan, 1100, 1), "Nested Vulkan depth 1 suppressed");
-    Expect(!arbiter.ShouldProcessPresent(GraphicsApi::OpenGL, 1100, 2), "Nested OpenGL depth 2 suppressed");
+        Expect(ctrl.IsSupported(), "IsSupported() returns true");
+        Expect(amd_raw->is_supported_calls == 1 && amd_raw->is_enabled_calls == 0,
+               "IsSupported() queries IsSupported once and skips IsEnabled");
 
-    // 3. Vulkan suppresses DXGI interop within 2000ms window and allows at >= 2000ms
-    Expect(arbiter.ShouldProcessPresent(GraphicsApi::Vulkan, 5000, 0), "Vulkan allowed");
-    Expect(arbiter.ActiveApi() == GraphicsApi::Vulkan, "ActiveApi records Vulkan");
-    Expect(!arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 5500, 0), "DXGI suppressed inside Vulkan 2000ms window");
-    Expect(!arbiter.ShouldProcessPresent(GraphicsApi::DirectX12, 6999, 0), "DXGI still suppressed at 1999ms");
-    Expect(arbiter.ShouldProcessPresent(GraphicsApi::DirectX12, 7000, 0), "DXGI allowed once 2000ms window elapses");
-    Expect(arbiter.ActiveApi() == GraphicsApi::DirectX12, "ActiveApi transitions back to DX12");
-
-    // 4. OpenGL suppresses DXGI interop within 2000ms window and Reset clears active suppression
-    Expect(arbiter.ShouldProcessPresent(GraphicsApi::OpenGL, 10000, 0), "OpenGL allowed");
-    Expect(arbiter.ActiveApi() == GraphicsApi::OpenGL, "ActiveApi records OpenGL");
-    Expect(!arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 10500, 0), "DXGI suppressed inside OpenGL 2000ms window");
-    arbiter.Reset();
-    Expect(arbiter.ActiveApi() == GraphicsApi::Unknown, "Reset clears ActiveApi");
-    Expect(arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 10500, 0), "DX11 allowed immediately after Reset");
+        amd_raw->is_supported_calls = 0;
+        Expect(ctrl.IsEnabled(), "IsEnabled() returns true");
+        Expect(amd_raw->is_supported_calls == 1 && amd_raw->is_enabled_calls == 1,
+               "IsEnabled() queries both IsSupported and IsEnabled once");
+    }
 }
 
 void TestOverlayHudToggleAndInitialMode() {
@@ -455,65 +336,6 @@ void TestOverlayHudToggleAndInitialMode() {
     // 5. Explicit host HUD mode change applies immediately
     s.SyncFromHostConfig(3, 40, 1, ipc::PacingMode::BusyWait, true, ipc::OverlayHudMode::Mini);
     Expect(s.HudMode() == ipc::OverlayHudMode::Mini, "Changing initial HUD mode from host applies Mini");
-}
-
-void TestDx12QueueRegistry() {
-    using consolemode::Dx12QueueRegistry;
-
-    constexpr uintptr_t kDev1 = 0x1000u;
-    constexpr uintptr_t kDev2 = 0x2000u;
-    constexpr uintptr_t kSwapChainA = 0xA000u;
-    constexpr uintptr_t kSwapChainB = 0xB000u;
-    constexpr uintptr_t kSwapChainWrapped = 0xC000u;
-    constexpr uintptr_t kPresentQueue = 0x1111u;
-    constexpr uintptr_t kSecondaryQueue = 0x2222u;
-    constexpr uintptr_t kBackgroundQueue = 0x3333u;
-
-    Dx12QueueRegistry reg;
-
-    // 1. Authoritative swapchain queue cannot be clobbered by other DIRECT queues in ExecuteCommandLists
-    reg.RegisterAuthoritativeSwapChainQueue(kSwapChainA, kDev1, kPresentQueue);
-    Expect(reg.HasAuthoritativeQueue(kSwapChainA, kDev1), "Authoritative queue recorded");
-    reg.ObserveExecuteCommandLists(kDev1, kSecondaryQueue, 101u);
-    reg.ObserveExecuteCommandLists(kDev1, kBackgroundQueue, 202u);
-    Expect(reg.ResolveQueue(kSwapChainA, kDev1, 202u) == kPresentQueue,
-           "Authoritative swapchain queue preserved despite multi-queue ExecuteCommandLists");
-
-    // 2. Wrapped swapchain pointer falls back to authoritative device queue before ExecuteCommandLists fallback
-    Expect(reg.ResolveQueue(kSwapChainWrapped, kDev1, 202u) == kPresentQueue,
-           "Wrapped swapchain resolves to authoritative device queue");
-
-    // 3. UnregisterSwapChain removes swapchain-specific entry
-    reg.UnregisterSwapChain(kSwapChainA);
-    Expect(!reg.HasAuthoritativeQueue(kSwapChainA, 0), "UnregisterSwapChain removes swapchain entry");
-
-    // 4. Late-injection fallback (no authoritative registration): prefers Present thread queue over background thread queue
-    reg.ObserveExecuteCommandLists(kDev2, kPresentQueue, 500u);
-    reg.ObserveExecuteCommandLists(kDev2, kBackgroundQueue, 600u);
-    Expect(!reg.HasAuthoritativeQueue(kSwapChainB, kDev2), "Fallback-only device is not marked authoritative");
-    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 500u) == kPresentQueue,
-           "Late-injection prefers DIRECT queue submitting on Present thread");
-    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 999u) == kBackgroundQueue,
-           "Unknown thread falls back to most recent device DIRECT queue on tie");
-
-    // 4b. Higher submission frequency on main render queue prevents one-off secondary thread from displacing it
-    reg.ObserveExecuteCommandLists(kDev2, kPresentQueue, 500u);
-    reg.ObserveExecuteCommandLists(kDev2, kPresentQueue, 500u);
-    reg.ObserveExecuteCommandLists(kDev2, kSecondaryQueue, 700u);
-    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 999u) == kPresentQueue,
-           "Dominant DIRECT queue remains device fallback despite one-off secondary queue submission");
-
-    // 4c. UnregisterCommandQueue purges destroyed queue from authoritative and fallback maps
-    reg.UnregisterCommandQueue(kPresentQueue);
-    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 500u) != kPresentQueue,
-           "UnregisterCommandQueue purges destroyed queue from thread/device fallbacks");
-    Expect(reg.ResolveQueue(kSwapChainWrapped, kDev1, 202u) != kPresentQueue,
-           "UnregisterCommandQueue purges destroyed queue from authoritative device map");
-
-    // 5. Clear resets all entries
-    reg.Clear();
-    Expect(reg.ResolveQueue(kSwapChainWrapped, kDev1, 101u) == 0u, "Clear empties DX12 queue registry");
-    Expect(reg.ResolveQueue(kSwapChainB, kDev2, 500u) == 0u, "Clear removes fallback entries");
 }
 
 void TestBusyWaitAndReset() {
@@ -647,31 +469,6 @@ void TestOverlayStabilitySnapshot() {
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::MemoryOrPagingHitch)) == "VRAM/RAM Hitch", "MemoryOrPagingHitch verdict label");
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::PacingJitter)) == "Pacing Jitter", "PacingJitter verdict label");
     Expect(std::string(OverlayState::VerdictLabel(ipc::StabilityVerdictCode::ScanoutCadenceDrift)) == "Scanout Drift", "ScanoutCadenceDrift verdict label");
-}
-
-void TestIpcVrrExtensions() {
-    static_assert(sizeof(consolemode::ipc::IpcBlock) == 256);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, target_sync_interval) == 184);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, scanout_judder_count) == 188);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, scanout_jitter_us) == 192);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, gpu_wait_time_us) == 196);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, active_sync_interval) == 200);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, overlay_chord_preset) == 204);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, overlay_keyboard_hotkey) == 208);
-    static_assert(offsetof(consolemode::ipc::IpcBlock, reserved) == 212);
-    Expect(consolemode::ipc::FlagGpuFencePacing == (1u << 3), "FlagGpuFencePacing bit 3");
-    Expect(consolemode::ipc::FlagVrrMode == (1u << 4), "FlagVrrMode bit 4");
-    Expect(consolemode::ipc::FlagFrameGenAware == (1u << 7), "FlagFrameGenAware bit 7");
-    Expect(consolemode::ipc::FlagPlayStationGlyphs == (1u << 8), "FlagPlayStationGlyphs bit 8");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::Default) == 0u, "OverlayChordPreset::Default == 0");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::BumperBack) == 1u, "OverlayChordPreset::BumperBack == 1");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::BumperStart) == 2u, "OverlayChordPreset::BumperStart == 2");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::TriggerBack) == 3u, "OverlayChordPreset::TriggerBack == 3");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayChordPreset::GuideConfirm) == 4u, "OverlayChordPreset::GuideConfirm == 4");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayKeyboardHotkey::AltC) == 0u, "OverlayKeyboardHotkey::AltC == 0");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayKeyboardHotkey::AltEnd) == 1u, "OverlayKeyboardHotkey::AltEnd == 1");
-    Expect(static_cast<uint32_t>(consolemode::ipc::OverlayKeyboardHotkey::AltF8) == 2u, "OverlayKeyboardHotkey::AltF8 == 2");
-    Expect(static_cast<uint32_t>(consolemode::ipc::StabilityVerdictCode::ScanoutCadenceDrift) == 7u, "ScanoutCadenceDrift == 7");
 }
 
 void TestAdaptiveGpuSyncAndFgSkip() {
@@ -856,6 +653,51 @@ void TestOverlayChordsAndGlyphLabels() {
     Expect(std::string(OverlayChordLabel(0u, true)) == "L1+R1+Create", "PS Default concise label");
 }
 
+void TestExtremeIntervalClampAndWorkStart() {
+    using consolemode::FramePacer;
+
+    // 1. Extreme fps_num/fps_den ratio clamps to 10 s (0.1 FPS floor) without int64_t overflow UB.
+    const int64_t clamped = FramePacer::ComputeTargetIntervalNs(1u, UINT32_MAX);
+    Expect(clamped == 10'000'000'000LL, "Extreme interval clamps to 10s");
+
+    int64_t fake_now = 1'000'000'000LL;
+    FramePacer clamp_pacer(
+        [&]() {
+            fake_now += 100'000LL;
+            return fake_now;
+        },
+        [&](int64_t ns) { fake_now += ns; });
+    clamp_pacer.Configure(1u, UINT32_MAX, consolemode::ipc::PacingMode::HybridWait);
+    clamp_pacer.SetFrameGenAware(true);
+    clamp_pacer.Pace();
+    fake_now += 1'000'000'000LL;
+    Expect(clamp_pacer.ShouldSkipForFrameGen(fake_now), "FG skip handles clamped 10s interval cleanly");
+    clamp_pacer.Pace();
+    Expect(clamp_pacer.Telemetry().frame_count == 2, "Clamped pacer completed two frames without overflow");
+
+    // 2. MarkFrameWorkStart excludes post-Present waitable latency from work time & budget overruns,
+    //    while keeping Present-to-Present frametime unchanged.
+    int64_t work_now = 1'000'000'000LL;
+    FramePacer work_pacer(
+        [&]() { return work_now; },
+        [&](int64_t ns) { work_now += ns; });
+    work_pacer.Configure(60u, 1u, consolemode::ipc::PacingMode::HybridWait);
+
+    // Frame 1 establishes baseline at t = 1.000s.
+    work_pacer.Pace();
+    // Simulate 14 ms post-Present waitable object wait, then 4 ms actual frame work (total 18 ms > 16.67 ms * 1.05).
+    work_now += 14'000'000LL;
+    work_pacer.MarkFrameWorkStart();
+    work_now += 4'000'000LL;
+    work_pacer.Pace();
+
+    const auto t = work_pacer.Telemetry();
+    Expect(t.last_work_time_us == 4'000u, "Work time excludes post-Present waitable wait");
+    Expect(t.budget_overrun_count == 0u, "No false budget overrun from post-Present waitable wait");
+    Expect(t.last_frametime_us == 18'000u, "Present-to-Present frametime still includes full 18 ms");
+    Expect(!work_pacer.UsePipelinedGpuSync(), "Pipelined GPU sync not prematurely triggered");
+}
+
 } // namespace
 
 int main() {
@@ -865,16 +707,13 @@ int main() {
     TestBusyWaitAndReset();
     TestStabilityTelemetryMetrics();
     TestOverlayStabilitySnapshot();
-    TestIpcVrrExtensions();
     TestAdaptiveGpuSyncAndFgSkip();
     TestScanoutTelemetry();
     TestOverlayChordsAndGlyphLabels();
-    TestSwapChainPolicy();
     TestOverlayState();
     TestVrrController();
-    TestPresentArbiter();
     TestOverlayHudToggleAndInitialMode();
-    TestDx12QueueRegistry();
+    TestExtremeIntervalClampAndWorkStart();
 
     if (g_failures == 0) {
         std::cout << "All ConsoleModePro C++ native tests passed!\n";

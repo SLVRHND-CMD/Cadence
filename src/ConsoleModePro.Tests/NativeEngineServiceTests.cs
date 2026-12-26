@@ -306,7 +306,7 @@ public sealed class NativeEngineServiceTests
             injectDll: (uint _, string _, out string err) => { injectCount++; err = ""; return true; },
             isProcessAlive: (_, _) => true,
             isReparsePoint: _ => false,
-            computeFileSha256: null);
+            computeFileSha256: _ => null);
 
         NativeAttachResult result = service.AttachAndConfigure(
             "game.exe",
@@ -490,5 +490,197 @@ public sealed class NativeEngineServiceTests
         Assert.Equal(4.5, status.StabilityTelemetry.ScanoutJitterMs, 2);
         Assert.Equal(12.3, status.StabilityTelemetry.GpuWaitTimeMs, 2);
         Assert.Equal(3u, status.StabilityTelemetry.ActiveSyncInterval);
+    }
+
+    private sealed class ThrowingAfterDisposeIpcStore : INativeIpcStore
+    {
+        private bool _disposed;
+        public bool IsInitialized { get; private set; }
+        public int DisposeCount { get; private set; }
+        public NativeIpcBlock Current { get; private set; }
+
+        public bool TryInitialize(IAppLogger logger)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            IsInitialized = true;
+            return true;
+        }
+
+        public NativeIpcBlock Read()
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return Current;
+        }
+
+        public void Write(in NativeIpcBlock block)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Current = block;
+        }
+
+        public void WriteHostConfig(uint publishEvenSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides, uint targetSyncInterval = 0, uint overlayChordPreset = 0, uint overlayKeyboardHotkey = 0)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            NativeIpcBlock updated = Current;
+            updated.ApplyHostConfigPayload(publishEvenSequence, in payload, resetOverlayOverrides);
+            updated.TargetSyncInterval = targetSyncInterval;
+            updated.OverlayChordPreset = overlayChordPreset;
+            updated.OverlayKeyboardHotkey = overlayKeyboardHotkey;
+            Current = updated;
+        }
+
+        public void WriteStabilitySnapshot(in NativeStabilityIpcPayload payload)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            NativeIpcBlock updated = Current;
+            updated.ApplyStabilityPayload(in payload);
+            Current = updated;
+        }
+
+        public void Dispose()
+        {
+            _disposed = true;
+            IsInitialized = false;
+            DisposeCount++;
+        }
+    }
+
+    [Fact]
+    public void Dispose_GuardsSubsequentIpcCalls_AndIsIdempotent()
+    {
+        var ipcStore = new ThrowingAfterDisposeIpcStore();
+        var service = new NativeEngineService(
+            logger: NullAppLogger.Instance,
+            hookDllPath: "hook.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (7777u, 100L),
+            injectDll: (uint _, string _, out string err) => { err = string.Empty; return true; },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
+
+        Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.ForceFlipModel).Succeeded);
+        Assert.Equal(7777u, ipcStore.Current.TargetPid);
+
+        service.Dispose();
+        Assert.Equal(0u, ipcStore.Current.TargetPid);
+        Assert.Equal(1, ipcStore.DisposeCount);
+
+        // Second Dispose is a no-op.
+        service.Dispose();
+        Assert.Equal(1, ipcStore.DisposeCount);
+
+        // All IPC methods must return safely without touching the disposed store.
+        NativeEngineStatus status = service.GetStatus();
+        Assert.False(status.IpcInitialized);
+        Assert.False(service.AttachAndConfigure("game.exe", new RationalFps(60, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None).Succeeded);
+        Assert.False(service.UpdateActiveConfig(new RationalFps(40, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None));
+        Assert.False(service.UpdateStabilityStatus(StabilityVerdict.Stable, StabilityOptimizationFlags.None, 60u, null));
+        service.ClearActiveConfig();
+    }
+
+    [Fact]
+    public void AttachAndConfigure_WhenExpectedExePathIsProtected_RefusesBeforeFindingProcess()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        bool finderCalled = false;
+        using var service = new NativeEngineService(
+            logger: NullAppLogger.Instance,
+            hookDllPath: "hook.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentityWithPath: (_, _) =>
+            {
+                finderCalled = true;
+                return (1234u, 500L);
+            },
+            injectDll: (uint _, string _, out string err) => { err = string.Empty; return true; },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
+
+        NativeAttachResult result = service.AttachAndConfigure(
+            exeName: "game.exe",
+            targetFps: new RationalFps(60, 1),
+            pacingMode: NativePacingMode.HybridWait,
+            flags: NativeFeatureFlags.None,
+            expectedExePath: @"C:\Windows\explorer.exe");
+
+        Assert.False(result.Succeeded);
+        Assert.False(finderCalled);
+    }
+
+    [Fact]
+    public void VerifyOpenedProcessIdentity_RejectsPidReuseProtectedExeAndPathMismatch()
+    {
+        const long expectedStart = 638000000000000000L;
+        const string expectedName = "game.exe";
+        string expectedPath = Path.Combine(Path.GetTempPath(), "CadenceTests", "game.exe");
+        string otherPath = Path.Combine(Path.GetTempPath(), "OtherDir", "game.exe");
+
+        // Start-time mismatch (PID reuse)
+        Assert.False(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            expectedStart + 1000L,
+            expectedName,
+            expectedPath,
+            expectedPath,
+            out _));
+
+        // Missing actualStartTimeUtcTicks when expected != 0
+        Assert.False(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            null,
+            expectedName,
+            expectedPath,
+            expectedPath,
+            out _));
+
+        // Missing image path fails closed
+        Assert.False(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            expectedStart,
+            expectedName,
+            expectedPath,
+            null,
+            out _));
+
+        // Protected executable rejected
+        Assert.False(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            expectedStart,
+            "dwm.exe",
+            null,
+            Path.Combine(Path.GetTempPath(), "dwm.exe"),
+            out _));
+
+        // Executable name mismatch rejected
+        Assert.False(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            expectedStart,
+            expectedName,
+            null,
+            Path.Combine(Path.GetTempPath(), "other.exe"),
+            out _));
+
+        // Full expected path mismatch rejected
+        Assert.False(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            expectedStart,
+            expectedName,
+            expectedPath,
+            otherPath,
+            out _));
+
+        // Exact match succeeds
+        Assert.True(NativeEngineService.VerifyOpenedProcessIdentity(
+            expectedStart,
+            expectedStart,
+            expectedName,
+            expectedPath,
+            expectedPath,
+            out string okErr));
+        Assert.Equal(string.Empty, okErr);
     }
 }

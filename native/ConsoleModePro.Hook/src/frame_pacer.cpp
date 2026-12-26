@@ -33,6 +33,7 @@ namespace consolemode {
 namespace {
 constexpr int64_t kNsPerSecond = 1'000'000'000LL;
 constexpr int64_t kSpinMarginNs = 1'500'000LL; // 1.5 ms hybrid spin-wait margin
+constexpr int64_t kMaxTargetIntervalNs = 10'000'000'000LL; // 10 s cap (0.1 FPS floor) prevents int64 overflow UB
 } // namespace
 
 FramePacer::FramePacer()
@@ -49,7 +50,7 @@ int64_t FramePacer::ComputeTargetIntervalNs(uint32_t fps_num, uint32_t fps_den) 
     // Use 64-bit integer arithmetic with rounding to nearest nanosecond.
     const uint64_t numerator = static_cast<uint64_t>(kNsPerSecond) * static_cast<uint64_t>(fps_den);
     const uint64_t interval = (numerator + (fps_num / 2u)) / static_cast<uint64_t>(fps_num);
-    return static_cast<int64_t>(interval);
+    return static_cast<int64_t>(std::min<uint64_t>(interval, static_cast<uint64_t>(kMaxTargetIntervalNs)));
 }
 
 void FramePacer::Configure(uint32_t fps_num, uint32_t fps_den, ipc::PacingMode mode) {
@@ -64,6 +65,7 @@ void FramePacer::Configure(uint32_t fps_num, uint32_t fps_den, ipc::PacingMode m
 void FramePacer::Reset() {
     next_deadline_ns_ = 0;
     last_present_ns_ = 0;
+    last_work_start_ns_ = 0;
     last_any_present_ns_ = 0;
     frame_count_ = 0;
     last_frametime_us_ = 0;
@@ -116,6 +118,10 @@ bool FramePacer::ShouldSkipForFrameGen(int64_t entry_now_ns) const {
     return delta_ns < threshold_ns;
 }
 
+void FramePacer::MarkFrameWorkStart() {
+    last_work_start_ns_ = clock_fn_();
+}
+
 void FramePacer::Pace(uint64_t gpu_wait_us, bool is_fg_interpolated) {
     int64_t now = clock_fn_();
     const int64_t entry_now = now;
@@ -143,8 +149,9 @@ void FramePacer::Pace(uint64_t gpu_wait_us, bool is_fg_interpolated) {
         }
     }
 
-    if (last_present_ns_ != 0 && entry_now >= last_present_ns_) {
-        const int64_t work_ns = entry_now - last_present_ns_;
+    const int64_t work_origin_ns = (last_work_start_ns_ != 0) ? last_work_start_ns_ : last_present_ns_;
+    if (work_origin_ns != 0 && entry_now >= work_origin_ns) {
+        const int64_t work_ns = entry_now - work_origin_ns;
         last_work_time_us_ = static_cast<uint64_t>(work_ns / 1000LL);
         work_window_ns_[work_index_] = work_ns;
         work_index_ = (work_index_ + 1) % kWindowSize;
@@ -254,6 +261,7 @@ void FramePacer::Pace(uint64_t gpu_wait_us, bool is_fg_interpolated) {
     }
 
     last_present_ns_ = now;
+    last_work_start_ns_ = 0;
     last_any_present_ns_ = now;
     ++frame_count_;
 }

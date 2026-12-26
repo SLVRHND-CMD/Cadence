@@ -260,6 +260,19 @@ public sealed class DisplayService : IDisplayService
             if (!IsMatchingOrNtscAliasHz(refreshRateHz, verifiedHz))
             {
                 _logger.Warn("Display", $"Requested {refreshRateHz}Hz on '{resolvedName}', Win32 returned SUCCESS, but live display reports {verifiedHz}Hz.");
+                if (previousHz > 0 && !IsMatchingOrNtscAliasHz(previousHz, verifiedHz))
+                {
+                    mode.dmDisplayFrequency = (uint)previousHz;
+                    int revertResult = ChangeDisplaySettingsExW(targetDevice, ref mode, IntPtr.Zero, 0, IntPtr.Zero);
+                    if (revertResult != DISP_CHANGE_SUCCESSFUL)
+                    {
+                        _logger.Error("Display", $"Failed reverting '{resolvedName}' from mismatched {verifiedHz}Hz back to {previousHz}Hz: {DescribeDispChangeResult(revertResult)}.");
+                    }
+                    else
+                    {
+                        _logger.Info("Display", $"Reverted '{resolvedName}' back to {previousHz}Hz after readback mismatch ({verifiedHz}Hz).");
+                    }
+                }
                 return false;
             }
             else

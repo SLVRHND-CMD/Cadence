@@ -43,6 +43,9 @@ public:
     bool Initialize();
     void Shutdown();
 
+    GpuVendor Vendor() const;
+    bool IsSupported() const;
+    bool IsEnabled() const;
     VrrStatus QueryStatus() const;
     bool SetEnabled(bool enabled);
 

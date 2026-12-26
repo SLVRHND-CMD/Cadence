@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using ConsoleModePro.Models;
 using ConsoleModePro.Services.Interfaces;
 
@@ -72,12 +74,9 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
 
         lock (_sync)
         {
-            if (_savedStates.TryGetValue(pid, out SavedProcessState? existing))
+            if (_savedStates.Count > 32)
             {
-                return new ProcessOptimizationResult(
-                    existing.Flags != StabilityOptimizationFlags.None,
-                    existing.Flags,
-                    FormatSummary(existing.Flags));
+                PruneStaleStatesLocked();
             }
 
             nint handle = OpenTargetProcess(pid);
@@ -95,6 +94,27 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
                     _logger.Warn("Optimizer", $"Unable to read creation time for '{normalized}' (PID {pid}); skipping optimization.");
                     return new ProcessOptimizationResult(false, StabilityOptimizationFlags.None, "Could not verify target process identity.");
                 }
+
+                string? actualImagePath = TryGetProcessImagePath(handle);
+                if (!string.IsNullOrWhiteSpace(actualImagePath) && NativeEngineService.CheckProtectedExecutable(actualImagePath))
+                {
+                    _logger.Warn("Optimizer", $"Blocked process optimization on protected executable '{actualImagePath}' (PID {pid}).");
+                    return new ProcessOptimizationResult(false, StabilityOptimizationFlags.None, $"Blocked protected executable '{NativeEngineService.NormalizeExeName(actualImagePath)}'.");
+                }
+
+                if (_savedStates.TryGetValue(pid, out SavedProcessState? existing))
+                {
+                    if (existing.StartTimeUtcTicks == startTicks)
+                    {
+                        return new ProcessOptimizationResult(
+                            existing.Flags != StabilityOptimizationFlags.None,
+                            existing.Flags,
+                            FormatSummary(existing.Flags));
+                    }
+
+                    _savedStates.Remove(pid);
+                }
+
                 saved.StartTimeUtcTicks = startTicks;
 
                 // 1. Pin to P-cores on hybrid Intel CPUs (leaves homogeneous CPUs unrestricted)
@@ -369,6 +389,65 @@ public sealed class WindowsProcessOptimizer : IProcessOptimizer
         out long lpExitTime,
         out long lpKernelTime,
         out long lpUserTime);
+
+    private void PruneStaleStatesLocked()
+    {
+        List<uint> stale = [];
+        foreach ((uint pid, SavedProcessState state) in _savedStates)
+        {
+            nint handle = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+            if (handle == 0)
+            {
+                stale.Add(pid);
+                continue;
+            }
+
+            try
+            {
+                if (!TryGetProcessCreationTimeTicks(handle, out long currentTicks) ||
+                    currentTicks != state.StartTimeUtcTicks)
+                {
+                    stale.Add(pid);
+                }
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
+
+        foreach (uint pid in stale)
+        {
+            _savedStates.Remove(pid);
+        }
+    }
+
+    private static string? TryGetProcessImagePath(nint handle)
+    {
+        try
+        {
+            var sb = new StringBuilder(1024);
+            uint size = (uint)sb.Capacity;
+            if (QueryFullProcessImageNameW(handle, 0, sb, ref size) && size > 0)
+            {
+                return sb.ToString(0, (int)Math.Min(size, (uint)sb.Length));
+            }
+        }
+        catch
+        {
+            // Best-effort verification; fall through.
+        }
+
+        return null;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(
+        nint hProcess,
+        uint dwFlags,
+        StringBuilder lpExeName,
+        ref uint lpdwSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

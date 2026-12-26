@@ -134,7 +134,10 @@ public sealed class UpdateServiceTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
         }));
 
-        var updater = new UpdateService(httpClient: http, currentVersion: new Version(1, 2, 0));
+        using var updater = new UpdateService(
+            httpClient: http,
+            currentVersion: new Version(1, 2, 0),
+            tempRootDirectory: _tempRoot);
         var update = new UpdateCheckResult(
             true,
             "v1.2.0",
@@ -168,7 +171,11 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task DownloadAndStageUpdateAsync_FailsClosedOnMissingChecksumMismatchOrZipSlip()
     {
-        var updaterNoSha = new UpdateService(currentVersion: new Version(1, 2, 0));
+        using var unusedHttp = new HttpClient(new FakeHandler(_ => throw new InvalidOperationException("Unexpected HTTP request")));
+        using var updaterNoSha = new UpdateService(
+            httpClient: unusedHttp,
+            currentVersion: new Version(1, 2, 0),
+            tempRootDirectory: _tempRoot);
         UpdateApplyResult missingSha = await updaterNoSha.DownloadAndStageUpdateAsync(new UpdateCheckResult(
             true, "v1.2.0", "v1.3.0",
             "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
@@ -188,7 +195,10 @@ public sealed class UpdateServiceTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
         }));
 
-        var updaterBadHash = new UpdateService(httpClient: badHashHttp, currentVersion: new Version(1, 2, 0));
+        using var updaterBadHash = new UpdateService(
+            httpClient: badHashHttp,
+            currentVersion: new Version(1, 2, 0),
+            tempRootDirectory: _tempRoot);
         UpdateApplyResult badHash = await updaterBadHash.DownloadAndStageUpdateAsync(new UpdateCheckResult(
             true, "v1.2.0", "v1.3.0",
             "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
@@ -209,7 +219,10 @@ public sealed class UpdateServiceTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(evilZip) };
         }));
 
-        var updaterEvil = new UpdateService(httpClient: evilHttp, currentVersion: new Version(1, 2, 0));
+        using var updaterEvil = new UpdateService(
+            httpClient: evilHttp,
+            currentVersion: new Version(1, 2, 0),
+            tempRootDirectory: _tempRoot);
         UpdateApplyResult zipSlip = await updaterEvil.DownloadAndStageUpdateAsync(new UpdateCheckResult(
             true, "v1.2.0", "v1.3.0",
             "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
@@ -296,5 +309,39 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Contains("Set-Location -LiteralPath ([System.IO.Path]::GetTempPath())", script, StringComparison.Ordinal);
         Assert.Contains("Move-Item -LiteralPath $install -Destination $renamedInstall -Force", script, StringComparison.Ordinal);
         Assert.Contains("Join-Path $renamedInstall 'Cadence.exe'", script, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("../evil.zip")]
+    [InlineData(@"..\evil.zip")]
+    [InlineData(@"C:\evil.zip")]
+    [InlineData(@"sub\update.zip")]
+    [InlineData("sub/update.zip")]
+    public async Task DownloadAndStageUpdateAsync_RejectsPathTraversalAssetName(string badAssetName)
+    {
+        bool httpCalled = false;
+        using var http = new HttpClient(new FakeHandler(_ =>
+        {
+            httpCalled = true;
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }));
+
+        using var updater = new UpdateService(
+            httpClient: http,
+            currentVersion: new Version(1, 2, 0),
+            tempRootDirectory: _tempRoot);
+        UpdateApplyResult result = await updater.DownloadAndStageUpdateAsync(new UpdateCheckResult(
+            true,
+            "v1.2.0",
+            "v1.3.0",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/Cadence-v1.3.0-win-x64.zip",
+            "https://github.com/SLVRHND-CMD/Cadence/releases/download/v1.3.0/SHA256SUMS.txt",
+            badAssetName,
+            string.Empty,
+            "Update"));
+
+        Assert.False(result.Succeeded);
+        Assert.False(httpCalled);
+        Assert.Contains("unsafe", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 }

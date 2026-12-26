@@ -16,6 +16,7 @@
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace consolemode::vulkan_hook {
@@ -28,6 +29,7 @@ struct DeviceTrack {
     uint32_t api_version = VK_API_VERSION_1_0;
     uint32_t graphics_queue_family = 0;
     VkQueue graphics_queue = VK_NULL_HANDLE;
+    std::unordered_set<VkQueue> graphics_queues;
     PFN_vkGetDeviceProcAddr get_device_proc_addr = nullptr;
     PFN_vkGetSwapchainImagesKHR get_swapchain_images = nullptr;
 };
@@ -309,7 +311,8 @@ VkResult HandleVkQueuePresent(
                     sc.hwnd != nullptr &&
                     !sc.images.empty() &&
                     image_index < static_cast<uint32_t>(sc.images.size()) &&
-                    dev.graphics_queue == queue &&
+                    (dev.graphics_queue == queue ||
+                     dev.graphics_queues.find(queue) != dev.graphics_queues.end()) &&
                     dev.get_device_proc_addr != nullptr) {
                     images_copy = sc.images;
                     cb_args.ctx.instance = dev.instance;
@@ -505,11 +508,10 @@ void RecordDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queu
 
     std::lock_guard<std::mutex> lock(g_vk_track_mutex);
     g_queue_to_device[queue] = device;
-    if (queueIndex == 0u) {
-        auto it = g_devices.find(device);
-        if (it != g_devices.end() &&
-            queueFamilyIndex == it->second.graphics_queue_family &&
-            it->second.graphics_queue == VK_NULL_HANDLE) {
+    auto it = g_devices.find(device);
+    if (it != g_devices.end() && queueFamilyIndex == it->second.graphics_queue_family) {
+        it->second.graphics_queues.insert(queue);
+        if (it->second.graphics_queue == VK_NULL_HANDLE || queueIndex == 0u) {
             it->second.graphics_queue = queue;
         }
     }
@@ -713,8 +715,59 @@ void VKAPI_CALL DispatchVkDestroyDevice(
     }
 }
 
+PFN_vkVoidFunction VKAPI_CALL HookedVkGetDeviceProcAddr(VkDevice device, const char* pName);
+
 PFN_vkVoidFunction VKAPI_CALL HookedVkGetInstanceProcAddr(VkInstance instance, const char* pName) {
-    return g_orig_vk_get_instance_proc_addr(instance, pName);
+    PFN_vkVoidFunction fn = g_orig_vk_get_instance_proc_addr(instance, pName);
+    if (fn == nullptr || pName == nullptr ||
+        g_in_internal_vk_create.load(std::memory_order_acquire)) {
+        return fn;
+    }
+
+    if (std::strcmp(pName, "vkGetInstanceProcAddr") == 0) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkGetInstanceProcAddr);
+    }
+    if (std::strcmp(pName, "vkGetDeviceProcAddr") == 0 && g_orig_vk_get_device_proc_addr != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkGetDeviceProcAddr);
+    }
+    if (std::strcmp(pName, "vkCreateInstance") == 0 && g_orig_vk_create_instance != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkCreateInstance);
+    }
+    if (std::strcmp(pName, "vkDestroyInstance") == 0 && g_orig_vk_destroy_instance != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkDestroyInstance);
+    }
+    if (std::strcmp(pName, "vkEnumeratePhysicalDevices") == 0 && g_orig_vk_enum_phys_devices != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkEnumeratePhysicalDevices);
+    }
+    if (std::strcmp(pName, "vkCreateWin32SurfaceKHR") == 0 && g_orig_vk_create_win32_surface != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkCreateWin32SurfaceKHR);
+    }
+    if (std::strcmp(pName, "vkDestroySurfaceKHR") == 0 && g_orig_vk_destroy_surface != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkDestroySurfaceKHR);
+    }
+    if (std::strcmp(pName, "vkCreateDevice") == 0 && g_orig_vk_create_device != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkCreateDevice);
+    }
+    if (std::strcmp(pName, "vkDestroyDevice") == 0 && g_orig_vk_destroy_device != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkDestroyDevice);
+    }
+    if (std::strcmp(pName, "vkGetDeviceQueue") == 0 && g_orig_vk_get_device_queue != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkGetDeviceQueue);
+    }
+    if (std::strcmp(pName, "vkGetDeviceQueue2") == 0 && g_orig_vk_get_device_queue2 != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkGetDeviceQueue2);
+    }
+    if (std::strcmp(pName, "vkCreateSwapchainKHR") == 0 && g_orig_vk_create_swapchain != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkCreateSwapchainKHR);
+    }
+    if (std::strcmp(pName, "vkDestroySwapchainKHR") == 0 && g_orig_vk_destroy_swapchain != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkDestroySwapchainKHR);
+    }
+    if (std::strcmp(pName, "vkQueuePresentKHR") == 0 && g_orig_vk_queue_present != nullptr) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedVkQueuePresentKHR);
+    }
+
+    return fn;
 }
 
 PFN_vkVoidFunction VKAPI_CALL HookedVkGetDeviceProcAddr(VkDevice device, const char* pName) {

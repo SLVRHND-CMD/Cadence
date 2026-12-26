@@ -55,8 +55,12 @@ public:
     // Computes exact target frame interval in nanoseconds (0 when uncapped).
     static int64_t ComputeTargetIntervalNs(uint32_t fps_num, uint32_t fps_den);
 
+    // Marks the start of CPU/GPU work for the next frame (e.g., right after a post-Present waitable wait)
+    // so display/queue wait latency is excluded from measured work time and budget overruns.
+    void MarkFrameWorkStart();
+
     // Executes pacing wait at Present() boundary and updates telemetry.
-    // Wall-clock elapsed time since last Present() includes any GPU wait run immediately before Pace().
+    // Wall-clock elapsed time since last Present() (or MarkFrameWorkStart()) includes any GPU wait run immediately before Pace().
     void Pace(uint64_t gpu_wait_us = 0, bool is_fg_interpolated = false);
 
     // Records a physical scanout timestamp and refresh counter from GetFrameStatistics (or fallback QPC).
@@ -81,6 +85,7 @@ private:
 
     int64_t next_deadline_ns_ = 0;
     int64_t last_present_ns_ = 0;
+    int64_t last_work_start_ns_ = 0;
     int64_t last_any_present_ns_ = 0;
     uint64_t frame_count_ = 0;
     uint64_t last_frametime_us_ = 0;

@@ -38,6 +38,8 @@ public partial class App : Application
     private ISystemTelemetryProvider? _telemetryProvider;
     private StabilityGuardService? _stabilityGuard;
     private SessionOrchestrator? _orchestrator;
+    private UpdateService? _updateService;
+    private UpscalerDownloader? _upscalerDownloader;
     private TrayManager? _trayManager;
     private MainWindow? _mainWindow;
     private SessionState _lastObservedState = SessionState.Idle;
@@ -94,7 +96,8 @@ public partial class App : Application
         _processWatcher = new ProcessWatcher(_logger);
         _processOptimizer = new WindowsProcessOptimizer(_logger);
         _telemetryProvider = new WindowsSystemTelemetryProvider(_logger);
-        IUpdateService updateService = new UpdateService(_logger);
+        _updateService = new UpdateService(_logger);
+        _upscalerDownloader = new UpscalerDownloader(_logger);
         IAudioEndpointService audioService = new WindowsAudioEndpointService(_logger);
         IGamepadInputService gamepadService = new XInputGamepadInputService(_logger);
 
@@ -139,11 +142,11 @@ public partial class App : Application
             _logger,
             new GameLauncher(_logger),
             new UpscalerManager(_logger),
-            new UpscalerDownloader(_logger),
+            _upscalerDownloader,
             OpenLogsFolder,
             new MultiStorefrontLibraryScanner(_logger),
             _stabilityGuard,
-            updateService,
+            _updateService,
             audioService,
             gamepadService);
 
@@ -275,6 +278,7 @@ public partial class App : Application
         SystemEvents.SessionEnding -= OnSystemSessionEnding;
         _shutdownCts?.Cancel();
         _showWindowEvent?.Set();
+        _mainWindow?.CleanupResources();
 
         if (_orchestrator is not null)
         {
@@ -287,6 +291,8 @@ public partial class App : Application
         _processWatcher?.Dispose();
         _nativeEngine?.Dispose();
         _vrrProvider?.Dispose();
+        _updateService?.Dispose();
+        _upscalerDownloader?.Dispose();
         _trayManager?.Dispose();
         _showWindowEvent?.Dispose();
         _shutdownCts?.Dispose();

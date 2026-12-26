@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [switch]$NoRestore
+    [switch]$NoRestore,
+    [switch]$SkipTests
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,11 +44,35 @@ if ($LASTEXITCODE -ne 0) {
     throw "cmake build failed with exit code $LASTEXITCODE."
 }
 
+if (-not $SkipTests) {
+    Write-Host "Running native C++ tests..."
+    & ctest --test-dir $nativeBuildDir -C Release --output-on-failure
+    if ($LASTEXITCODE -ne 0) {
+        throw "Native C++ tests failed with exit code $LASTEXITCODE."
+    }
+}
+
 if (-not (Test-Path -LiteralPath $nativeHookDll)) {
     throw "Expected native hook DLL not found at '$nativeHookDll'."
 }
 if (-not (Test-Path -LiteralPath $nativeDriversDll)) {
     throw "Expected native drivers DLL not found at '$nativeDriversDll'."
+}
+
+if (-not $SkipTests) {
+    Write-Host "Running C# unit tests..."
+    $testArgs = @(
+        "test", (Join-Path $PSScriptRoot "ConsoleModePro.sln"),
+        "-c", "Release",
+        "--nologo"
+    )
+    if ($NoRestore) {
+        $testArgs += "--no-restore"
+    }
+    & dotnet @testArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "C# unit tests failed with exit code $LASTEXITCODE."
+    }
 }
 
 if (Test-Path -LiteralPath $stagingDir) {
@@ -112,6 +137,19 @@ Move-Item -LiteralPath $stagedDriversDll -Destination $latestDriversDll -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "LICENSE") -Destination (Join-Path $releasesDir "LICENSE") -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "NOTICE.md") -Destination (Join-Path $releasesDir "NOTICE.md") -Force
 
+$hashTargets = @(
+    @{ Path = $latestExe; Name = "Cadence.exe" },
+    @{ Path = $latestHookDll; Name = "ConsoleModePro.Hook.x64.dll" },
+    @{ Path = $latestDriversDll; Name = "ConsoleModePro.Drivers.x64.dll" }
+)
+$hashLines = foreach ($item in $hashTargets) {
+    $hash = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $($item.Name)"
+}
+$sumsPath = Join-Path $releasesDir "SHA256SUMS.txt"
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($sumsPath, ($hashLines -join "`n") + "`n", $utf8NoBom)
+
 if (Test-Path -LiteralPath $stagingDir) {
     Remove-Item -LiteralPath $stagingDir -Recurse -Force
 }
@@ -119,7 +157,7 @@ if (Test-Path -LiteralPath $stagingDir) {
 $exeMb = [Math]::Round((Get-Item -LiteralPath $latestExe).Length / 1MB, 2)
 $hookKb = [Math]::Round((Get-Item -LiteralPath $latestHookDll).Length / 1KB, 1)
 $drvKb = [Math]::Round((Get-Item -LiteralPath $latestDriversDll).Length / 1KB, 1)
-Write-Host "Published Cadence release: $latestExe ($exeMb MB) + Hook ($hookKb KB) + Drivers ($drvKb KB)"
+Write-Host "Published Cadence release: $latestExe ($exeMb MB) + Hook ($hookKb KB) + Drivers ($drvKb KB) + SHA256SUMS.txt"
 if ($savedPrevious) {
     Write-Host "Backed up previous release to: $previousDir"
 }

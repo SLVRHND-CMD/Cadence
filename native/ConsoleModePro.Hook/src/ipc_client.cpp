@@ -214,18 +214,44 @@ StabilityOverlaySnapshot IpcClient::ReadStabilitySnapshot() {
         return snap;
     }
 
-    const uint32_t target_pid = block_->target_pid;
-    if (target_pid != 0 && target_pid != current_pid_) {
-        return snap;
+    auto* raw = const_cast<ipc::IpcBlock*>(block_);
+    std::atomic_ref<uint32_t> seq_ref(raw->stability_sequence);
+
+    // Odd/even seqlock: host writes an odd sequence before mutating bytes 140..183
+    // and publishes an even sequence afterward. Retry briefly if a host write is in flight.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const uint32_t seq1 = seq_ref.load(std::memory_order_acquire);
+        if ((seq1 & 1u) != 0u) {
+            continue;
+        }
+
+        const uint32_t target_pid = block_->target_pid;
+        const uint32_t status_code = block_->stability_status_code;
+        const uint32_t stability_flags = block_->stability_flags;
+        const uint32_t recommended_fps = block_->stability_recommended_fps;
+        char culprit[sizeof(snap.culprit)]{};
+        for (size_t i = 0; i < sizeof(culprit); ++i) {
+            culprit[i] = block_->stability_culprit[i];
+        }
+
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint32_t seq2 = seq_ref.load(std::memory_order_acquire);
+        if (seq1 == seq2) {
+            if (target_pid != 0 && target_pid != current_pid_) {
+                return snap;
+            }
+            snap.verdict = SanitizeStabilityVerdict(status_code);
+            snap.stability_flags = stability_flags;
+            snap.recommended_fps = recommended_fps;
+            for (size_t i = 0; i < sizeof(snap.culprit); ++i) {
+                snap.culprit[i] = culprit[i];
+            }
+            snap.culprit[sizeof(snap.culprit) - 1] = '\0';
+            return snap;
+        }
     }
 
-    snap.verdict = SanitizeStabilityVerdict(block_->stability_status_code);
-    snap.stability_flags = block_->stability_flags;
-    snap.recommended_fps = block_->stability_recommended_fps;
-    for (size_t i = 0; i < sizeof(snap.culprit); ++i) {
-        snap.culprit[i] = block_->stability_culprit[i];
-    }
-    snap.culprit[sizeof(snap.culprit) - 1] = '\0';
+    // Host write remained in flight; return empty snapshot so caller retries next poll.
     return snap;
 }
 

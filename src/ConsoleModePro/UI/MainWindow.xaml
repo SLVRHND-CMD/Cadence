@@ -456,6 +456,7 @@
                                                Foreground="{StaticResource TextSecondaryBrush}"
                                                Margin="0,0,8,0" />
                                     <TextBox x:Name="CustomFpsTextBox"
+                                             AutomationProperties.Name="Custom target FPS"
                                              Width="75"
                                              Style="{StaticResource DarkTextBoxStyle}"
                                              Text="45"
@@ -596,7 +597,7 @@
 
                                 <StackPanel x:Name="Fsr4GpuTierPanel" Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Your AMD GPU:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="135" />
-                                    <ComboBox x:Name="Fsr4GpuTierCombo" Width="280" SelectionChanged="Fsr4GpuTierCombo_SelectionChanged">
+                                    <ComboBox x:Name="Fsr4GpuTierCombo" Width="280" AutomationProperties.Name="AMD GPU tier for FSR 4" SelectionChanged="Fsr4GpuTierCombo_SelectionChanged">
                                         <ComboBoxItem Content="RX 6000 (RDNA 2 — e.g. RX 6600)" Tag="Rx6000" />
                                         <ComboBoxItem Content="RX 7000 (RDNA 3)" Tag="Rx7000" />
                                         <ComboBoxItem Content="RDNA 2 iGPU / Handheld" Tag="Rdna2Igpu" />
@@ -710,7 +711,7 @@
 
                                 <StackPanel x:Name="Fsr4ModePanel" Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="FSR 4 quality / speed mode:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="160" />
-                                    <ComboBox x:Name="Fsr4OverrideCombo" Width="280" SelectionChanged="Fsr4OverrideCombo_SelectionChanged">
+                                    <ComboBox x:Name="Fsr4OverrideCombo" Width="280" AutomationProperties.Name="FSR 4 quality or speed mode" SelectionChanged="Fsr4OverrideCombo_SelectionChanged">
                                         <ComboBoxItem Content="None (Keep game's built-in upscaler)" Tag="None" />
                                         <ComboBoxItem Content="Balanced Quality (Exact)" Tag="R2Exact" />
                                         <ComboBoxItem Content="Extra Performance (Lossy)" Tag="R2Lossy" />
@@ -722,7 +723,7 @@
 
                                 <StackPanel x:Name="CustomFsr4Panel" Orientation="Horizontal" Margin="0,0,0,8" Visibility="Collapsed">
                                     <TextBlock Text="Custom DLL:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="135" />
-                                    <TextBox x:Name="CustomFsr4TextBox" Width="220" IsReadOnly="True" Style="{StaticResource DarkTextBoxStyle}" Margin="0,0,8,0" />
+                                    <TextBox x:Name="CustomFsr4TextBox" Width="220" IsReadOnly="True" AutomationProperties.Name="Custom FSR 4 DLL path" Style="{StaticResource DarkTextBoxStyle}" Margin="0,0,8,0" />
                                     <Button Content="Browse…" Style="{StaticResource BaseButtonStyle}" Click="BrowseCustomFsr4Button_Click" />
                                 </StackPanel>
 
@@ -784,7 +785,7 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                     <TextBlock Text="Frame timing mode:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="PacingModeCombo" Width="250" SelectionChanged="PacingModeCombo_SelectionChanged">
+                                    <ComboBox x:Name="PacingModeCombo" Width="250" AutomationProperties.Name="Frame timing mode" SelectionChanged="PacingModeCombo_SelectionChanged">
                                         <ComboBoxItem Content="Balanced (Recommended)" Tag="HybridWait" />
                                         <ComboBoxItem Content="Low-Latency (Sync to Monitor)" Tag="WaitableSwapChain" />
                                         <ComboBoxItem Content="Max Smoothness (Extra CPU)" Tag="BusyWait" />
@@ -793,7 +794,7 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                     <TextBlock Text="Starting overlay bar:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="OverlayHudModeCombo" Width="250" SelectionChanged="OverlayHudModeCombo_SelectionChanged">
+                                    <ComboBox x:Name="OverlayHudModeCombo" Width="250" AutomationProperties.Name="Starting overlay bar mode" SelectionChanged="OverlayHudModeCombo_SelectionChanged">
                                         <ComboBoxItem Content="Compact Bar (FPS + Timing)" Tag="Mini" />
                                         <ComboBoxItem Content="Live Frame-Time Graph" Tag="Graph" />
                                         <ComboBoxItem Content="Hidden (Press Alt+O to show)" Tag="Hidden" />
@@ -835,6 +836,7 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <TextBlock Text="Steam App ID (optional):" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
                                     <TextBox x:Name="SteamAppIdTextBox"
+                                             AutomationProperties.Name="Optional Steam App ID"
                                              Width="130"
                                              Style="{StaticResource DarkTextBoxStyle}"
                                              LostFocus="SteamAppIdTextBox_LostFocus" />
@@ -863,7 +865,7 @@
                                            Margin="0,0,0,8" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Target display:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="TargetDisplayCombo" Width="320" SelectionChanged="CouchPcProfileOption_Changed" />
+                                    <ComboBox x:Name="TargetDisplayCombo" Width="320" AutomationProperties.Name="Target display" SelectionChanged="CouchPcProfileOption_Changed" />
                                 </StackPanel>
                                 <CheckBox x:Name="MakePrimaryDisplayCheck"
                                           Content="Set as primary monitor while game runs (great for TVs)"
@@ -872,7 +874,7 @@
                                           Click="ProfileOptionChanged" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Windows HDR:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="HdrModeCombo" Width="220" SelectionChanged="CouchPcProfileOption_Changed">
+                                    <ComboBox x:Name="HdrModeCombo" Width="220" AutomationProperties.Name="Windows HDR mode" SelectionChanged="CouchPcProfileOption_Changed">
                                         <ComboBoxItem Content="Unchanged (Default)" Tag="Unchanged" />
                                         <ComboBoxItem Content="Force On" Tag="ForceOn" />
                                         <ComboBoxItem Content="Force Off" Tag="ForceOff" />
@@ -880,7 +882,7 @@
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                                     <TextBlock Text="Audio output:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="TargetAudioCombo" Width="320" SelectionChanged="CouchPcProfileOption_Changed" />
+                                    <ComboBox x:Name="TargetAudioCombo" Width="320" AutomationProperties.Name="Target audio output" SelectionChanged="CouchPcProfileOption_Changed" />
                                 </StackPanel>
 
                                 <Border BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -901,18 +903,18 @@
                                 <CheckBox x:Name="CheckForUpdatesOnStartupCheck" Content="Check for Cadence updates automatically on startup" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" Click="GlobalOptionChanged" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Controller glyphs:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="ControllerGlyphsCombo" Width="220" SelectionChanged="GlobalControllerCombo_SelectionChanged">
+                                    <ComboBox x:Name="ControllerGlyphsCombo" Width="220" AutomationProperties.Name="Controller button glyphs" SelectionChanged="GlobalControllerCombo_SelectionChanged">
                                         <ComboBoxItem Content="Xbox" Tag="Xbox" />
                                         <ComboBoxItem Content="PlayStation (DualSense)" Tag="PlayStation" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="Overlay menu chord:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="OverlayChordCombo" Width="260" SelectionChanged="GlobalControllerCombo_SelectionChanged" />
+                                    <ComboBox x:Name="OverlayChordCombo" Width="260" AutomationProperties.Name="Overlay menu controller chord" SelectionChanged="GlobalControllerCombo_SelectionChanged" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                                     <TextBlock Text="Overlay keyboard key:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
-                                    <ComboBox x:Name="OverlayKeyboardHotkeyCombo" Width="260" SelectionChanged="GlobalControllerCombo_SelectionChanged">
+                                    <ComboBox x:Name="OverlayKeyboardHotkeyCombo" Width="260" AutomationProperties.Name="Overlay keyboard hotkey" SelectionChanged="GlobalControllerCombo_SelectionChanged">
                                         <ComboBoxItem Content="Alt + C (Default — OptiScaler safe)" Tag="AltC" />
                                         <ComboBoxItem Content="Alt + End" Tag="AltEnd" />
                                         <ComboBoxItem Content="Alt + F8" Tag="AltF8" />
@@ -970,6 +972,7 @@
                                                     Click="ClearActivityButton_Click" />
                                         </Grid>
                                         <ListBox x:Name="ActivityLogList"
+                                                 AutomationProperties.Name="Recent activity log"
                                                  Height="175"
                                                  Background="{StaticResource BgInputBrush}"
                                                  BorderBrush="{StaticResource BorderSubtleBrush}"

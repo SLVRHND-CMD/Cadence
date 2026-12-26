@@ -412,8 +412,10 @@ public sealed class SessionOrchestratorTests
     [Fact]
     public void NativeVrrProvider_InitializesGracefullyWhenDriverDllMissing()
     {
-        string missingPath = Path.Combine(Path.GetTempPath(), $"cmpro-missing-vrr-{Guid.NewGuid():N}.dll");
-        using var provider = new NativeVrrProvider(logger: null, driversDllPath: missingPath);
+        using var provider = new NativeVrrProvider(
+            logger: null,
+            driversDllPath: @"C:\Mock\ConsoleModePro.Drivers.x64.dll",
+            fileExists: _ => false);
         Assert.Equal(GpuVrrVendor.None, provider.Vendor);
         Assert.False(provider.IsSupported);
         Assert.False(provider.IsVrrEnabled());
@@ -1265,11 +1267,13 @@ public sealed class SessionOrchestratorTests
 
         public bool SetRefreshRate(int refreshRateHz) => SetRefreshRate(PrimaryDevice, refreshRateHz);
 
+        public bool FailSetRefreshRate { get; set; }
+
         public bool SetRefreshRate(string? deviceName, int refreshRateHz)
         {
             string key = string.IsNullOrWhiteSpace(deviceName) ? PrimaryDevice : deviceName;
             Events.Add($"Hz:{key}:{refreshRateHz}");
-            return true;
+            return !FailSetRefreshRate;
         }
 
         public bool SetPrimaryDisplay(string deviceName)
@@ -1483,7 +1487,7 @@ public sealed class SessionOrchestratorTests
     }
 
     [Fact]
-    public void RecoverIfNeeded_PreviousBoot_RestoresAudioAndHdrButSkipsHzAndPrimary()
+    public void RecoverIfNeeded_PreviousBoot_RestoresPersistentAudioHdrAndPrimary_ButSkipsTransientHz()
     {
         var display = new CouchDisplayService();
         var audio = new FakeAudioService(display.Events) { DefaultId = "audio-tv" };
@@ -1518,8 +1522,121 @@ public sealed class SessionOrchestratorTests
             audioService: audio);
 
         orch.RecoverIfNeeded();
-        Assert.Equal(["Audio:audio-desk", @"Hdr:\\.\DISPLAY2:False"], display.Events);
+        Assert.Equal(["Audio:audio-desk", @"Hdr:\\.\DISPLAY2:False", @"Primary:\\.\DISPLAY1"], display.Events);
         Assert.Null(store.Recovery);
+    }
+
+    [Fact]
+    public void Deactivate_WhenDisplayRestoreFails_PreservesFailedStepInRecoveryState()
+    {
+        var display = new CouchDisplayService
+        {
+            PrimaryDevice = @"\\.\DISPLAY1",
+            Displays =
+            [
+                new DisplayInfo(@"\\.\DISPLAY1", "Desk 1080p", true, 1920, 1080, 144, false, false),
+                new DisplayInfo(@"\\.\DISPLAY2", "OLED TV", false, 3840, 2160, 120, true, false)
+            ]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY1"] = new DisplayCapabilities
+        {
+            DeviceName = @"\\.\DISPLAY1",
+            CurrentRefreshRateHz = 144,
+            SupportedRefreshRatesHz = [60, 120, 144]
+        };
+        display.CapsByDevice[@"\\.\DISPLAY2"] = new DisplayCapabilities
+        {
+            DeviceName = @"\\.\DISPLAY2",
+            CurrentRefreshRateHz = 60,
+            SupportedRefreshRatesHz = [60, 120]
+        };
+        display.HdrByDevice[@"\\.\DISPLAY2"] = false;
+        var audio = new FakeAudioService(display.Events) { DefaultId = "audio-desk" };
+        var store = new InMemoryConfigStore();
+
+        using var orch = new SessionOrchestrator(
+            display,
+            new FakeNativeEngine(),
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store,
+            audioService: audio);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            MakeTargetDisplayPrimary = true,
+            HdrMode = ProfileHdrMode.ForceOn,
+            TargetAudioDeviceId = "audio-tv"
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.NotNull(store.Recovery);
+        Assert.True(store.Recovery.AudioDeviceWasChanged);
+        Assert.True(store.Recovery.HdrWasChanged);
+        Assert.True(store.Recovery.PrimaryDisplayWasChanged);
+        Assert.True(store.Recovery.RefreshRateWasChanged);
+
+        display.FailSetRefreshRate = true;
+        orch.Deactivate();
+
+        Assert.NotNull(store.Recovery);
+        Assert.False(store.Recovery.AudioDeviceWasChanged);
+        Assert.False(store.Recovery.HdrWasChanged);
+        Assert.False(store.Recovery.PrimaryDisplayWasChanged);
+        Assert.True(store.Recovery.RefreshRateWasChanged);
+        Assert.Equal(60, store.Recovery.OriginalRefreshRateHz);
+    }
+
+    [Fact]
+    public void StateChanged_CallbackCanReenterOrchestratorWithoutDeadlock()
+    {
+        var display = new FakeDisplayService();
+        var engine = new FakeNativeEngine();
+        var store = new InMemoryConfigStore();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            store);
+
+        bool callbackRan = false;
+        bool crossThreadReadOk = false;
+        SessionState? seenState = null;
+
+        orch.StateChanged += (state, message) =>
+        {
+            if (state == SessionState.ActiveManual && !callbackRan)
+            {
+                callbackRan = true;
+                // Access orchestrator properties from another thread while inside StateChanged.
+                // If StateChanged were invoked under lock (_sync), this Wait() would deadlock.
+                Task readTask = Task.Run(() =>
+                {
+                    seenState = orch.State;
+                    _ = orch.ActiveProfile;
+                });
+                crossThreadReadOk = readTask.Wait(TimeSpan.FromSeconds(2));
+            }
+        };
+
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.True(callbackRan);
+        Assert.True(crossThreadReadOk);
+        Assert.Equal(SessionState.ActiveManual, seenState);
     }
 
     [Fact]

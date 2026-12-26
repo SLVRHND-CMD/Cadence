@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ipc_client.h"
+#include "consolemode/ipc_client.h"
 #include "consolemode/frame_pacer.h"
 #include "consolemode/ipc_protocol.h"
 #include "consolemode/overlay_state.h"
@@ -56,6 +56,7 @@ bool ShouldSkipPresentForFrameGen();
 bool UsePipelinedGpuSync();
 void RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_refresh_count, bool is_hardware_stats);
 void SetActiveSyncInterval(uint32_t interval);
+void MarkFrameWorkStart();
 
 bool ProcessPresentBoundary(
     ipc::GraphicsApi api,
