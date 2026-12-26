@@ -61,7 +61,7 @@ struct XInputStateExRaw {
 using XInputGetStateFn = DWORD(WINAPI*)(DWORD user_index, XInputStateExRaw* state);
 
 struct SrvHeapAllocator {
-    static constexpr size_t kCapacity = 8;
+    static constexpr size_t kCapacity = 32;
     D3D12_CPU_DESCRIPTOR_HANDLE cpu_start{};
     D3D12_GPU_DESCRIPTOR_HANDLE gpu_start{};
     UINT increment = 0;
@@ -83,8 +83,8 @@ struct SrvHeapAllocator {
                 return;
             }
         }
-        *out_cpu = cpu_start;
-        *out_gpu = gpu_start;
+        out_cpu->ptr = 0;
+        out_gpu->ptr = 0;
     }
 
     void Free(D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE) {
@@ -134,6 +134,7 @@ void SetMenuOpenAtomic(bool open) {
 }
 
 // Dynamic XInput loader
+std::mutex g_xinput_mutex;
 HMODULE g_xinput_module = nullptr;
 XInputGetStateFn g_xinput_get_state = nullptr;
 bool g_xinput_loaded = false;
@@ -143,8 +144,29 @@ ID3D11Device* g_dx11_device = nullptr;
 ID3D11DeviceContext* g_dx11_context = nullptr;
 ID3D11RenderTargetView* g_dx11_rtv = nullptr;
 
+struct ScopedDx12QueueRef {
+    ScopedDx12QueueRef() = default;
+    ~ScopedDx12QueueRef() { Reset(); }
+
+    ScopedDx12QueueRef(const ScopedDx12QueueRef&) = delete;
+    ScopedDx12QueueRef& operator=(const ScopedDx12QueueRef&) = delete;
+
+    ID3D12CommandQueue* Get() const noexcept { return queue_; }
+
+    void Reset(ID3D12CommandQueue* queue = nullptr) noexcept {
+        if (queue_ != nullptr) {
+            queue_->Release();
+        }
+        queue_ = queue;
+    }
+
+private:
+    ID3D12CommandQueue* queue_ = nullptr;
+};
+
 // DX12 backend state
 ID3D12Device* g_dx12_device = nullptr;
+// Non-owning identity pointer only (never dereferenced); used to detect queue changes and destruction callbacks.
 ID3D12CommandQueue* g_dx12_active_queue = nullptr;
 ID3D12DescriptorHeap* g_dx12_srv_heap = nullptr;
 ID3D12DescriptorHeap* g_dx12_rtv_heap = nullptr;
@@ -154,6 +176,8 @@ HANDLE g_dx12_fence_event = nullptr;
 UINT64 g_dx12_fence_last_value = 0;
 SrvHeapAllocator g_srv_allocator{};
 std::vector<Dx12FrameContext> g_dx12_frames;
+DXGI_FORMAT g_dx12_rtv_format = DXGI_FORMAT_UNKNOWN;
+UINT g_dx12_buffer_count = 0;
 
 // OpenGL3 backend state (loaded dynamically from already-loaded opengl32.dll)
 using WglGetCurrentContextFn = HGLRC(WINAPI*)();
@@ -167,6 +191,8 @@ constexpr unsigned int kGlFramebuffer = 0x8D40u;
 HGLRC g_gl_context = nullptr;
 HWND g_gl_hwnd = nullptr;
 HGLRC g_gl_failed_context = nullptr;
+GlGetIntegervFn g_gl_get_integerv = nullptr;
+GlBindFramebufferFn g_gl_bind_framebuffer = nullptr;
 
 // Vulkan backend state (dynamic function pointers; zero static vulkan-1 linkage)
 struct VulkanDispatch {
@@ -203,6 +229,7 @@ struct VulkanFrameSlot {
     VkCommandBuffer cmd_buf = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore semaphore = VK_NULL_HANDLE;
+    bool fence_submitted = false;
 };
 
 struct VkImGuiLoaderContext {
@@ -253,6 +280,7 @@ void EnsureXInputLoaded() {
 }
 
 bool PollControllerChord() {
+    std::lock_guard<std::mutex> xinput_lock(g_xinput_mutex);
     EnsureXInputLoaded();
     if (g_xinput_get_state == nullptr) {
         return false;
@@ -657,6 +685,11 @@ void CleanupBackendLocked(bool remove_wndproc = false) {
         g_vk_dispatch.DeviceWaitIdle != nullptr) {
         g_vk_dispatch.DeviceWaitIdle(g_vk_device);
     }
+    if (g_backend == BackendKind::Dx12 &&
+        g_dx12_fence != nullptr &&
+        g_dx12_fence_last_value > 0) {
+        WaitForDx12Fence(g_dx12_fence_last_value);
+    }
 
     {
         std::lock_guard<std::mutex> ctx_lock(g_imgui_ctx_mutex);
@@ -738,9 +771,13 @@ void CleanupBackendLocked(bool remove_wndproc = false) {
 
     g_dx12_active_queue = nullptr;
     g_dx12_fence_last_value = 0;
+    g_dx12_rtv_format = DXGI_FORMAT_UNKNOWN;
+    g_dx12_buffer_count = 0;
 
     g_gl_context = nullptr;
     g_gl_hwnd = nullptr;
+    g_gl_get_integerv = nullptr;
+    g_gl_bind_framebuffer = nullptr;
 
     if (g_vk_device != VK_NULL_HANDLE) {
         for (auto& slot : g_vk_frames) {
@@ -856,28 +893,19 @@ bool EnsureDx11Ready(IDXGISwapChain* swap_chain) {
     return g_dx11_rtv != nullptr;
 }
 
-bool EnsureDx12Ready(IDXGISwapChain* swap_chain) {
+bool EnsureDx12Ready(IDXGISwapChain* swap_chain, ScopedDx12QueueRef& out_queue) {
+    out_queue.Reset();
+
     ID3D12Device* dev = nullptr;
     if (FAILED(swap_chain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
         return false;
     }
 
-    ID3D12CommandQueue* queue = dxgi_hook::ResolveD3D12CommandQueue(swap_chain, dev);
+    out_queue.Reset(dxgi_hook::ResolveD3D12CommandQueue(swap_chain, dev));
+    ID3D12CommandQueue* queue = out_queue.Get();
     if (queue == nullptr) {
         dev->Release();
         return false;
-    }
-
-    if (g_backend != BackendKind::None &&
-        (g_backend != BackendKind::Dx12 || g_dx12_device != dev || g_dx12_active_queue != queue)) {
-        if (g_backend == BackendKind::Dx12) {
-            WaitForDx12Fence(g_dx12_fence_last_value);
-        }
-        dev->Release();
-        CleanupBackendLocked();
-        if (FAILED(swap_chain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
-            return false;
-        }
     }
 
     DXGI_SWAP_CHAIN_DESC desc{};
@@ -886,9 +914,24 @@ bool EnsureDx12Ready(IDXGISwapChain* swap_chain) {
         return false;
     }
 
+    if (g_backend != BackendKind::None &&
+        (g_backend != BackendKind::Dx12 ||
+         g_dx12_device != dev ||
+         g_dx12_active_queue != queue ||
+         g_dx12_rtv_format != desc.BufferDesc.Format ||
+         g_dx12_buffer_count != desc.BufferCount)) {
+        dev->Release();
+        CleanupBackendLocked();
+        if (FAILED(swap_chain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
+            return false;
+        }
+    }
+
     if (g_backend == BackendKind::None) {
         g_dx12_device = dev;
         g_dx12_active_queue = queue;
+        g_dx12_rtv_format = desc.BufferDesc.Format;
+        g_dx12_buffer_count = desc.BufferCount;
         g_backend = BackendKind::Dx12;
 
         D3D12_DESCRIPTOR_HEAP_DESC srv_desc{};
@@ -981,10 +1024,6 @@ bool EnsureDx12Ready(IDXGISwapChain* swap_chain) {
         }
     } else {
         dev->Release();
-        if (g_dx12_active_queue != queue) {
-            WaitForDx12Fence(g_dx12_fence_last_value);
-            g_dx12_active_queue = queue;
-        }
     }
 
     if (g_dx12_rtv_heap == nullptr) {
@@ -1409,6 +1448,8 @@ bool EnsureOpenGLReady(HWND hwnd, HGLRC hglrc) {
 
     g_gl_context = hglrc;
     g_gl_hwnd = hwnd;
+    g_gl_get_integerv = reinterpret_cast<GlGetIntegervFn>(DynamicGlGetProc("glGetIntegerv"));
+    g_gl_bind_framebuffer = reinterpret_cast<GlBindFramebufferFn>(DynamicGlGetProc("glBindFramebuffer"));
     g_backend = BackendKind::OpenGL;
 
     InstallWndProcIfNeeded(hwnd);
@@ -1713,11 +1754,12 @@ void RenderFrame(
 
     std::lock_guard<std::mutex> lock(g_overlay_mutex);
 
+    ScopedDx12QueueRef frame_dx12_queue;
     bool ready = false;
     if (api == ipc::GraphicsApi::DirectX11) {
         ready = EnsureDx11Ready(swap_chain);
     } else if (api == ipc::GraphicsApi::DirectX12) {
-        ready = EnsureDx12Ready(swap_chain);
+        ready = EnsureDx12Ready(swap_chain, frame_dx12_queue);
     }
     if (!ready) {
         return;
@@ -1759,19 +1801,22 @@ void RenderFrame(
     }
 
     if (g_backend == BackendKind::Dx11) {
-        ID3D11RenderTargetView* prev_rtv = nullptr;
+        ID3D11RenderTargetView* prev_rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
         ID3D11DepthStencilView* prev_dsv = nullptr;
-        g_dx11_context->OMGetRenderTargets(1, &prev_rtv, &prev_dsv);
+        g_dx11_context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, prev_rtvs, &prev_dsv);
         g_dx11_context->OMSetRenderTargets(1, &g_dx11_rtv, nullptr);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        g_dx11_context->OMSetRenderTargets(1, &prev_rtv, prev_dsv);
-        if (prev_rtv != nullptr) prev_rtv->Release();
+        g_dx11_context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, prev_rtvs, prev_dsv);
+        for (auto* rtv : prev_rtvs) {
+            if (rtv != nullptr) rtv->Release();
+        }
         if (prev_dsv != nullptr) prev_dsv->Release();
-    } else if (g_backend == BackendKind::Dx12 && g_dx12_active_queue != nullptr) {
+    } else if (g_backend == BackendKind::Dx12 && frame_dx12_queue.Get() != nullptr) {
         if (g_dx12_device == nullptr || FAILED(g_dx12_device->GetDeviceRemovedReason())) {
             CleanupBackendLocked();
             return;
         }
+        ID3D12CommandQueue* active_queue = frame_dx12_queue.Get();
         IDXGISwapChain3* swap_chain3 = nullptr;
         if (FAILED(swap_chain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&swap_chain3))) ||
             swap_chain3 == nullptr) {
@@ -1814,14 +1859,14 @@ void RenderFrame(
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
         g_dx12_cmd_list->ResourceBarrier(1, &barrier);
 
-        if (g_dx12_active_queue != nullptr && SUCCEEDED(g_dx12_cmd_list->Close())) {
+        if (SUCCEEDED(g_dx12_cmd_list->Close())) {
             ID3D12CommandList* cmd_lists[] = { g_dx12_cmd_list };
             {
                 dxgi_hook::ScopedInternalDx12ExecuteGuard exec_guard;
-                g_dx12_active_queue->ExecuteCommandLists(1, cmd_lists);
+                active_queue->ExecuteCommandLists(1, cmd_lists);
             }
             const UINT64 next_fence = g_dx12_fence_last_value + 1;
-            if (SUCCEEDED(g_dx12_active_queue->Signal(g_dx12_fence, next_fence))) {
+            if (SUCCEEDED(active_queue->Signal(g_dx12_fence, next_fence))) {
                 g_dx12_fence_last_value = next_fence;
                 frame.fence_value = next_fence;
             }
@@ -1895,14 +1940,12 @@ void RenderOpenGLFrame(
         g_want_capture_keyboard.store(state.IsMenuOpen() && io.WantCaptureKeyboard, std::memory_order_relaxed);
     }
 
-    auto gl_get_int = reinterpret_cast<GlGetIntegervFn>(DynamicGlGetProc("glGetIntegerv"));
-    auto gl_bind_fbo = reinterpret_cast<GlBindFramebufferFn>(DynamicGlGetProc("glBindFramebuffer"));
     int prev_fbo = 0;
     bool restore_fbo = false;
-    if (gl_get_int != nullptr && gl_bind_fbo != nullptr) {
-        gl_get_int(kGlDrawFramebufferBinding, &prev_fbo);
+    if (g_gl_get_integerv != nullptr && g_gl_bind_framebuffer != nullptr) {
+        g_gl_get_integerv(kGlDrawFramebufferBinding, &prev_fbo);
         if (prev_fbo != 0) {
-            gl_bind_fbo(kGlFramebuffer, 0u);
+            g_gl_bind_framebuffer(kGlFramebuffer, 0u);
             restore_fbo = true;
         }
     }
@@ -1910,7 +1953,7 @@ void RenderOpenGLFrame(
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
     if (restore_fbo) {
-        gl_bind_fbo(kGlFramebuffer, static_cast<unsigned int>(prev_fbo));
+        g_gl_bind_framebuffer(kGlFramebuffer, static_cast<unsigned int>(prev_fbo));
     }
 }
 
@@ -1989,7 +2032,8 @@ VkSemaphore RenderVulkanFrame(
     }
 
     VulkanFrameSlot& frame = g_vk_frames[ctx.image_index];
-    if (g_vk_dispatch.WaitForFences(g_vk_device, 1u, &frame.fence, VK_TRUE, 1000000000ULL) != VK_SUCCESS) {
+    if (frame.fence_submitted &&
+        g_vk_dispatch.WaitForFences(g_vk_device, 1u, &frame.fence, VK_TRUE, 1000000000ULL) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
     if (g_vk_dispatch.ResetCommandBuffer(frame.cmd_buf, 0u) != VK_SUCCESS) {
@@ -2021,6 +2065,7 @@ VkSemaphore RenderVulkanFrame(
     if (g_vk_dispatch.ResetFences(g_vk_device, 1u, &frame.fence) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
+    frame.fence_submitted = false;
 
     std::vector<VkPipelineStageFlags> wait_stages;
     VkSubmitInfo submit{};
@@ -2039,6 +2084,7 @@ VkSemaphore RenderVulkanFrame(
     if (g_vk_dispatch.QueueSubmit(g_vk_queue, 1u, &submit, frame.fence) != VK_SUCCESS) {
         return VK_NULL_HANDLE;
     }
+    frame.fence_submitted = true;
 
     return frame.semaphore;
 }
@@ -2050,11 +2096,16 @@ void Shutdown() {
         g_gl_failed_context = nullptr;
         g_vk_failed_swapchain = VK_NULL_HANDLE;
     }
-    if (g_xinput_module != nullptr) {
-        FreeLibrary(g_xinput_module);
+    HMODULE xinput_to_free = nullptr;
+    {
+        std::lock_guard<std::mutex> xinput_lock(g_xinput_mutex);
+        xinput_to_free = g_xinput_module;
         g_xinput_module = nullptr;
         g_xinput_get_state = nullptr;
         g_xinput_loaded = false;
+    }
+    if (xinput_to_free != nullptr) {
+        FreeLibrary(xinput_to_free);
     }
 }
 

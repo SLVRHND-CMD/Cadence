@@ -309,7 +309,7 @@ public sealed class GameLauncher : IGameLauncher
             return false;
         }
 
-        if (Path.IsPathRooted(path))
+        if (Path.IsPathFullyQualified(path))
         {
             return true;
         }

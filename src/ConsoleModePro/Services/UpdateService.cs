@@ -10,25 +10,31 @@ using ConsoleModePro.Services.Interfaces;
 
 namespace ConsoleModePro.Services;
 
-public sealed class UpdateService : IUpdateService
+public sealed class UpdateService : IUpdateService, IDisposable
 {
     internal const string LatestReleaseApiUrl = "https://api.github.com/repos/SLVRHND-CMD/Cadence/releases/latest";
 
     private readonly IAppLogger _logger;
     private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
     private readonly Version _currentVersion;
     private readonly Func<ProcessStartInfo, bool> _processLauncher;
+    private readonly string _tempRootDirectory;
+    private bool _disposed;
 
     public UpdateService(
         IAppLogger? logger = null,
         HttpClient? httpClient = null,
         Version? currentVersion = null,
-        Func<ProcessStartInfo, bool>? processLauncher = null)
+        Func<ProcessStartInfo, bool>? processLauncher = null,
+        string? tempRootDirectory = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
+        _ownsHttpClient = httpClient is null;
         _httpClient = httpClient ?? UpscalerDownloader.CreateDefaultHttpClient(TimeSpan.FromMinutes(5));
         _currentVersion = currentVersion ?? ResolveCurrentVersion();
         _processLauncher = processLauncher ?? DefaultLaunchProcess;
+        _tempRootDirectory = string.IsNullOrWhiteSpace(tempRootDirectory) ? Path.GetTempPath() : tempRootDirectory;
     }
 
     internal static Version ResolveCurrentVersion()
@@ -232,6 +238,36 @@ public sealed class UpdateService : IUpdateService
         }
     }
 
+    internal static bool IsSafeAssetFileName(string? assetName)
+    {
+        if (string.IsNullOrWhiteSpace(assetName))
+        {
+            return false;
+        }
+
+        if (!string.Equals(assetName, assetName.Trim(), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (assetName.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (assetName.IndexOfAny(['/', '\\', ':']) >= 0)
+        {
+            return false;
+        }
+
+        if (assetName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return false;
+        }
+
+        return string.Equals(Path.GetFileName(assetName), assetName, StringComparison.Ordinal);
+    }
+
     public async Task<UpdateApplyResult> DownloadAndStageUpdateAsync(
         UpdateCheckResult update,
         IProgress<UpdateDownloadProgress>? progress = null,
@@ -246,14 +282,28 @@ public sealed class UpdateService : IUpdateService
             return new UpdateApplyResult(false, string.Empty, "No update is ready to download.");
         }
 
+        if (!IsSafeAssetFileName(update.AssetName))
+        {
+            return new UpdateApplyResult(false, string.Empty, "Update asset filename is unsafe and was blocked.");
+        }
+
         if (string.IsNullOrWhiteSpace(update.Sha256SumsUrl))
         {
             return new UpdateApplyResult(false, string.Empty, "Update is missing SHA256SUMS.txt and was blocked for safety.");
         }
 
-        string workRoot = Path.Combine(Path.GetTempPath(), $"cadence-update-{Guid.NewGuid():N}");
-        string zipPath = Path.Combine(workRoot, update.AssetName);
-        string payloadDir = Path.Combine(workRoot, "payload");
+        string workRoot = Path.Combine(_tempRootDirectory, $"cadence-update-{Guid.NewGuid():N}");
+        string workRootFull = Path.GetFullPath(workRoot);
+        string workRootPrefix = workRootFull.EndsWith(Path.DirectorySeparatorChar)
+            ? workRootFull
+            : workRootFull + Path.DirectorySeparatorChar;
+        string zipPath = Path.GetFullPath(Path.Combine(workRootFull, update.AssetName));
+        if (!zipPath.StartsWith(workRootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return new UpdateApplyResult(false, string.Empty, "Update asset path escapes staging directory and was blocked.");
+        }
+
+        string payloadDir = Path.Combine(workRootFull, "payload");
 
         try
         {
@@ -532,9 +582,9 @@ public sealed class UpdateService : IUpdateService
             ? "Cadence.exe"
             : "ConsoleModePro.exe";
         string launchArgs = restartMinimizedToTray ? "--tray" : string.Empty;
-        string scriptPath = Path.Combine(Path.GetTempPath(), $"cadence-apply-{Guid.NewGuid():N}.ps1");
+        string scriptPath = Path.Combine(_tempRootDirectory, $"cadence-apply-{Guid.NewGuid():N}.ps1");
 
-        string? cleanupRoot = ResolveValidatedCleanupRoot(stagingDir, Path.GetTempPath());
+        string? cleanupRoot = ResolveValidatedCleanupRoot(stagingDir, _tempRootDirectory);
         string? renamedInstallDir = ResolveRenamedVersionedInstallDir(installDir, targetVersionTag);
         string script = BuildUpdaterScript(
             stagingDir,
@@ -558,7 +608,7 @@ public sealed class UpdateService : IUpdateService
             var psi = new ProcessStartInfo
             {
                 FileName = psExe,
-                WorkingDirectory = Path.GetTempPath(),
+                WorkingDirectory = _tempRootDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden
@@ -694,7 +744,25 @@ public sealed class UpdateService : IUpdateService
         return null;
     }
 
-    private static bool DefaultLaunchProcess(ProcessStartInfo psi) => Process.Start(psi) is not null;
+    private static bool DefaultLaunchProcess(ProcessStartInfo psi)
+    {
+        using Process? proc = Process.Start(psi);
+        return proc is not null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_ownsHttpClient)
+        {
+            _httpClient.Dispose();
+        }
+    }
 
     private static void TryDeleteFile(string path)
     {

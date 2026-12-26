@@ -21,6 +21,15 @@ namespace {
 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using ResizeBuffersFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+using ResizeBuffers1Fn = HRESULT(STDMETHODCALLTYPE*)(
+    IDXGISwapChain3*,
+    UINT,
+    UINT,
+    UINT,
+    DXGI_FORMAT,
+    UINT,
+    const UINT*,
+    IUnknown* const*);
 using Present1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 using CreateSwapChainFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
 using CreateSwapChainForHwndFn = HRESULT(STDMETHODCALLTYPE*)(
@@ -47,6 +56,7 @@ struct SwapChainTrackInfo {
     bool dx11_max_latency_applied = false;
 
     // Per-swapchain adaptive GPU completion sync (DX12 fence or DX11 event query ring)
+    std::mutex dx12_sync_mutex;
     ID3D12CommandQueue* dx12_queue = nullptr;
     uintptr_t dx12_device_key = 0;
     ID3D12Fence* dx12_fence = nullptr;
@@ -66,6 +76,7 @@ struct SwapChainTrackInfo {
 
 PresentFn g_orig_present = nullptr;
 ResizeBuffersFn g_orig_resize_buffers = nullptr;
+ResizeBuffers1Fn g_orig_resize_buffers1 = nullptr;
 Present1Fn g_orig_present1 = nullptr;
 CreateSwapChainFn g_orig_create_swapchain = nullptr;
 CreateSwapChainForHwndFn g_orig_create_swapchain_for_hwnd = nullptr;
@@ -80,6 +91,7 @@ std::atomic<bool> g_in_internal_create{false};
 std::atomic<uint32_t> g_detected_api{static_cast<uint32_t>(ipc::GraphicsApi::Unknown)};
 std::atomic<uint64_t> g_dx12_registry_gen{1};
 thread_local bool t_in_internal_dx12_execute = false;
+thread_local bool t_in_resize_buffers = false;
 thread_local ID3D12CommandQueue* t_last_observed_dx12_queue = nullptr;
 thread_local uint64_t t_last_observed_dx12_gen = 0;
 thread_local uint32_t t_dx12_exec_sample_counter = 0;
@@ -633,66 +645,75 @@ uint64_t RunBoundedGpuCompletionWait(IDXGISwapChain* self, ipc::GraphicsApi api,
         {
             std::lock_guard<std::mutex> lock(g_track_mutex);
             auto it = g_tracked_swapchains.find(self);
-            if (it == g_tracked_swapchains.end() || !it->second ||
-                it->second->dx12_queue == nullptr ||
-                it->second->dx12_fence == nullptr ||
-                it->second->dx12_fence_event == nullptr) {
+            if (it == g_tracked_swapchains.end() || !it->second) {
                 return 0;
             }
             track = it->second;
-            queue = track->dx12_queue;
-            queue->AddRef();
-            fence = track->dx12_fence;
-            fence->AddRef();
-            fence_event = track->dx12_fence_event;
-            signal_val = track->dx12_next_fence_value;
-            wait_val = pipelined ? track->dx12_prev_fence_value : signal_val;
         }
 
         {
-            ScopedInternalDx12ExecuteGuard exec_guard;
-            if (fence->GetCompletedValue() == UINT64_MAX) {
-                fence->Release();
-                queue->Release();
-                return 0;
-            }
-            if (SUCCEEDED(queue->Signal(fence, signal_val))) {
-                {
-                    std::lock_guard<std::mutex> lock(g_track_mutex);
-                    if (track->dx12_next_fence_value <= signal_val) {
-                        track->dx12_next_fence_value = signal_val + 1;
-                    }
-                    if (track->dx12_prev_fence_value < signal_val) {
-                        track->dx12_prev_fence_value = signal_val;
-                    }
+            std::lock_guard<std::mutex> sync_lock(track->dx12_sync_mutex);
+            {
+                std::lock_guard<std::mutex> lock(g_track_mutex);
+                if (track->dx12_queue == nullptr ||
+                    track->dx12_fence == nullptr ||
+                    track->dx12_fence_event == nullptr) {
+                    return 0;
                 }
-                if (wait_val > 0) {
-                    UINT64 completed = fence->GetCompletedValue();
-                    if (completed < wait_val && completed != UINT64_MAX &&
-                        SUCCEEDED(fence->SetEventOnCompletion(wait_val, fence_event))) {
-                        while (true) {
-                            completed = fence->GetCompletedValue();
-                            if (completed >= wait_val || completed == UINT64_MAX) {
-                                break;
-                            }
-                            const int64_t remaining_ns = deadline_ns - QueryNowQpcNs();
-                            if (remaining_ns <= 0) {
-                                break;
-                            }
-                            const DWORD remaining_ms = static_cast<DWORD>(
-                                std::max<int64_t>(1, (remaining_ns + 999'999LL) / 1'000'000LL));
-                            const DWORD wait_rc = WaitForSingleObjectEx(fence_event, remaining_ms, FALSE);
-                            if (wait_rc == WAIT_TIMEOUT || wait_rc == WAIT_FAILED) {
-                                break;
+                queue = track->dx12_queue;
+                queue->AddRef();
+                fence = track->dx12_fence;
+                fence->AddRef();
+                fence_event = track->dx12_fence_event;
+                signal_val = track->dx12_next_fence_value;
+                wait_val = pipelined ? track->dx12_prev_fence_value : signal_val;
+            }
+
+            {
+                ScopedInternalDx12ExecuteGuard exec_guard;
+                if (fence->GetCompletedValue() == UINT64_MAX) {
+                    fence->Release();
+                    queue->Release();
+                    return 0;
+                }
+                if (SUCCEEDED(queue->Signal(fence, signal_val))) {
+                    {
+                        std::lock_guard<std::mutex> lock(g_track_mutex);
+                        if (track->dx12_next_fence_value <= signal_val) {
+                            track->dx12_next_fence_value = signal_val + 1;
+                        }
+                        if (track->dx12_prev_fence_value < signal_val) {
+                            track->dx12_prev_fence_value = signal_val;
+                        }
+                    }
+                    if (wait_val > 0) {
+                        UINT64 completed = fence->GetCompletedValue();
+                        if (completed < wait_val && completed != UINT64_MAX &&
+                            SUCCEEDED(fence->SetEventOnCompletion(wait_val, fence_event))) {
+                            while (true) {
+                                completed = fence->GetCompletedValue();
+                                if (completed >= wait_val || completed == UINT64_MAX) {
+                                    break;
+                                }
+                                const int64_t remaining_ns = deadline_ns - QueryNowQpcNs();
+                                if (remaining_ns <= 0) {
+                                    break;
+                                }
+                                const DWORD remaining_ms = static_cast<DWORD>(
+                                    std::max<int64_t>(1, (remaining_ns + 999'999LL) / 1'000'000LL));
+                                const DWORD wait_rc = WaitForSingleObjectEx(fence_event, remaining_ms, FALSE);
+                                if (wait_rc == WAIT_TIMEOUT || wait_rc == WAIT_FAILED) {
+                                    break;
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        fence->Release();
-        queue->Release();
+            fence->Release();
+            queue->Release();
+        }
     } else if (api == ipc::GraphicsApi::DirectX11) {
         ID3D11Query* current_q = nullptr;
         ID3D11Query* wait_q = nullptr;
@@ -944,6 +965,7 @@ HRESULT ExecuteDxgiPresentPipeline(
     //    and fresh input is sampled right before the next frame renders.
     if (owned_waitable != nullptr) {
         WaitForSingleObjectEx(owned_waitable, 50, FALSE);
+        hook_runtime::MarkFrameWorkStart();
     }
 
     return hr;
@@ -1038,13 +1060,27 @@ HRESULT STDMETHODCALLTYPE HookedPresent1(
         });
 }
 
-HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
+struct ScopedResizeBuffersGuard {
+    bool active = false;
+    ScopedResizeBuffersGuard() {
+        if (!t_in_resize_buffers) {
+            t_in_resize_buffers = true;
+            active = true;
+        }
+    }
+    ~ScopedResizeBuffersGuard() {
+        if (active) {
+            t_in_resize_buffers = false;
+        }
+    }
+};
+
+void PrepareResizeBuffers(
     IDXGISwapChain* self,
     UINT buffer_count,
-    UINT width,
-    UINT height,
-    DXGI_FORMAT new_format,
-    UINT swap_chain_flags) {
+    UINT swap_chain_flags,
+    UINT& out_buffer_count,
+    UINT& out_merged_flags) {
     hook_runtime::ResetPacer();
 
     overlay::OnBeforeResizeBuffers(self);
@@ -1060,13 +1096,70 @@ HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
         }
     }
 
-    UINT effective_buffer_count = buffer_count;
-    if (flip_upgraded && effective_buffer_count == 1u) {
-        effective_buffer_count = 2u;
+    out_buffer_count = buffer_count;
+    if (flip_upgraded && out_buffer_count == 1u) {
+        out_buffer_count = 2u;
     }
 
-    const UINT merged_flags = policy::ComputeResizeBuffersFlags(swap_chain_flags, injected_flags);
+    out_merged_flags = policy::ComputeResizeBuffersFlags(swap_chain_flags, injected_flags);
+}
+
+HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
+    IDXGISwapChain* self,
+    UINT buffer_count,
+    UINT width,
+    UINT height,
+    DXGI_FORMAT new_format,
+    UINT swap_chain_flags) {
+    if (t_in_resize_buffers) {
+        return g_orig_resize_buffers(self, buffer_count, width, height, new_format, swap_chain_flags);
+    }
+
+    ScopedResizeBuffersGuard guard;
+    UINT effective_buffer_count = buffer_count;
+    UINT merged_flags = swap_chain_flags;
+    PrepareResizeBuffers(self, buffer_count, swap_chain_flags, effective_buffer_count, merged_flags);
     return g_orig_resize_buffers(self, effective_buffer_count, width, height, new_format, merged_flags);
+}
+
+HRESULT STDMETHODCALLTYPE HookedResizeBuffers1(
+    IDXGISwapChain3* self,
+    UINT buffer_count,
+    UINT width,
+    UINT height,
+    DXGI_FORMAT new_format,
+    UINT swap_chain_flags,
+    const UINT* p_creation_node_mask,
+    IUnknown* const* pp_present_queue) {
+    if (t_in_resize_buffers) {
+        return g_orig_resize_buffers1(
+            self,
+            buffer_count,
+            width,
+            height,
+            new_format,
+            swap_chain_flags,
+            p_creation_node_mask,
+            pp_present_queue);
+    }
+
+    ScopedResizeBuffersGuard guard;
+    UINT effective_buffer_count = buffer_count;
+    UINT merged_flags = swap_chain_flags;
+    PrepareResizeBuffers(self, buffer_count, swap_chain_flags, effective_buffer_count, merged_flags);
+    const HRESULT hr = g_orig_resize_buffers1(
+        self,
+        effective_buffer_count,
+        width,
+        height,
+        new_format,
+        merged_flags,
+        p_creation_node_mask,
+        pp_present_queue);
+    if (SUCCEEDED(hr) && pp_present_queue != nullptr && effective_buffer_count > 0 && pp_present_queue[0] != nullptr) {
+        TryRegisterD3D12SwapChainQueue(self, pp_present_queue[0]);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE HookedCreateSwapChain(
@@ -1221,6 +1314,7 @@ HRESULT STDMETHODCALLTYPE HookedCreateSwapChainForHwnd(
 struct DxgiVtableAddresses {
     void* present = nullptr;
     void* resize_buffers = nullptr;
+    void* resize_buffers1 = nullptr;
     void* present1 = nullptr;
     void* create_swapchain = nullptr;
     void* create_swapchain_for_hwnd = nullptr;
@@ -1360,6 +1454,15 @@ bool ResolveDxgiVtable(DxgiVtableAddresses& out) {
             swap_chain1->Release();
         }
 
+        IDXGISwapChain3* swap_chain3 = nullptr;
+        if (SUCCEEDED(swap_chain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&swap_chain3))) &&
+            swap_chain3 != nullptr) {
+            void** vtable3 = *reinterpret_cast<void***>(swap_chain3);
+            // IDXGISwapChain3::ResizeBuffers1 = vtable slot 39
+            out.resize_buffers1 = vtable3[39];
+            swap_chain3->Release();
+        }
+
         IDXGIFactory* factory = nullptr;
         if (SUCCEEDED(swap_chain->GetParent(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&factory))) &&
             factory != nullptr) {
@@ -1436,6 +1539,13 @@ bool Initialize() {
             reinterpret_cast<void**>(&g_orig_resize_buffers));
     }
 
+    if (addrs.resize_buffers1 != nullptr) {
+        hook_runtime::CreateAndEnableHook(
+            addrs.resize_buffers1,
+            reinterpret_cast<void*>(&HookedResizeBuffers1),
+            reinterpret_cast<void**>(&g_orig_resize_buffers1));
+    }
+
     if (addrs.present1 != nullptr) {
         hook_runtime::CreateAndEnableHook(
             addrs.present1,
@@ -1481,11 +1591,25 @@ ScopedInternalDx12ExecuteGuard::~ScopedInternalDx12ExecuteGuard() {
 }
 
 ID3D12CommandQueue* ResolveD3D12CommandQueue(IDXGISwapChain* swap_chain, ID3D12Device* device) {
-    return reinterpret_cast<ID3D12CommandQueue*>(
-        GlobalDx12QueueRegistry().ResolveQueue(
-            reinterpret_cast<uintptr_t>(swap_chain),
-            reinterpret_cast<uintptr_t>(device),
-            GetCurrentThreadId()));
+    if (swap_chain == nullptr) {
+        return nullptr;
+    }
+
+    std::lock_guard<std::mutex> lock(g_track_mutex);
+    auto it = g_tracked_swapchains.find(swap_chain);
+    if (it == g_tracked_swapchains.end() || !it->second) {
+        return nullptr;
+    }
+
+    if (it->second->dx12_queue != nullptr) {
+        it->second->dx12_queue->AddRef();
+        return it->second->dx12_queue;
+    }
+
+    if (it->second->dx12_device_key == 0 && device != nullptr) {
+        it->second->dx12_device_key = reinterpret_cast<uintptr_t>(device);
+    }
+    return nullptr;
 }
 
 void Shutdown() {

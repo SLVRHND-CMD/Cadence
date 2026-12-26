@@ -112,6 +112,7 @@ public unsafe struct NativeIpcBlock
     public const int TargetSyncIntervalOffset = 184;
     public const int OverlayChordPresetOffset = 204;
     public const int OverlayKeyboardHotkeyOffset = 208;
+    public const int StabilitySequenceOffset = 212;
 
     [FieldOffset(0)] public uint Magic;
     [FieldOffset(4)] public uint Version;
@@ -160,7 +161,8 @@ public unsafe struct NativeIpcBlock
     [FieldOffset(204)] public uint OverlayChordPreset;
     [FieldOffset(208)] public uint OverlayKeyboardHotkey;
 
-    [FieldOffset(212)] public fixed byte Reserved[44];
+    [FieldOffset(212)] public uint StabilitySequence;
+    [FieldOffset(216)] public fixed byte Reserved[40];
 
     public void ApplyHostConfigPayload(uint configSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
     {

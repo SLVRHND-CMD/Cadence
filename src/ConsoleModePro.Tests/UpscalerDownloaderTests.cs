@@ -803,4 +803,74 @@ public sealed class UpscalerDownloaderTests : IDisposable
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    [Fact]
+    public void ValidateSevenZipListing_BlocksTraversalSymlinksAndBombs()
+    {
+        // Valid 7z -slt listing
+        const string valid7z = """
+            Listing archive: optiscaler.7z
+            ----------
+            Path = OptiScaler.dll
+            Size = 1024
+            Attributes = A
+            Mode = -rw-r--r--
+
+            Path = nvngx_dlss.dll
+            Size = 2048
+            Attributes = A
+            """;
+        Assert.True(UpscalerDownloader.ValidateSevenZipListing(valid7z, isTar: false, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // 7z traversal
+        const string traversal7z = """
+            ----------
+            Path = ../outside.dll
+            Size = 128
+            Attributes = A
+            """;
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(traversal7z, isTar: false, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // 7z Windows absolute path
+        const string abs7z = """
+            ----------
+            Path = C:\Windows\evil.dll
+            Size = 128
+            Attributes = A
+            """;
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(abs7z, isTar: false, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // 7z symlink via Mode / Symbolic Link
+        const string symlink7z = """
+            ----------
+            Path = link.dll
+            Size = 16
+            Mode = lrwxrwxrwx
+            Symbolic Link = C:\Windows\System32\kernel32.dll
+            """;
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(symlink7z, isTar: false, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // 7z size bomb & entry-count bomb
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(valid7z, isTar: false, maxEntries: 10, maxTotalBytes: 2500, out _));
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(valid7z, isTar: false, maxEntries: 1, maxTotalBytes: 8192, out _));
+
+        // Valid tar -tvf listing
+        const string validTar = """
+            -rw-r--r-- 0 user group 1024 Dec 25 12:00 OptiScaler.dll
+            -rw-r--r-- 0 user group 2048 Dec 25 12:00 sub/helper.dll
+            """;
+        Assert.True(UpscalerDownloader.ValidateSevenZipListing(validTar, isTar: true, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // tar symlink
+        const string symlinkTar = "lrwxrwxrwx 0 user group 0 Dec 25 12:00 link.dll -> /etc/passwd";
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(symlinkTar, isTar: true, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // tar traversal
+        const string traversalTar = "-rw-r--r-- 0 user group 64 Dec 25 12:00 ../outside.dll";
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(traversalTar, isTar: true, maxEntries: 10, maxTotalBytes: 8192, out _));
+
+        // tar size bomb & entry-count bomb
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(validTar, isTar: true, maxEntries: 10, maxTotalBytes: 2500, out _));
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(validTar, isTar: true, maxEntries: 1, maxTotalBytes: 8192, out _));
+    }
 }

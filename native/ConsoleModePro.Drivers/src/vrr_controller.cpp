@@ -49,6 +49,18 @@ void VrrController::Shutdown() {
     initialized_ = false;
 }
 
+GpuVendor VrrController::Vendor() const {
+    return (!initialized_ || active_backend_ == nullptr) ? GpuVendor::None : active_backend_->Vendor();
+}
+
+bool VrrController::IsSupported() const {
+    return initialized_ && active_backend_ != nullptr && active_backend_->IsSupported();
+}
+
+bool VrrController::IsEnabled() const {
+    return IsSupported() && active_backend_->IsEnabled();
+}
+
 VrrStatus VrrController::QueryStatus() const {
     VrrStatus status{};
     if (!initialized_ || active_backend_ == nullptr) {

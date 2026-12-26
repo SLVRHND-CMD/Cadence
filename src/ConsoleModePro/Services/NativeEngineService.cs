@@ -74,7 +74,7 @@ public sealed class NativeEngineService : INativeEngineService
     private readonly INativeIpcStore _ipcStore;
     private readonly Func<string, bool> _fileExists;
     private readonly Func<string, string?, (uint Pid, long StartTimeUtcTicks)?> _findProcessIdentity;
-    private readonly InjectDllDelegate _injectDll;
+    private readonly InjectDllDelegate? _customInjectDll;
     private readonly Func<uint, long, bool> _isProcessAlive;
     private readonly Func<string, bool> _isReparsePoint;
     private readonly Func<string, string?> _computeFileSha256;
@@ -131,7 +131,7 @@ public sealed class NativeEngineService : INativeEngineService
             _findProcessIdentity = FindRunningProcessIdentity;
         }
 
-        _injectDll = injectDll ?? TryInjectDll;
+        _customInjectDll = injectDll;
         _isProcessAlive = isProcessAlive ?? IsProcessAlive;
         _isReparsePoint = isReparsePoint ?? IsReparsePointPath;
         _useCustomHashProvider = computeFileSha256 is not null;
@@ -176,7 +176,7 @@ public sealed class NativeEngineService : INativeEngineService
         lock (_sync)
         {
             bool dllPresent = _fileExists(_hookDllPath);
-            if (!_ipcStore.IsInitialized)
+            if (_disposed || !_ipcStore.IsInitialized)
             {
                 return new NativeEngineStatus(
                     dllPresent,
@@ -274,13 +274,19 @@ public sealed class NativeEngineService : INativeEngineService
         OverlayKeyboardHotkey overlayKeyboardHotkey = OverlayKeyboardHotkey.AltC)
     {
         string normalized = NormalizeExeName(exeName);
-        if (IsProtectedExecutable(normalized))
+        if (IsProtectedExecutable(normalized) ||
+            (!string.IsNullOrWhiteSpace(expectedExePath) && IsProtectedExecutable(expectedExePath)))
         {
             return new NativeAttachResult(false, 0, $"'{normalized}' is protected and cannot be hooked.");
         }
 
         lock (_sync)
         {
+            if (_disposed)
+            {
+                return new NativeAttachResult(false, 0, "Native engine service has been disposed.");
+            }
+
             PruneExitedProcesses();
 
             if (!_ipcStore.IsInitialized && !TryInitializeIpc())
@@ -348,7 +354,10 @@ public sealed class NativeEngineService : INativeEngineService
                 bool injected = false;
                 try
                 {
-                    if (!_injectDll(pid, _hookDllPath, out string error))
+                    bool ok = _customInjectDll is not null
+                        ? _customInjectDll(pid, _hookDllPath, out string error)
+                        : TryInjectDll(pid, startTicks, normalized, expectedExePath, _hookDllPath, out error);
+                    if (!ok)
                     {
                         return new NativeAttachResult(false, pid, error);
                     }
@@ -388,7 +397,7 @@ public sealed class NativeEngineService : INativeEngineService
     {
         lock (_sync)
         {
-            if (!_ipcStore.IsInitialized)
+            if (_disposed || !_ipcStore.IsInitialized)
             {
                 return false;
             }
@@ -414,7 +423,7 @@ public sealed class NativeEngineService : INativeEngineService
     {
         lock (_sync)
         {
-            if (!_ipcStore.IsInitialized)
+            if (_disposed || !_ipcStore.IsInitialized)
             {
                 return false;
             }
@@ -433,15 +442,20 @@ public sealed class NativeEngineService : INativeEngineService
     {
         lock (_sync)
         {
-            if (!_ipcStore.IsInitialized)
+            if (_disposed || !_ipcStore.IsInitialized)
             {
                 return;
             }
 
-            WriteIpcConfig(0, new RationalFps(0, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None, resetOverlayOverrides: true, targetSyncInterval: 0);
-            _ipcStore.WriteStabilitySnapshot(default);
-            PruneExitedProcesses();
+            ClearActiveConfigLocked();
         }
+    }
+
+    private void ClearActiveConfigLocked()
+    {
+        WriteIpcConfig(0, new RationalFps(0, 1), NativePacingMode.HybridWait, NativeFeatureFlags.None, resetOverlayOverrides: true, targetSyncInterval: 0);
+        _ipcStore.WriteStabilitySnapshot(default);
+        PruneExitedProcesses();
     }
 
     private bool TryInitializeIpc()
@@ -601,15 +615,9 @@ public sealed class NativeEngineService : INativeEngineService
         return stream is not null ? ComputeStreamSha256(stream) : null;
     }
 
-    private static string? TryGetProcessImagePath(uint pid)
+    private static string? TryGetProcessImagePathFromHandle(nint hProcess)
     {
-        if (!OperatingSystem.IsWindows() || pid == 0)
-        {
-            return null;
-        }
-
-        nint hProcess = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (hProcess == 0)
+        if (!OperatingSystem.IsWindows() || hProcess == 0)
         {
             return null;
         }
@@ -629,10 +637,102 @@ public sealed class NativeEngineService : INativeEngineService
         {
             return null;
         }
+    }
+
+    private static long? TryGetProcessStartTimeUtcTicksFromHandle(nint hProcess)
+    {
+        if (!OperatingSystem.IsWindows() || hProcess == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (GetProcessTimes(hProcess, out long creationFileTime, out _, out _, out _) && creationFileTime > 0)
+            {
+                return DateTime.FromFileTimeUtc(creationFileTime).Ticks;
+            }
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? TryGetProcessImagePath(uint pid)
+    {
+        if (!OperatingSystem.IsWindows() || pid == 0)
+        {
+            return null;
+        }
+
+        nint hProcess = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (hProcess == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return TryGetProcessImagePathFromHandle(hProcess);
+        }
         finally
         {
             CloseHandle(hProcess);
         }
+    }
+
+    internal static bool VerifyOpenedProcessIdentity(
+        long expectedStartTimeUtcTicks,
+        long? actualStartTimeUtcTicks,
+        string expectedExeName,
+        string? expectedExePath,
+        string? actualImagePath,
+        out string error)
+    {
+        error = string.Empty;
+
+        if (expectedStartTimeUtcTicks != 0 &&
+            (!actualStartTimeUtcTicks.HasValue || actualStartTimeUtcTicks.Value != expectedStartTimeUtcTicks))
+        {
+            error = "Target process start time changed before injection (possible PID reuse); aborting.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(actualImagePath))
+        {
+            error = "Could not verify target process image path on the opened handle; aborting injection.";
+            return false;
+        }
+
+        if (CheckProtectedExecutable(actualImagePath))
+        {
+            error = $"Target process '{NormalizeExeName(actualImagePath)}' is protected and cannot be hooked.";
+            return false;
+        }
+
+        string expectedNormalized = NormalizeExeName(expectedExeName);
+        string actualNormalized = NormalizeExeName(actualImagePath);
+        if (!string.Equals(actualNormalized, expectedNormalized, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"Target process executable changed from '{expectedNormalized}' to '{actualNormalized}'; aborting injection.";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedExePath) && Path.IsPathRooted(expectedExePath))
+        {
+            string canonicalExpected = CanonicalizeIfRooted(expectedExePath);
+            string canonicalActual = CanonicalizeIfRooted(actualImagePath);
+            if (!string.Equals(canonicalActual, canonicalExpected, StringComparison.OrdinalIgnoreCase))
+            {
+                error = $"Target process path '{canonicalActual}' does not match expected path '{canonicalExpected}'; aborting injection.";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static (uint Pid, long StartTimeUtcTicks)? FindRunningProcessIdentity(string normalizedExe, string? expectedExePath)
@@ -646,7 +746,6 @@ public sealed class NativeEngineService : INativeEngineService
 
         (uint Pid, long StartTimeUtcTicks)? exactFallback = null;
         (uint Pid, long StartTimeUtcTicks)? fallback = null;
-        (uint Pid, long StartTimeUtcTicks)? fallbackWithWindow = null;
 
         try
         {
@@ -666,31 +765,19 @@ public sealed class NativeEngineService : INativeEngineService
                     if (canonicalExpected is not null)
                     {
                         string? actualImagePath = TryGetProcessImagePath(pid);
-                        if (!string.IsNullOrWhiteSpace(actualImagePath))
+                        if (string.IsNullOrWhiteSpace(actualImagePath) ||
+                            !string.Equals(actualImagePath, canonicalExpected, StringComparison.OrdinalIgnoreCase))
                         {
-                            if (!string.Equals(actualImagePath, canonicalExpected, StringComparison.OrdinalIgnoreCase))
-                            {
-                                continue;
-                            }
-
-                            if (hasWindow)
-                            {
-                                return identity;
-                            }
-
-                            exactFallback ??= identity;
+                            // Fail closed when an explicit expectedExePath is configured.
                             continue;
                         }
 
                         if (hasWindow)
                         {
-                            fallbackWithWindow ??= identity;
-                        }
-                        else
-                        {
-                            fallback ??= identity;
+                            return identity;
                         }
 
+                        exactFallback ??= identity;
                         continue;
                     }
 
@@ -716,7 +803,7 @@ public sealed class NativeEngineService : INativeEngineService
             // Ignore enumeration failure
         }
 
-        return exactFallback ?? fallbackWithWindow ?? fallback;
+        return canonicalExpected is not null ? exactFallback : fallback;
     }
 
     private static bool IsProcessAlive(uint pid, long startTimeUtcTicks)
@@ -749,7 +836,13 @@ public sealed class NativeEngineService : INativeEngineService
         }
     }
 
-    private bool TryInjectDll(uint pid, string fullDllPath, out string error)
+    private bool TryInjectDll(
+        uint pid,
+        long expectedStartTimeUtcTicks,
+        string expectedExeName,
+        string? expectedExePath,
+        string fullDllPath,
+        out string error)
     {
         error = string.Empty;
         if (!OperatingSystem.IsWindows())
@@ -781,6 +874,20 @@ public sealed class NativeEngineService : INativeEngineService
         bool shouldFreeRemoteMem = true;
         try
         {
+            string? actualImagePath = TryGetProcessImagePathFromHandle(hProcess);
+            long? actualStartTicks = TryGetProcessStartTimeUtcTicksFromHandle(hProcess);
+            if (!VerifyOpenedProcessIdentity(
+                expectedStartTimeUtcTicks,
+                actualStartTicks,
+                expectedExeName,
+                expectedExePath,
+                actualImagePath,
+                out error))
+            {
+                _logger.Warn("NativeEngine", error);
+                return false;
+            }
+
             if (!IsTargetX64Process(hProcess, out string archError))
             {
                 error = $"Target process (PID {pid}) is {archError}. Cadence supports x64 games only.";
@@ -938,20 +1045,27 @@ public sealed class NativeEngineService : INativeEngineService
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_sync)
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        _disposed = true;
-        ClearActiveConfig();
-        _ipcStore.Dispose();
+            _disposed = true;
+            if (_ipcStore.IsInitialized)
+            {
+                ClearActiveConfigLocked();
+            }
+            _ipcStore.Dispose();
+        }
     }
 
     private sealed unsafe class MemoryMappedIpcStore : INativeIpcStore
     {
         private nint _mappingHandle;
         private byte* _viewPtr;
+        private uint _stabilitySequence;
 
         public bool IsInitialized => _viewPtr != null;
 
@@ -1112,8 +1226,15 @@ public sealed class NativeEngineService : INativeEngineService
                 return;
             }
 
-            *(NativeStabilityIpcPayload*)(_viewPtr + NativeIpcBlock.StabilityPayloadOffset) = payload;
+            _stabilitySequence += 2u;
+            uint oddSeq = _stabilitySequence - 1u;
+            Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.StabilitySequenceOffset), oddSeq);
             Thread.MemoryBarrier();
+
+            *(NativeStabilityIpcPayload*)(_viewPtr + NativeIpcBlock.StabilityPayloadOffset) = payload;
+
+            Thread.MemoryBarrier();
+            Volatile.Write(ref *(uint*)(_viewPtr + NativeIpcBlock.StabilitySequenceOffset), _stabilitySequence);
         }
 
         public void Dispose()
@@ -1261,6 +1382,15 @@ public sealed class NativeEngineService : INativeEngineService
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint LocalFree(nint hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(
+        nint hProcess,
+        out long lpCreationTime,
+        out long lpExitTime,
+        out long lpKernelTime,
+        out long lpUserTime);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

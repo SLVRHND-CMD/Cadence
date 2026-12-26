@@ -27,6 +27,7 @@ public sealed class NativeVrrProvider : IVrrProvider
     private delegate bool SetEnabledFn([MarshalAs(UnmanagedType.I1)] bool enabled);
 
     private readonly IAppLogger _logger;
+    private readonly Func<string, bool> _fileExists;
     private readonly object _sync = new();
 
     private nint _libraryHandle;
@@ -40,8 +41,14 @@ public sealed class NativeVrrProvider : IVrrProvider
     private bool _disposed;
 
     public NativeVrrProvider(IAppLogger? logger = null, string? driversDllPath = null)
+        : this(logger, driversDllPath, fileExists: null)
+    {
+    }
+
+    internal NativeVrrProvider(IAppLogger? logger, string? driversDllPath, Func<string, bool>? fileExists)
     {
         _logger = logger ?? NullAppLogger.Instance;
+        _fileExists = fileExists ?? File.Exists;
         string path = driversDllPath ?? Path.Combine(AppContext.BaseDirectory, DriversDllFileName);
         TryLoadAndInitialize(path);
     }
@@ -129,7 +136,7 @@ public sealed class NativeVrrProvider : IVrrProvider
 
     private void TryLoadAndInitialize(string path)
     {
-        if (!OperatingSystem.IsWindows() || !File.Exists(path))
+        if (!OperatingSystem.IsWindows() || !_fileExists(path))
         {
             return;
         }

@@ -172,7 +172,9 @@ public sealed partial class StabilityGuardService : IDisposable
 
         if (diagnosis.Verdict != StabilityVerdict.Unknown)
         {
-            DisplayCapabilities caps = _displayService.GetPrimaryDisplayCapabilities();
+            DisplayCapabilities caps = string.IsNullOrWhiteSpace(activeProfile.TargetDisplayDeviceName)
+                ? _displayService.GetPrimaryDisplayCapabilities()
+                : _displayService.GetDisplayCapabilities(activeProfile.TargetDisplayDeviceName);
             AutoTierDecision decision = _autoTier.Evaluate(
                 now,
                 status.StabilityTelemetry,
@@ -989,6 +991,11 @@ public sealed partial class StabilityGuardService : IDisposable
         int capturedGen;
         lock (_sync)
         {
+            if (_disposed)
+            {
+                return null;
+            }
+
             capturedGen = _sessionGeneration;
             if ((_backgroundSampleTask is null || _backgroundSampleTask.IsCompleted) &&
                 (nowUtc - _lastBackgroundSampleUtc) >= TimeSpan.FromSeconds(2))
@@ -1000,7 +1007,7 @@ public sealed partial class StabilityGuardService : IDisposable
 
         if (shouldLaunch)
         {
-            _backgroundSampleTask = Task.Run(() =>
+            Task sampleTask = Task.Run(() =>
             {
                 try
                 {
@@ -1009,7 +1016,7 @@ public sealed partial class StabilityGuardService : IDisposable
                     {
                         lock (_sync)
                         {
-                            if (_sessionGeneration == capturedGen)
+                            if (!_disposed && _sessionGeneration == capturedGen)
                             {
                                 _latestSystemSample = sampled;
                             }
@@ -1021,6 +1028,10 @@ public sealed partial class StabilityGuardService : IDisposable
                     // Telemetry probes are best-effort and must never crash the session loop.
                 }
             });
+            lock (_sync)
+            {
+                _backgroundSampleTask = sampleTask;
+            }
         }
 
         lock (_sync)
@@ -1031,12 +1042,30 @@ public sealed partial class StabilityGuardService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        Task? pendingTask;
+        lock (_sync)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            pendingTask = _backgroundSampleTask;
         }
 
-        _disposed = true;
+        if (pendingTask is not null && !pendingTask.IsCompleted)
+        {
+            try
+            {
+                pendingTask.Wait(TimeSpan.FromSeconds(2));
+            }
+            catch
+            {
+                // Ignore background sampling exceptions during disposal.
+            }
+        }
+
         _telemetryProvider.Dispose();
     }
 }

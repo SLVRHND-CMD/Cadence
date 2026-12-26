@@ -142,8 +142,11 @@ struct IpcBlock {
     uint32_t overlay_chord_preset;     // Host-written inside config_sequence seqlock
     uint32_t overlay_keyboard_hotkey;  // Host-written inside config_sequence seqlock
 
-    // Reserved for future milestones (bytes 212..255)
-    uint8_t reserved[44];
+    // Host-written odd/even seqlock for bytes 140..183 (bytes 212..215)
+    uint32_t stability_sequence;
+
+    // Reserved for future milestones (bytes 216..255)
+    uint8_t reserved[40];
 };
 #pragma pack(pop)
 
@@ -181,6 +184,7 @@ static_assert(offsetof(IpcBlock, gpu_wait_time_us) == 196);
 static_assert(offsetof(IpcBlock, active_sync_interval) == 200);
 static_assert(offsetof(IpcBlock, overlay_chord_preset) == 204);
 static_assert(offsetof(IpcBlock, overlay_keyboard_hotkey) == 208);
-static_assert(offsetof(IpcBlock, reserved) == 212);
+static_assert(offsetof(IpcBlock, stability_sequence) == 212);
+static_assert(offsetof(IpcBlock, reserved) == 216);
 
 } // namespace consolemode::ipc

@@ -33,9 +33,27 @@ void VerifyBinaryLayout() {
     static_assert(offsetof(IpcBlock, overlay_command_sequence) == 72);
     static_assert(offsetof(IpcBlock, stability_status_code) == 140);
     static_assert(offsetof(IpcBlock, target_sync_interval) == 184);
+    static_assert(offsetof(IpcBlock, scanout_judder_count) == 188);
+    static_assert(offsetof(IpcBlock, scanout_jitter_us) == 192);
+    static_assert(offsetof(IpcBlock, gpu_wait_time_us) == 196);
+    static_assert(offsetof(IpcBlock, active_sync_interval) == 200);
     static_assert(offsetof(IpcBlock, overlay_chord_preset) == 204);
     static_assert(offsetof(IpcBlock, overlay_keyboard_hotkey) == 208);
-    static_assert(offsetof(IpcBlock, reserved) == 212);
+    static_assert(offsetof(IpcBlock, stability_sequence) == 212);
+    static_assert(offsetof(IpcBlock, reserved) == 216);
+    static_assert(FlagGpuFencePacing == (1u << 3));
+    static_assert(FlagVrrMode == (1u << 4));
+    static_assert(FlagFrameGenAware == (1u << 7));
+    static_assert(FlagPlayStationGlyphs == (1u << 8));
+    static_assert(static_cast<uint32_t>(OverlayChordPreset::Default) == 0u);
+    static_assert(static_cast<uint32_t>(OverlayChordPreset::BumperBack) == 1u);
+    static_assert(static_cast<uint32_t>(OverlayChordPreset::BumperStart) == 2u);
+    static_assert(static_cast<uint32_t>(OverlayChordPreset::TriggerBack) == 3u);
+    static_assert(static_cast<uint32_t>(OverlayChordPreset::GuideConfirm) == 4u);
+    static_assert(static_cast<uint32_t>(OverlayKeyboardHotkey::AltC) == 0u);
+    static_assert(static_cast<uint32_t>(OverlayKeyboardHotkey::AltEnd) == 1u);
+    static_assert(static_cast<uint32_t>(OverlayKeyboardHotkey::AltF8) == 2u);
+    static_assert(static_cast<uint32_t>(StabilityVerdictCode::ScanoutCadenceDrift) == 7u);
 }
 
 consolemode::ipc::IpcBlock MakeValidBlock() {
@@ -284,6 +302,96 @@ void TestConcurrentSeqlockNoTearing() {
     Expect(consistent_reads.load() > 0, "Seqlock observed consistent snapshots");
 }
 
+void TestReadStabilitySnapshotConsistencyAndTermination() {
+    using namespace consolemode;
+
+    ipc::IpcBlock block{};
+    block.magic = ipc::kIpcMagic;
+    block.version = ipc::kIpcVersion;
+    block.target_pid = 42;
+    block.stability_status_code = static_cast<uint32_t>(ipc::StabilityVerdictCode::GpuBound);
+    block.stability_flags = 0x5Au;
+    block.stability_recommended_fps = 40u;
+    std::memset(block.stability_culprit, 'X', sizeof(block.stability_culprit));
+
+    IpcClient client;
+    Expect(client.AttachExternalBlock(&block, 42), "Attached for stability snapshot test");
+
+    const auto snap = client.ReadStabilitySnapshot();
+    Expect(snap.verdict == ipc::StabilityVerdictCode::GpuBound, "Stability verdict preserved");
+    Expect(snap.stability_flags == 0x5Au, "Stability flags preserved");
+    Expect(snap.recommended_fps == 40u, "Recommended FPS preserved");
+    Expect(snap.culprit[sizeof(snap.culprit) - 1] == '\0', "Full-length culprit buffer is null-terminated");
+    Expect(std::strlen(snap.culprit) == sizeof(snap.culprit) - 1, "Culprit truncated cleanly to 31 chars");
+
+    // Odd stability_sequence means host write is in flight -> returns empty snapshot.
+    block.stability_sequence = 3u;
+    const auto odd_snap = client.ReadStabilitySnapshot();
+    Expect(odd_snap.verdict == ipc::StabilityVerdictCode::Unknown && odd_snap.recommended_fps == 0u,
+           "Odd stability_sequence rejected");
+    // Seed a valid initial tuple matching the writer's domain before launching the concurrent writer.
+    block.stability_status_code = static_cast<uint32_t>(ipc::StabilityVerdictCode::GpuBound);
+    block.stability_flags = 0x11u;
+    block.stability_recommended_fps = 40u;
+    std::memset(block.stability_culprit, 0, sizeof(block.stability_culprit));
+    std::memcpy(block.stability_culprit, "gpu.exe", 7);
+    block.stability_sequence = 4u;
+
+    // Concurrent writer stress test verifying no torn (verdict, recommended_fps, culprit) tuples.
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> torn_reads{0};
+    std::atomic<uint64_t> valid_reads{0};
+
+    std::thread writer([&]() {
+        std::atomic_ref<uint32_t> seq_ref(block.stability_sequence);
+        uint32_t seq = 4u;
+        for (uint32_t i = 0; i < 20000; ++i) {
+            seq_ref.store(seq + 1u, std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_release);
+            if ((i & 1u) == 0u) {
+                block.stability_status_code = static_cast<uint32_t>(ipc::StabilityVerdictCode::GpuBound);
+                block.stability_flags = 0x11u;
+                block.stability_recommended_fps = 40u;
+                std::memset(block.stability_culprit, 0, sizeof(block.stability_culprit));
+                std::memcpy(block.stability_culprit, "gpu.exe", 7);
+            } else {
+                block.stability_status_code = static_cast<uint32_t>(ipc::StabilityVerdictCode::CpuBound);
+                block.stability_flags = 0x22u;
+                block.stability_recommended_fps = 30u;
+                std::memset(block.stability_culprit, 0, sizeof(block.stability_culprit));
+                std::memcpy(block.stability_culprit, "cpu.exe", 7);
+            }
+            seq += 2u;
+            seq_ref.store(seq, std::memory_order_release);
+        }
+        stop.store(true, std::memory_order_release);
+    });
+
+    while (!stop.load(std::memory_order_acquire)) {
+        const auto s = client.ReadStabilitySnapshot();
+        if (s.verdict == ipc::StabilityVerdictCode::Unknown && s.recommended_fps == 0u) {
+            continue;
+        }
+        const bool is_gpu = s.verdict == ipc::StabilityVerdictCode::GpuBound &&
+                            s.stability_flags == 0x11u &&
+                            s.recommended_fps == 40u &&
+                            std::strcmp(s.culprit, "gpu.exe") == 0;
+        const bool is_cpu = s.verdict == ipc::StabilityVerdictCode::CpuBound &&
+                            s.stability_flags == 0x22u &&
+                            s.recommended_fps == 30u &&
+                            std::strcmp(s.culprit, "cpu.exe") == 0;
+        if (is_gpu || is_cpu) {
+            valid_reads.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            torn_reads.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    writer.join();
+    Expect(torn_reads.load() == 0, "ReadStabilitySnapshot produced zero torn reads");
+    Expect(valid_reads.load() > 0, "ReadStabilitySnapshot observed consistent snapshots");
+}
+
 } // namespace
 
 int main() {
@@ -293,6 +401,7 @@ int main() {
     TestSanitizationAndCulpritTermination();
     TestHostHookMemoryOwnershipAndDisconnect();
     TestConcurrentSeqlockNoTearing();
+    TestReadStabilitySnapshotConsistencyAndTermination();
 
     if (g_failures == 0) {
         std::cout << "All ipc_client tests passed!\n";

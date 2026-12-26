@@ -47,7 +47,7 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 ### How Cadence Works
 ![How Cadence Works Architecture Diagram](./docs/media/cadence-how-it-works.png)
-*Zero-lock 256-byte shared-memory IPC feeds the native C++20 graphics hook and VRR driver helper, with crash- and reboot-safe reverse-order restoration on exit.*
+*Seqlock-synchronized 256-byte shared-memory IPC feeds the native C++20 graphics hook and VRR driver helper, with crash- and reboot-safe reverse-order restoration on exit.*
 
 ---
 

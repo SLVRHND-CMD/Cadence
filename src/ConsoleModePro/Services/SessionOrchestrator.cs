@@ -23,6 +23,7 @@ public sealed class SessionOrchestrator : IDisposable
     private readonly IUpscalerManager? _upscalerManager;
     private readonly IAudioEndpointService? _audioService;
     private readonly object _sync = new();
+    private readonly Queue<(SessionState State, string Message)> _pendingStateNotifications = new();
 
     private SessionState _state = SessionState.Idle;
     private GameProfile? _activeProfile;
@@ -222,98 +223,100 @@ public sealed class SessionOrchestrator : IDisposable
 
     public void RecoverIfNeeded()
     {
-        RecoveryState? recovery = _configStore.LoadRecoveryState();
-        if (recovery is null)
+        lock (_sync)
         {
-            return;
-        }
-
-        _logger.Warn("Orchestrator", $"Found unclean recovery state for '{recovery.ActiveExeName}'. Restoring...");
-
-        if (recovery.NativeEngineWasActive)
-        {
-            _nativeEngine.ClearActiveConfig();
-        }
-
-        bool isFromPreviousBoot = false;
-        if (recovery.BootTimestampUtc.HasValue)
-        {
-            DateTime currentBootUtc = _bootTimestampProvider();
-            if (Math.Abs((currentBootUtc - recovery.BootTimestampUtc.Value).TotalSeconds) > 60.0)
+            RecoveryState? recovery = _configStore.LoadRecoveryState();
+            if (recovery is null)
             {
-                isFromPreviousBoot = true;
-                _logger.Warn(
-                    "Orchestrator",
-                    $"Recovery state for '{recovery.ActiveExeName}' is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}); skipping refresh-rate and primary-display switches while still restoring persistent audio, HDR, and GPU VRR state if needed.");
+                return;
             }
-        }
 
-        // Audio, HDR, and GPU VRR settings persist across OS reboots, so restore them in reverse
-        // order even when the recovery file came from a previous boot session.
-        if (recovery.AudioDeviceWasChanged &&
-            !string.IsNullOrWhiteSpace(recovery.OriginalAudioDeviceId) &&
-            _audioService is not null)
-        {
-            if (!_audioService.SetDefaultOutputDevice(recovery.OriginalAudioDeviceId))
-            {
-                _logger.Warn("Orchestrator", $"Skipped audio endpoint recovery for '{recovery.ActiveExeName}' (previous output unavailable).");
-            }
-        }
+            _logger.Warn("Orchestrator", $"Found unclean recovery state for '{recovery.ActiveExeName}'. Restoring...");
 
-        if (recovery.HdrWasChanged && !string.IsNullOrWhiteSpace(recovery.HdrDisplayDeviceName))
-        {
-            if (!_displayService.SetHdrEnabled(recovery.HdrDisplayDeviceName, recovery.OriginalHdrEnabled))
+            if (recovery.NativeEngineWasActive)
             {
-                _logger.Warn("Orchestrator", $"Skipped HDR recovery on '{recovery.HdrDisplayDeviceName}' (display unavailable or rejected toggle).");
+                _nativeEngine.ClearActiveConfig();
             }
-        }
 
-        if (recovery.VrrWasChanged && _vrrProvider.IsSupported)
-        {
-            if (!_vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled))
+            bool isFromPreviousBoot = false;
+            if (recovery.BootTimestampUtc.HasValue)
             {
-                _logger.Warn("Orchestrator", $"Skipped hardware VRR recovery for '{recovery.ActiveExeName}' (driver rejected toggle).");
+                DateTime currentBootUtc = _bootTimestampProvider();
+                if (Math.Abs((currentBootUtc - recovery.BootTimestampUtc.Value).TotalSeconds) > 60.0)
+                {
+                    isFromPreviousBoot = true;
+                    _logger.Warn(
+                        "Orchestrator",
+                        $"Recovery state for '{recovery.ActiveExeName}' is from a previous OS boot (saved={recovery.BootTimestampUtc.Value:O}, current={currentBootUtc:O}); skipping transient refresh-rate switch while still restoring persistent audio, HDR, GPU VRR, and primary-display state if needed.");
+                }
             }
-        }
 
-        bool displayRestored = true;
-        if (!isFromPreviousBoot && recovery.RefreshRateWasChanged && recovery.OriginalRefreshRateHz > 0)
-        {
-            string? targetDisplay = string.IsNullOrWhiteSpace(recovery.DisplayDeviceName)
-                ? null
-                : recovery.DisplayDeviceName;
-            DisplayCapabilities caps = targetDisplay is null
-                ? _displayService.GetPrimaryDisplayCapabilities()
-                : _displayService.GetDisplayCapabilities(targetDisplay);
-            if (!string.IsNullOrWhiteSpace(recovery.DisplayDeviceName) &&
-                !string.IsNullOrWhiteSpace(caps.DeviceName) &&
-                !string.Equals(recovery.DisplayDeviceName, caps.DeviceName, StringComparison.OrdinalIgnoreCase))
+            // Audio, HDR, GPU VRR, and primary-display (CDS_UPDATEREGISTRY) settings persist across OS reboots,
+            // so restore them in reverse order even when the recovery file came from a previous boot session.
+            if (recovery.AudioDeviceWasChanged &&
+                !string.IsNullOrWhiteSpace(recovery.OriginalAudioDeviceId) &&
+                _audioService is not null)
             {
-                _logger.Warn(
-                    "Orchestrator",
-                    $"Skipping refresh-rate recovery for '{recovery.ActiveExeName}': display changed from '{recovery.DisplayDeviceName}' to '{caps.DeviceName}'.");
+                if (!_audioService.SetDefaultOutputDevice(recovery.OriginalAudioDeviceId))
+                {
+                    _logger.Warn("Orchestrator", $"Skipped audio endpoint recovery for '{recovery.ActiveExeName}' (previous output unavailable).");
+                }
             }
-            else if (!recovery.AppliedRefreshRateHz.HasValue ||
-                     DisplayService.IsMatchingOrNtscAliasHz(recovery.AppliedRefreshRateHz.Value, caps.CurrentRefreshRateHz))
-            {
-                displayRestored = _displayService.SetRefreshRate(targetDisplay, recovery.OriginalRefreshRateHz);
-            }
-        }
 
-        if (!isFromPreviousBoot &&
-            recovery.PrimaryDisplayWasChanged &&
-            !string.IsNullOrWhiteSpace(recovery.OriginalPrimaryDisplayDeviceName))
-        {
-            if (!_displayService.SetPrimaryDisplay(recovery.OriginalPrimaryDisplayDeviceName))
+            if (recovery.HdrWasChanged && !string.IsNullOrWhiteSpace(recovery.HdrDisplayDeviceName))
             {
-                _logger.Warn("Orchestrator", $"Skipped primary-display recovery to '{recovery.OriginalPrimaryDisplayDeviceName}' (display disconnected or rejected switch).");
-                displayRestored = false;
+                if (!_displayService.SetHdrEnabled(recovery.HdrDisplayDeviceName, recovery.OriginalHdrEnabled))
+                {
+                    _logger.Warn("Orchestrator", $"Skipped HDR recovery on '{recovery.HdrDisplayDeviceName}' (display unavailable or rejected toggle).");
+                }
             }
-        }
 
-        if (displayRestored)
-        {
-            _configStore.ClearRecoveryState();
+            if (recovery.VrrWasChanged && _vrrProvider.IsSupported)
+            {
+                if (!_vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled))
+                {
+                    _logger.Warn("Orchestrator", $"Skipped hardware VRR recovery for '{recovery.ActiveExeName}' (driver rejected toggle).");
+                }
+            }
+
+            bool displayRestored = true;
+            if (!isFromPreviousBoot && recovery.RefreshRateWasChanged && recovery.OriginalRefreshRateHz > 0)
+            {
+                string? targetDisplay = string.IsNullOrWhiteSpace(recovery.DisplayDeviceName)
+                    ? null
+                    : recovery.DisplayDeviceName;
+                DisplayCapabilities caps = targetDisplay is null
+                    ? _displayService.GetPrimaryDisplayCapabilities()
+                    : _displayService.GetDisplayCapabilities(targetDisplay);
+                if (!string.IsNullOrWhiteSpace(recovery.DisplayDeviceName) &&
+                    !string.IsNullOrWhiteSpace(caps.DeviceName) &&
+                    !string.Equals(recovery.DisplayDeviceName, caps.DeviceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.Warn(
+                        "Orchestrator",
+                        $"Skipping refresh-rate recovery for '{recovery.ActiveExeName}': display changed from '{recovery.DisplayDeviceName}' to '{caps.DeviceName}'.");
+                }
+                else if (!recovery.AppliedRefreshRateHz.HasValue ||
+                         DisplayService.IsMatchingOrNtscAliasHz(recovery.AppliedRefreshRateHz.Value, caps.CurrentRefreshRateHz))
+                {
+                    displayRestored = _displayService.SetRefreshRate(targetDisplay, recovery.OriginalRefreshRateHz);
+                }
+            }
+
+            if (recovery.PrimaryDisplayWasChanged &&
+                !string.IsNullOrWhiteSpace(recovery.OriginalPrimaryDisplayDeviceName))
+            {
+                if (!_displayService.SetPrimaryDisplay(recovery.OriginalPrimaryDisplayDeviceName))
+                {
+                    _logger.Warn("Orchestrator", $"Skipped primary-display recovery to '{recovery.OriginalPrimaryDisplayDeviceName}' (display disconnected or rejected switch).");
+                    displayRestored = false;
+                }
+            }
+
+            if (displayRestored)
+            {
+                _configStore.ClearRecoveryState();
+            }
         }
     }
 
@@ -325,7 +328,8 @@ public sealed class SessionOrchestrator : IDisposable
         }
 
         string exeName = NativeEngineService.NormalizeExeName(profile.ExeName);
-        if (_nativeEngine.IsProtectedExecutable(exeName))
+        if (_nativeEngine.IsProtectedExecutable(exeName) ||
+            (!string.IsNullOrWhiteSpace(profile.ExePath) && _nativeEngine.IsProtectedExecutable(profile.ExePath)))
         {
             lock (_sync)
             {
@@ -342,10 +346,14 @@ public sealed class SessionOrchestrator : IDisposable
             return false;
         }
 
+        bool activated;
         lock (_sync)
         {
-            return ActivateProfileLocked(profile, exeName, isManual, restoreEnvironmentOnAttachFailure: true);
+            activated = ActivateProfileLocked(profile, exeName, isManual, restoreEnvironmentOnAttachFailure: true);
         }
+
+        FlushStateNotifications();
+        return activated;
     }
 
     private bool ActivateProfileLocked(
@@ -633,45 +641,120 @@ public sealed class SessionOrchestrator : IDisposable
 
     private void RestoreSessionEnvironmentLocked(bool restoreRefreshRate)
     {
+        bool allRestored = true;
         RecoveryState? recovery = _configStore.LoadRecoveryState();
         if (recovery is not null)
         {
             // Exact reverse restore order: Audio -> HDR -> VRR -> Hz -> Primary
-            if (recovery.AudioDeviceWasChanged &&
-                !string.IsNullOrWhiteSpace(recovery.OriginalAudioDeviceId) &&
-                _audioService is not null)
+            if (recovery.AudioDeviceWasChanged)
             {
-                _audioService.SetDefaultOutputDevice(recovery.OriginalAudioDeviceId);
+                if (string.IsNullOrWhiteSpace(recovery.OriginalAudioDeviceId) || _audioService is null)
+                {
+                    recovery.AudioDeviceWasChanged = false;
+                    recovery.OriginalAudioDeviceId = null;
+                }
+                else if (_audioService.SetDefaultOutputDevice(recovery.OriginalAudioDeviceId))
+                {
+                    recovery.AudioDeviceWasChanged = false;
+                    recovery.OriginalAudioDeviceId = null;
+                }
+                else
+                {
+                    _logger.Warn("Orchestrator", $"Failed restoring default audio output '{recovery.OriginalAudioDeviceId}'; preserving recovery state.");
+                    allRestored = false;
+                }
             }
 
-            if (recovery.HdrWasChanged && !string.IsNullOrWhiteSpace(recovery.HdrDisplayDeviceName))
+            if (recovery.HdrWasChanged)
             {
-                _displayService.SetHdrEnabled(recovery.HdrDisplayDeviceName, recovery.OriginalHdrEnabled);
+                if (string.IsNullOrWhiteSpace(recovery.HdrDisplayDeviceName))
+                {
+                    recovery.HdrWasChanged = false;
+                    recovery.HdrDisplayDeviceName = null;
+                }
+                else if (_displayService.SetHdrEnabled(recovery.HdrDisplayDeviceName, recovery.OriginalHdrEnabled))
+                {
+                    recovery.HdrWasChanged = false;
+                    recovery.HdrDisplayDeviceName = null;
+                }
+                else
+                {
+                    _logger.Warn("Orchestrator", $"Failed restoring HDR state on '{recovery.HdrDisplayDeviceName}'; preserving recovery state.");
+                    allRestored = false;
+                }
             }
 
-            if (recovery.VrrWasChanged && _vrrProvider.IsSupported)
+            if (recovery.VrrWasChanged)
             {
-                _vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled);
+                if (!_vrrProvider.IsSupported)
+                {
+                    recovery.VrrWasChanged = false;
+                }
+                else if (_vrrProvider.TrySetVrrEnabled(recovery.OriginalVrrEnabled))
+                {
+                    recovery.VrrWasChanged = false;
+                }
+                else
+                {
+                    _logger.Warn("Orchestrator", $"Failed restoring hardware VRR to {recovery.OriginalVrrEnabled}; preserving recovery state.");
+                    allRestored = false;
+                }
             }
 
-            if (recovery.RefreshRateWasChanged &&
-                recovery.OriginalRefreshRateHz > 0 &&
-                restoreRefreshRate)
+            if (recovery.RefreshRateWasChanged)
             {
-                string? targetDisplay = string.IsNullOrWhiteSpace(recovery.DisplayDeviceName)
-                    ? null
-                    : recovery.DisplayDeviceName;
-                _displayService.SetRefreshRate(targetDisplay, recovery.OriginalRefreshRateHz);
+                if (recovery.OriginalRefreshRateHz <= 0 || !restoreRefreshRate)
+                {
+                    recovery.RefreshRateWasChanged = false;
+                    recovery.AppliedRefreshRateHz = null;
+                }
+                else
+                {
+                    string? targetDisplay = string.IsNullOrWhiteSpace(recovery.DisplayDeviceName)
+                        ? null
+                        : recovery.DisplayDeviceName;
+                    if (_displayService.SetRefreshRate(targetDisplay, recovery.OriginalRefreshRateHz))
+                    {
+                        recovery.RefreshRateWasChanged = false;
+                        recovery.AppliedRefreshRateHz = null;
+                    }
+                    else
+                    {
+                        _logger.Warn("Orchestrator", $"Failed restoring refresh rate {recovery.OriginalRefreshRateHz}Hz on '{targetDisplay ?? "primary"}'; preserving recovery state.");
+                        allRestored = false;
+                    }
+                }
             }
 
-            if (recovery.PrimaryDisplayWasChanged &&
-                !string.IsNullOrWhiteSpace(recovery.OriginalPrimaryDisplayDeviceName))
+            if (recovery.PrimaryDisplayWasChanged)
             {
-                _displayService.SetPrimaryDisplay(recovery.OriginalPrimaryDisplayDeviceName);
+                if (string.IsNullOrWhiteSpace(recovery.OriginalPrimaryDisplayDeviceName))
+                {
+                    recovery.PrimaryDisplayWasChanged = false;
+                    recovery.OriginalPrimaryDisplayDeviceName = null;
+                }
+                else if (_displayService.SetPrimaryDisplay(recovery.OriginalPrimaryDisplayDeviceName))
+                {
+                    recovery.PrimaryDisplayWasChanged = false;
+                    recovery.OriginalPrimaryDisplayDeviceName = null;
+                }
+                else
+                {
+                    _logger.Warn("Orchestrator", $"Failed restoring primary display to '{recovery.OriginalPrimaryDisplayDeviceName}'; preserving recovery state.");
+                    allRestored = false;
+                }
             }
         }
 
-        _configStore.ClearRecoveryState();
+        if (recovery is null || allRestored)
+        {
+            _configStore.ClearRecoveryState();
+        }
+        else
+        {
+            _configStore.SaveRecoveryStateAtomic(recovery);
+        }
+
         _environmentPreparedForExe = null;
         _preparedTargetDisplay = string.Empty;
         _preparedTargetHz = null;
@@ -692,7 +775,8 @@ public sealed class SessionOrchestrator : IDisposable
         TimeSpan? autoApplyGrace = null)
     {
         string exeName = NativeEngineService.NormalizeExeName(profile.ExeName);
-        if (_nativeEngine.IsProtectedExecutable(exeName))
+        if (_nativeEngine.IsProtectedExecutable(exeName) ||
+            (!string.IsNullOrWhiteSpace(profile.ExePath) && _nativeEngine.IsProtectedExecutable(profile.ExePath)))
         {
             SetIdleMessage($"Blocked protected executable '{exeName}'.");
             return false;
@@ -705,6 +789,7 @@ public sealed class SessionOrchestrator : IDisposable
         }
 
         bool staged = false;
+        bool envFailed = false;
         lock (_sync)
         {
             if (_state != SessionState.Idle)
@@ -716,10 +801,18 @@ public sealed class SessionOrchestrator : IDisposable
             if (!ApplySessionEnvironmentLocked(profile, exeName, out string? envError))
             {
                 SetState(SessionState.Idle, null, envError ?? "Display does not support requested mode.");
-                return false;
+                envFailed = true;
             }
+            else
+            {
+                staged = true;
+            }
+        }
 
-            staged = true;
+        if (envFailed)
+        {
+            FlushStateNotifications();
+            return false;
         }
 
         bool activated = false;
@@ -762,19 +855,38 @@ public sealed class SessionOrchestrator : IDisposable
                     firstSeenUtc ??= DateTime.UtcNow;
                     if (DateTime.UtcNow - firstSeenUtc.Value >= grace)
                     {
+                        bool attachedNow = false;
+                        bool skipDelay = false;
                         lock (_sync)
                         {
                             if (_state != SessionState.Idle)
                             {
-                                continue;
+                                skipDelay = true;
                             }
-
-                            _logger.Info("Launcher", $"{exeName} detected — injecting native hook.");
-                            if (ActivateProfileLocked(profile, exeName, isManual: !profile.AutoApply, restoreEnvironmentOnAttachFailure: false))
+                            else
                             {
-                                activated = true;
-                                return true;
+                                _logger.Info("Launcher", $"{exeName} detected — injecting native hook.");
+                                if (ActivateProfileLocked(profile, exeName, isManual: !profile.AutoApply, restoreEnvironmentOnAttachFailure: false))
+                                {
+                                    activated = true;
+                                    attachedNow = true;
+                                }
                             }
+                        }
+
+                        if (!skipDelay)
+                        {
+                            FlushStateNotifications();
+                        }
+
+                        if (attachedNow)
+                        {
+                            return true;
+                        }
+
+                        if (skipDelay)
+                        {
+                            continue;
                         }
 
                         TimeSpan retryDelay = pollInterval ?? TimeSpan.FromMilliseconds(500);
@@ -801,6 +913,7 @@ public sealed class SessionOrchestrator : IDisposable
                     }
                 }
             }
+            FlushStateNotifications();
         }
     }
 
@@ -814,31 +927,40 @@ public sealed class SessionOrchestrator : IDisposable
                 SetState(SessionState.Idle, null, message);
             }
         }
+
+        FlushStateNotifications();
     }
 
     public void Deactivate()
     {
         lock (_sync)
         {
-            CancelAutoApplyRetryLocked();
-            if (_activeTargetPid != 0 && _processOptimizer is not null)
-            {
-                _processOptimizer.Restore(_activeTargetPid);
-            }
-
-            _nativeEngine.ClearActiveConfig();
-
-            AppConfig config = _configStore.LoadConfig();
-            RestoreSessionEnvironmentLocked(config.Global.RestoreRefreshRateOnExit);
-            _lastProcessedOverlaySeq = 0;
-            _activeTargetPid = 0;
-            _activeOptimizationFlags = StabilityOptimizationFlags.None;
-            _effectiveRuntimeFpsMode = null;
-            _hasActiveOverlayOverride = false;
-            _activeHzLabel = string.Empty;
-            SetState(SessionState.Idle, null, "Idle — desktop restored.");
-            SyncWatchedProcessesLocked();
+            DeactivateLocked();
         }
+
+        FlushStateNotifications();
+    }
+
+    private void DeactivateLocked()
+    {
+        CancelAutoApplyRetryLocked();
+        if (_activeTargetPid != 0 && _processOptimizer is not null)
+        {
+            _processOptimizer.Restore(_activeTargetPid);
+        }
+
+        _nativeEngine.ClearActiveConfig();
+
+        AppConfig config = _configStore.LoadConfig();
+        RestoreSessionEnvironmentLocked(config.Global.RestoreRefreshRateOnExit);
+        _lastProcessedOverlaySeq = 0;
+        _activeTargetPid = 0;
+        _activeOptimizationFlags = StabilityOptimizationFlags.None;
+        _effectiveRuntimeFpsMode = null;
+        _hasActiveOverlayOverride = false;
+        _activeHzLabel = string.Empty;
+        SetState(SessionState.Idle, null, "Idle — desktop restored.");
+        SyncWatchedProcessesLocked();
     }
 
     public bool UpdateActiveProfileIfMatching(GameProfile updatedProfile)
@@ -991,8 +1113,10 @@ public sealed class SessionOrchestrator : IDisposable
                 ? "Active (Overlay)"
                 : (effectiveMode == effectiveProfile.TargetFpsMode ? "Active" : "Active (Auto-Tier)");
             SetState(_state, effectiveProfile, $"{prefix}: {effectiveProfile.DisplayName} ({fpsLabel} @ {_activeHzLabel})");
-            return true;
         }
+
+        FlushStateNotifications();
+        return true;
     }
 
     public bool SyncFromOverlayIfChanged(NativeEngineStatus status)
@@ -1067,8 +1191,10 @@ public sealed class SessionOrchestrator : IDisposable
 
             string hzText = string.IsNullOrWhiteSpace(_activeHzLabel) ? "Active" : _activeHzLabel;
             SetState(_state, _activeProfile.Clone(), $"Active (Overlay): {_activeProfile.DisplayName} ({fpsLabel} @ {hzText})");
-            return true;
         }
+
+        FlushStateNotifications();
+        return true;
     }
 
     public bool ApplyRuntimeAutoTier(TargetFpsMode newTier, out string statusLabel)
@@ -1120,8 +1246,10 @@ public sealed class SessionOrchestrator : IDisposable
 
             string prefix = newTier == _activeProfile.TargetFpsMode ? "Active" : "Active (Auto-Tier)";
             SetState(_state, _activeProfile.Clone(), $"{prefix}: {_activeProfile.DisplayName} ({statusLabel})");
-            return true;
         }
+
+        FlushStateNotifications();
+        return true;
     }
 
     public bool RefreshActiveGlobalSettings()
@@ -1256,6 +1384,8 @@ public sealed class SessionOrchestrator : IDisposable
                 ScheduleAutoApplyRetryLocked(normalizedExe);
             }
         }
+
+        FlushStateNotifications();
     }
 
     private void ScheduleAutoApplyRetryLocked(string normalizedExe)
@@ -1309,6 +1439,8 @@ public sealed class SessionOrchestrator : IDisposable
                     return;
                 }
 
+                bool succeeded = false;
+                bool shouldExit = false;
                 lock (_sync)
                 {
                     if (_disposed || token.IsCancellationRequested || _state != SessionState.Idle)
@@ -1326,14 +1458,19 @@ public sealed class SessionOrchestrator : IDisposable
                             StringComparison.OrdinalIgnoreCase));
                     if (match is null)
                     {
-                        return;
+                        shouldExit = true;
                     }
-
-                    if (ActivateProfileLocked(match, normalizedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
+                    else if (ActivateProfileLocked(match, normalizedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
                     {
                         _logger.Info("Orchestrator", $"Auto-apply succeeded for '{normalizedExe}' on retry {attempt}/{_autoApplyRetryCount}.");
-                        return;
+                        succeeded = true;
                     }
+                }
+
+                FlushStateNotifications();
+                if (succeeded || shouldExit)
+                {
+                    return;
                 }
             }
 
@@ -1344,6 +1481,10 @@ public sealed class SessionOrchestrator : IDisposable
                     _logger.Warn("Orchestrator", $"Auto-apply exhausted {_autoApplyRetryCount} retries for '{normalizedExe}'. Click 'Apply Now' once the game finishes loading.");
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Orchestrator", $"Auto-apply retry loop failed for '{normalizedExe}': {ex.Message}");
         }
         finally
         {
@@ -1381,14 +1522,17 @@ public sealed class SessionOrchestrator : IDisposable
                 normalizedExe,
                 StringComparison.OrdinalIgnoreCase))
             {
-                Deactivate();
+                DeactivateLocked();
             }
         }
+
+        FlushStateNotifications();
     }
 
     private void OnWatchedProcessInstanceChanged(object? sender, string exeName)
     {
         string changedExe = NativeEngineService.NormalizeExeName(exeName);
+        bool flushNeeded = false;
         lock (_sync)
         {
             if (_state == SessionState.Idle)
@@ -1402,78 +1546,81 @@ public sealed class SessionOrchestrator : IDisposable
                         changedExe,
                         StringComparison.OrdinalIgnoreCase));
 
-                if (match is not null && !ActivateProfileLocked(match, changedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
+                if (match is not null)
                 {
-                    ScheduleAutoApplyRetryLocked(changedExe);
+                    flushNeeded = true;
+                    if (!ActivateProfileLocked(match, changedExe, isManual: false, restoreEnvironmentOnAttachFailure: true))
+                    {
+                        ScheduleAutoApplyRetryLocked(changedExe);
+                    }
                 }
-
-                return;
             }
-
-            if (_activeProfile is null)
+            else if (_activeProfile is not null)
             {
-                return;
+                string activeExe = NativeEngineService.NormalizeExeName(_activeProfile.ExeName);
+                if (string.Equals(activeExe, changedExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    DisplayCapabilities caps = GetActiveTargetDisplayCapabilities();
+                    TargetFpsMode effectiveMode = _effectiveRuntimeFpsMode ?? _activeProfile.TargetFpsMode;
+                    int? targetHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
+                        ? null
+                        : (DisplayCapabilities.Is30Multiple(caps.CurrentRefreshRateHz) || DisplayCapabilities.Is40Multiple(caps.CurrentRefreshRateHz)
+                            ? caps.CurrentRefreshRateHz
+                            : caps.GetBestRefreshRateHz(effectiveMode, _activeProfile.SyncStrategy));
+
+                    int activeHz = targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
+                    RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
+                        _activeProfile,
+                        activeHz,
+                        caps.GetTargetRationalFps(
+                            effectiveMode,
+                            _activeProfile.CustomTargetFps,
+                            targetHz));
+                    uint targetSyncInterval = _activeProfile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
+                        ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz, _activeProfile.CustomTargetFps)
+                        : 0u;
+                    GlobalSettings global = _configStore.LoadConfig().Global;
+                    bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
+                    NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
+
+                    NativeAttachResult attachResult = _nativeEngine.AttachAndConfigure(
+                        activeExe,
+                        rationalFps,
+                        _activeProfile.PacingMode,
+                        flags,
+                        expectedExePath: _activeProfile.ExePath,
+                        targetSyncInterval: targetSyncInterval,
+                        overlayChordPreset: global.OverlayChordPreset,
+                        overlayKeyboardHotkey: global.OverlayKeyboardHotkey);
+
+                    if (!attachResult.Succeeded)
+                    {
+                        _logger.Warn("Orchestrator", $"Failed to re-attach to new '{activeExe}' PID after handoff: {attachResult.Message}");
+                    }
+                    else
+                    {
+                        if (_activeTargetPid != 0 && _activeTargetPid != attachResult.TargetPid && _processOptimizer is not null)
+                        {
+                            _processOptimizer.Restore(_activeTargetPid);
+                        }
+
+                        _activeTargetPid = attachResult.TargetPid;
+                        _activeOptimizationFlags = StabilityOptimizationFlags.None;
+                        if (_activeProfile.OptimizeCpuScheduling && _processOptimizer is not null && _activeTargetPid != 0)
+                        {
+                            ProcessOptimizationResult opt = _processOptimizer.Apply(_activeTargetPid, activeExe);
+                            _activeOptimizationFlags = opt.Flags;
+                        }
+
+                        _logger.Info("Orchestrator", $"Re-attached native hook to new '{activeExe}' instance (PID {_activeTargetPid}).");
+                    }
+                }
             }
+        }
 
-            string activeExe = NativeEngineService.NormalizeExeName(_activeProfile.ExeName);
-            if (!string.Equals(activeExe, changedExe, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            DisplayCapabilities caps = GetActiveTargetDisplayCapabilities();
-            TargetFpsMode effectiveMode = _effectiveRuntimeFpsMode ?? _activeProfile.TargetFpsMode;
-            int? targetHz = _activeProfile.SyncStrategy == SyncStrategy.Vrr
-                ? null
-                : (DisplayCapabilities.Is30Multiple(caps.CurrentRefreshRateHz) || DisplayCapabilities.Is40Multiple(caps.CurrentRefreshRateHz)
-                    ? caps.CurrentRefreshRateHz
-                    : caps.GetBestRefreshRateHz(effectiveMode, _activeProfile.SyncStrategy));
-
-            int activeHz = targetHz ?? (caps.CurrentRefreshRateHz > 0 ? caps.CurrentRefreshRateHz : caps.MaxRefreshRateHz);
-            RationalFps rationalFps = ApplyVrrSafeCapIfEnabled(
-                _activeProfile,
-                activeHz,
-                caps.GetTargetRationalFps(
-                    effectiveMode,
-                    _activeProfile.CustomTargetFps,
-                    targetHz));
-            uint targetSyncInterval = _activeProfile.SyncStrategy == SyncStrategy.FixedIntegerRefresh
-                ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz, _activeProfile.CustomTargetFps)
-                : 0u;
-            GlobalSettings global = _configStore.LoadConfig().Global;
-            bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
-            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
-
-            NativeAttachResult attachResult = _nativeEngine.AttachAndConfigure(
-                activeExe,
-                rationalFps,
-                _activeProfile.PacingMode,
-                flags,
-                expectedExePath: _activeProfile.ExePath,
-                targetSyncInterval: targetSyncInterval,
-                overlayChordPreset: global.OverlayChordPreset,
-                overlayKeyboardHotkey: global.OverlayKeyboardHotkey);
-
-            if (!attachResult.Succeeded)
-            {
-                _logger.Warn("Orchestrator", $"Failed to re-attach to new '{activeExe}' PID after handoff: {attachResult.Message}");
-                return;
-            }
-
-            if (_activeTargetPid != 0 && _activeTargetPid != attachResult.TargetPid && _processOptimizer is not null)
-            {
-                _processOptimizer.Restore(_activeTargetPid);
-            }
-
-            _activeTargetPid = attachResult.TargetPid;
-            _activeOptimizationFlags = StabilityOptimizationFlags.None;
-            if (_activeProfile.OptimizeCpuScheduling && _processOptimizer is not null && _activeTargetPid != 0)
-            {
-                ProcessOptimizationResult opt = _processOptimizer.Apply(_activeTargetPid, activeExe);
-                _activeOptimizationFlags = opt.Flags;
-            }
-
-            _logger.Info("Orchestrator", $"Re-attached native hook to new '{activeExe}' instance (PID {_activeTargetPid}).");
+        if (flushNeeded)
+        {
+            FlushStateNotifications();
         }
     }
 
@@ -1482,7 +1629,26 @@ public sealed class SessionOrchestrator : IDisposable
         _state = state;
         _activeProfile = activeProfile;
         _statusMessage = message;
-        StateChanged?.Invoke(state, message);
+        _pendingStateNotifications.Enqueue((state, message));
+    }
+
+    private void FlushStateNotifications()
+    {
+        while (true)
+        {
+            (SessionState State, string Message) next;
+            lock (_sync)
+            {
+                if (_pendingStateNotifications.Count == 0)
+                {
+                    return;
+                }
+
+                next = _pendingStateNotifications.Dequeue();
+            }
+
+            StateChanged?.Invoke(next.State, next.Message);
+        }
     }
 
     public void Dispose()

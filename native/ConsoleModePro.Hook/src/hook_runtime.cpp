@@ -321,6 +321,11 @@ void SetActiveSyncInterval(uint32_t interval) {
     g_pacer.SetActiveSyncInterval(interval);
 }
 
+void MarkFrameWorkStart() {
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    g_pacer.MarkFrameWorkStart();
+}
+
 bool ProcessPresentBoundary(
     ipc::GraphicsApi api,
     int depth_before,
@@ -336,16 +341,26 @@ bool ProcessPresentBoundary(
         return false;
     }
 
+    HookConfigSnapshot cfg{};
+    {
+        std::lock_guard<std::mutex> ipc_lock(g_ipc_mutex);
+        cfg = g_ipc.ReadConfig();
+    }
+
+    struct OverlayOverridePending {
+        bool pending = false;
+        uint32_t seq = 0;
+        uint32_t fps_num = 0;
+        uint32_t fps_den = 1;
+        ipc::PacingMode pacing_mode = ipc::PacingMode::HybridWait;
+        ipc::OverlayHudMode hud_mode = ipc::OverlayHudMode::Mini;
+        bool menu_open = false;
+    } override_pending;
+
     PacerTelemetry telemetry{};
     uint32_t flags_snapshot = 0;
     {
         std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
-
-        HookConfigSnapshot cfg{};
-        {
-            std::lock_guard<std::mutex> ipc_lock(g_ipc_mutex);
-            cfg = g_ipc.ReadConfig();
-        }
 
         SyncConfigLocked(cfg);
         g_pacer.Pace(gpu_wait_us, is_fg_interpolated);
@@ -375,16 +390,26 @@ bool ProcessPresentBoundary(
                     static_cast<uint32_t>(g_overlay_state.PacingMode()),
                     std::memory_order_relaxed);
 
-                std::lock_guard<std::mutex> ipc_lock(g_ipc_mutex);
-                g_ipc.WriteOverlayOverride(
-                    g_overlay_state.OverlayCommandSeq(),
-                    g_overlay_state.TargetFpsNum(),
-                    g_overlay_state.TargetFpsDen(),
-                    g_overlay_state.PacingMode(),
-                    g_overlay_state.HudMode(),
-                    g_overlay_state.IsMenuOpen());
+                override_pending.pending = true;
+                override_pending.seq = g_overlay_state.OverlayCommandSeq();
+                override_pending.fps_num = g_overlay_state.TargetFpsNum();
+                override_pending.fps_den = g_overlay_state.TargetFpsDen();
+                override_pending.pacing_mode = g_overlay_state.PacingMode();
+                override_pending.hud_mode = g_overlay_state.HudMode();
+                override_pending.menu_open = g_overlay_state.IsMenuOpen();
             }
         }
+    }
+
+    if (override_pending.pending) {
+        std::lock_guard<std::mutex> ipc_lock(g_ipc_mutex);
+        g_ipc.WriteOverlayOverride(
+            override_pending.seq,
+            override_pending.fps_num,
+            override_pending.fps_den,
+            override_pending.pacing_mode,
+            override_pending.hud_mode,
+            override_pending.menu_open);
     }
 
     if (telemetry.frame_count == 1 || (telemetry.frame_count % 8) == 0) {

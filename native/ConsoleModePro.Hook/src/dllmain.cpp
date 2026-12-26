@@ -15,10 +15,8 @@ namespace {
 constexpr DWORD kLateLoadPollIntervalMs = 250;
 constexpr int kLateLoadMaxAttempts = 120; // 30 seconds max late-load watch window
 
-HANDLE g_init_thread = nullptr;
 HANDLE g_shutdown_event = nullptr;
 std::atomic<bool> g_timer_boosted{false};
-std::atomic<bool> g_module_pinned{false};
 
 DWORD WINAPI HookInitThread(LPVOID) {
     if (timeBeginPeriod(1) == TIMERR_NOERROR) {
@@ -64,20 +62,26 @@ DWORD WINAPI HookInitThread(LPVOID) {
 
 } // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID /*lpvReserved*/) {
     switch (reason) {
         case DLL_PROCESS_ATTACH: {
             DisableThreadLibraryCalls(module);
             // Pin the hook module for process lifetime so external FreeLibrary calls cannot
             // unmap executable pages while game threads are inside MinHook detours or FramePacer::Pace.
+            // Refuse to attach if pinning fails rather than risking Loader-Lock teardown on unload.
             HMODULE pinned_module = nullptr;
             const BOOL pinned = GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&DllMain),
                 &pinned_module);
-            g_module_pinned.store(pinned != FALSE, std::memory_order_release);
+            if (!pinned) {
+                return FALSE;
+            }
             g_shutdown_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            g_init_thread = CreateThread(nullptr, 0, HookInitThread, nullptr, 0, nullptr);
+            HANDLE init_thread = CreateThread(nullptr, 0, HookInitThread, nullptr, 0, nullptr);
+            if (init_thread != nullptr) {
+                CloseHandle(init_thread);
+            }
             break;
         }
 
@@ -85,38 +89,11 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID lpvReserved) {
             if (g_shutdown_event != nullptr) {
                 SetEvent(g_shutdown_event);
             }
-
-            if (lpvReserved != nullptr || g_module_pinned.load(std::memory_order_acquire)) {
-                // Process is terminating (ExitProcess) or module is pinned for process lifetime:
-                // avoid blocking waits or hook teardown under the Loader Lock. Windows
-                // automatically cleans up process timer resolution on exit.
-                g_timer_boosted.store(false, std::memory_order_relaxed);
-                return TRUE;
-            }
-
-            // Explicit dynamic unload (FreeLibrary): perform orderly teardown.
-            if (g_init_thread != nullptr) {
-                WaitForSingleObject(g_init_thread, 1500);
-                CloseHandle(g_init_thread);
-                g_init_thread = nullptr;
-            }
-            if (g_shutdown_event != nullptr) {
-                CloseHandle(g_shutdown_event);
-                g_shutdown_event = nullptr;
-            }
-
-            consolemode::hook_runtime::DisableAllHooks();
-            consolemode::overlay::Shutdown();
-            consolemode::dxgi_hook::Shutdown();
-            consolemode::opengl_hook::Shutdown();
-            consolemode::vulkan_hook::Shutdown();
-            consolemode::xinput_hook::Shutdown();
-            consolemode::hook_runtime::Shutdown();
-
-            if (g_timer_boosted.exchange(false, std::memory_order_acq_rel)) {
-                timeEndPeriod(1);
-            }
-            break;
+            // Because the module is pinned on attach, detach only runs during process termination
+            // (or failed attach). Never wait on threads or tear down hooks/COM under the Loader Lock;
+            // Windows cleans up process handles, threads, and timer resolution on exit.
+            g_timer_boosted.store(false, std::memory_order_relaxed);
+            return TRUE;
 
         default:
             break;

@@ -754,4 +754,84 @@ public sealed class StabilityGuardTests
         public void ClearActiveConfig() { }
         public void Dispose() { }
     }
+
+    private sealed class TrackingMultiDisplayService : IDisplayService
+    {
+        public int PrimaryQueries { get; private set; }
+        public List<string?> QueriedDevices { get; } = [];
+
+        public DisplayCapabilities GetPrimaryDisplayCapabilities()
+        {
+            PrimaryQueries++;
+            return new DisplayCapabilities
+            {
+                DeviceName = @"\\.\DISPLAY1",
+                CurrentRefreshRateHz = 144,
+                SupportedRefreshRatesHz = [60, 120, 144]
+            };
+        }
+
+        public DisplayCapabilities GetDisplayCapabilities(string? deviceName)
+        {
+            QueriedDevices.Add(deviceName);
+            return new DisplayCapabilities
+            {
+                DeviceName = deviceName ?? @"\\.\DISPLAY2",
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120]
+            };
+        }
+
+        public bool SetRefreshRate(int refreshRateHz) => true;
+    }
+
+    [Fact]
+    public void ProcessTick_UsesTargetDisplayCapabilitiesForAutoTier()
+    {
+        var display = new TrackingMultiDisplayService();
+        var engine = new FakeEngine();
+        var store = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeWatcher(),
+            new NoOpVrrProvider(),
+            store);
+        using var guard = new StabilityGuardService(
+            orchestrator,
+            engine,
+            display,
+            new StubSystemTelemetryProvider(),
+            sampleSynchronously: true);
+
+        var profile = new GameProfile
+        {
+            ExeName = "tvgame.exe",
+            DisplayName = "TV Game",
+            TargetFpsMode = TargetFpsMode.Performance60,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            TargetDisplayDeviceName = @"\\.\DISPLAY2",
+            EnableSmartAutoTier = true
+        };
+
+        Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
+        int primaryBefore = display.PrimaryQueries;
+        display.QueriedDevices.Clear();
+
+        DateTimeOffset t = new(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
+        guard.ProcessTick(new NativeEngineStatus(
+            true,
+            "hook.dll",
+            true,
+            7777,
+            NativeGraphicsApi.DirectX12,
+            45.0,
+            22.2,
+            true,
+            StabilityTelemetry: new FrameStabilitySnapshot(120, 20.0, 20.0, 24.0, 40.0, 2, 10, 0.0, 1.5)),
+            t);
+
+        Assert.Equal(primaryBefore, display.PrimaryQueries);
+        Assert.Contains(@"\\.\DISPLAY2", display.QueriedDevices);
+    }
 }

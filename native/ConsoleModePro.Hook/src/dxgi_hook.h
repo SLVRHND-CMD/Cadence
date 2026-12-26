@@ -23,7 +23,8 @@ private:
     bool active_ = false;
 };
 
-// Resolves the authoritative DX12 presentation queue (or present-thread fallback) for a swapchain/device.
+// Resolves and AddRef()s the tracked DX12 presentation queue for a swapchain (or returns nullptr).
+// Callers must call Release() on non-null results when finished.
 ID3D12CommandQueue* ResolveD3D12CommandQueue(IDXGISwapChain* swap_chain, ID3D12Device* device);
 
 } // namespace consolemode::dxgi_hook

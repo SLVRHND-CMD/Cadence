@@ -12,13 +12,9 @@ public sealed class ProcessWatcher : IProcessWatcher
 {
     private readonly record struct ProcessIdentity(uint Pid, long StartTimeUtcTicks);
 
+    // Protected executables (Cadence/ConsoleMode/explorer/LosslessScaling/etc.) are filtered via NativeEngineService.CheckProtectedExecutable.
     private static readonly HashSet<string> ExcludedWindowExes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Cadence.exe",
-        "ConsoleModePro.exe",
-        "ConsoleMode.exe",
-        "LosslessScaling.exe",
-        "explorer.exe",
         "ApplicationFrameHost.exe",
         "TextInputHost.exe",
         "SystemSettings.exe",
@@ -150,6 +146,7 @@ public sealed class ProcessWatcher : IProcessWatcher
 
     public void Stop()
     {
+        CancellationTokenSource? ctsToDispose;
         Task? taskToWait;
         lock (_sync)
         {
@@ -158,7 +155,7 @@ public sealed class ProcessWatcher : IProcessWatcher
                 return;
             }
 
-            _cts.Cancel();
+            ctsToDispose = _cts;
             taskToWait = _pollTask;
             _cts = null;
             _pollTask = null;
@@ -166,11 +163,16 @@ public sealed class ProcessWatcher : IProcessWatcher
 
         try
         {
+            ctsToDispose.Cancel();
             taskToWait?.Wait(TimeSpan.FromSeconds(2));
         }
         catch
         {
             // Ignore task cancellation exceptions during shutdown.
+        }
+        finally
+        {
+            ctsToDispose.Dispose();
         }
 
         _logger.Info("Watcher", "ProcessWatcher stopped.");

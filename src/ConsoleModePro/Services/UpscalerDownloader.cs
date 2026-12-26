@@ -3,13 +3,14 @@ using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ConsoleModePro.Models;
 using ConsoleModePro.Services.Interfaces;
 
 namespace ConsoleModePro.Services;
 
-public sealed class UpscalerDownloader : IUpscalerDownloader
+public sealed class UpscalerDownloader : IUpscalerDownloader, IDisposable
 {
     public delegate Task<bool> SevenZipExtractFunc(
         string archivePath,
@@ -34,8 +35,10 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
 
     private readonly IAppLogger _logger;
     private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
     private readonly SevenZipExtractFunc _sevenZipExtractor;
     private readonly Func<bool> _canExtractSevenZip;
+    private bool _disposed;
 
     public UpscalerDownloader(
         IAppLogger? logger = null,
@@ -44,9 +47,24 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         Func<bool>? canExtractSevenZip = null)
     {
         _logger = logger ?? NullAppLogger.Instance;
+        _ownsHttpClient = httpClient is null;
         _httpClient = httpClient ?? CreateDefaultHttpClient();
         _sevenZipExtractor = sevenZipExtractor ?? TryExtractSevenZipDefaultAsync;
         _canExtractSevenZip = canExtractSevenZip ?? CanExtractSevenZipOnSystem;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_ownsHttpClient)
+        {
+            _httpClient.Dispose();
+        }
     }
 
     public static bool IsAllowedDownloadUri(Uri? uri)
@@ -1270,6 +1288,412 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
 
     private static bool CanExtractSevenZipOnSystem() => FindSevenZipOrTarTool() is not null;
 
+    private static bool IsSafeRelativeArchivePath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            return false;
+        }
+
+        if (rawPath.Contains(':', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string normalized = rawPath
+            .Replace('/', Path.DirectorySeparatorChar)
+            .Replace('\\', Path.DirectorySeparatorChar);
+
+        if (Path.IsPathRooted(normalized))
+        {
+            return false;
+        }
+
+        string[] segments = normalized.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string seg in segments)
+        {
+            if (seg == "..")
+            {
+                return false;
+            }
+        }
+
+        try
+        {
+            string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "cadence-archive-check"));
+            string rootPrefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+            string combined = Path.GetFullPath(Path.Combine(root, normalized));
+            return combined.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool ValidateSevenZipListing(
+        string listingOutput,
+        bool isTar,
+        int maxEntries,
+        long maxTotalBytes,
+        out string error)
+    {
+        error = string.Empty;
+        if (listingOutput is null)
+        {
+            error = "Archive listing was null.";
+            return false;
+        }
+
+        int entryCount = 0;
+        long totalBytes = 0;
+        string[] lines = listingOutput.Split(['\r', '\n'], StringSplitOptions.None);
+
+        if (isTar)
+        {
+            foreach (string rawLine in lines)
+            {
+                string line = rawLine.Trim();
+                if (string.IsNullOrEmpty(line))
+                {
+                    continue;
+                }
+
+                string[] parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 9)
+                {
+                    continue;
+                }
+
+                string mode = parts[0];
+                if (mode.StartsWith('l') || mode.StartsWith('h'))
+                {
+                    error = $"Archive contains blocked link entry ({mode}).";
+                    return false;
+                }
+
+                if (!long.TryParse(parts[4], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long size))
+                {
+                    error = $"Archive listing contained invalid size token '{parts[4]}'.";
+                    return false;
+                }
+
+                // Locate the 9th token start inside rawLine to preserve spaces in paths.
+                int pos = 0;
+                for (int t = 0; t < 8; t++)
+                {
+                    while (pos < line.Length && char.IsWhiteSpace(line[pos])) pos++;
+                    while (pos < line.Length && !char.IsWhiteSpace(line[pos])) pos++;
+                }
+                while (pos < line.Length && char.IsWhiteSpace(line[pos])) pos++;
+                string path = pos < line.Length ? line[pos..] : string.Empty;
+
+                if (path.Contains(" -> ", StringComparison.Ordinal))
+                {
+                    error = $"Archive contains blocked link target: '{path}'.";
+                    return false;
+                }
+
+                if (!IsSafeRelativeArchivePath(path))
+                {
+                    error = $"Blocked unsafe archive entry path: '{path}'.";
+                    return false;
+                }
+
+                entryCount++;
+                if (entryCount > maxEntries)
+                {
+                    error = $"Archive contains more than {maxEntries} entries.";
+                    return false;
+                }
+
+                if (size > 0)
+                {
+                    if (size > maxTotalBytes || totalBytes > maxTotalBytes - size)
+                    {
+                        error = $"Archive exceeds maximum uncompressed size limit ({maxTotalBytes / (1024 * 1024)} MB).";
+                        return false;
+                    }
+                    totalBytes += size;
+                }
+            }
+
+            return true;
+        }
+
+        // 7z l -slt parser
+        bool pastHeader = false;
+        string? curPath = null;
+        long curSize = 0;
+        string? curAttrs = null;
+        string? curMode = null;
+        bool curHasLink = false;
+
+        bool FlushEntry(out string flushError)
+        {
+            flushError = string.Empty;
+            if (curPath is null)
+            {
+                return true;
+            }
+
+            if (curHasLink ||
+                (!string.IsNullOrEmpty(curMode) && curMode.StartsWith('l')) ||
+                (!string.IsNullOrEmpty(curAttrs) && curAttrs.Contains('L', StringComparison.Ordinal)))
+            {
+                flushError = $"Archive contains blocked symlink/reparse entry: '{curPath}'.";
+                return false;
+            }
+
+            if (!IsSafeRelativeArchivePath(curPath))
+            {
+                flushError = $"Blocked unsafe archive entry path: '{curPath}'.";
+                return false;
+            }
+
+            entryCount++;
+            if (entryCount > maxEntries)
+            {
+                flushError = $"Archive contains more than {maxEntries} entries.";
+                return false;
+            }
+
+            if (curSize > 0)
+            {
+                if (curSize > maxTotalBytes || totalBytes > maxTotalBytes - curSize)
+                {
+                    flushError = $"Archive exceeds maximum uncompressed size limit ({maxTotalBytes / (1024 * 1024)} MB).";
+                    return false;
+                }
+                totalBytes += curSize;
+            }
+
+            curPath = null;
+            curSize = 0;
+            curAttrs = null;
+            curMode = null;
+            curHasLink = false;
+            return true;
+        }
+
+        foreach (string rawLine in lines)
+        {
+            string line = rawLine.Trim();
+            if (!pastHeader)
+            {
+                if (line.StartsWith("----------", StringComparison.Ordinal))
+                {
+                    pastHeader = true;
+                }
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(line))
+            {
+                if (!FlushEntry(out error))
+                {
+                    return false;
+                }
+                continue;
+            }
+
+            int eq = line.IndexOf('=');
+            if (eq < 0)
+            {
+                continue;
+            }
+
+            string key = line[..eq].Trim();
+            string val = line[(eq + 1)..].Trim();
+
+            if (string.Equals(key, "Path", StringComparison.OrdinalIgnoreCase))
+            {
+                curPath = val;
+            }
+            else if (string.Equals(key, "Size", StringComparison.OrdinalIgnoreCase))
+            {
+                if (long.TryParse(val, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long parsed))
+                {
+                    curSize = parsed;
+                }
+            }
+            else if (string.Equals(key, "Attributes", StringComparison.OrdinalIgnoreCase))
+            {
+                curAttrs = val;
+            }
+            else if (string.Equals(key, "Mode", StringComparison.OrdinalIgnoreCase))
+            {
+                curMode = val;
+            }
+            else if ((string.Equals(key, "Symbolic Link", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(key, "Hard Link", StringComparison.OrdinalIgnoreCase)) &&
+                     !string.IsNullOrWhiteSpace(val))
+            {
+                curHasLink = true;
+            }
+        }
+
+        return FlushEntry(out error);
+    }
+
+    private static async Task<(bool Succeeded, string Output)> TryRunToolCaptureStdoutAsync(
+        string exePath,
+        IReadOnlyList<string> args,
+        CancellationToken cancellationToken)
+    {
+        const int maxStdoutChars = 8 * 1024 * 1024;
+        var psi = new ProcessStartInfo
+        {
+            FileName = exePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using Process? proc = Process.Start(psi);
+        if (proc is null)
+        {
+            return (false, string.Empty);
+        }
+
+        var sb = new StringBuilder();
+        var buffer = new char[4096];
+        bool exceeded = false;
+
+        try
+        {
+            Task<string> drainErrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+            while (true)
+            {
+                int read = await proc.StandardOutput.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                if (read <= 0)
+                {
+                    break;
+                }
+
+                if (sb.Length + read > maxStdoutChars)
+                {
+                    exceeded = true;
+                    try
+                    {
+                        if (!proc.HasExited)
+                        {
+                            proc.Kill(entireProcessTree: true);
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort cleanup.
+                    }
+                    break;
+                }
+
+                sb.Append(buffer, 0, read);
+            }
+
+            await proc.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await drainErrTask.ConfigureAwait(false);
+            }
+            catch
+            {
+                // Ignore stderr drain errors after process exit.
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // Best-effort child cleanup on cancellation.
+            }
+
+            throw;
+        }
+
+        if (exceeded || proc.ExitCode != 0)
+        {
+            return (false, string.Empty);
+        }
+
+        return (true, sb.ToString());
+    }
+
+    private static bool ValidateExtractedDirectorySafe(string rootDir, int maxEntries, long maxTotalBytes)
+    {
+        if (!Directory.Exists(rootDir))
+        {
+            return false;
+        }
+
+        int fileCount = 0;
+        long totalBytes = 0;
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+
+        try
+        {
+            while (stack.Count > 0)
+            {
+                string current = stack.Pop();
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                {
+                    return false;
+                }
+
+                foreach (string file in Directory.GetFiles(current))
+                {
+                    FileAttributes attrs = File.GetAttributes(file);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    {
+                        return false;
+                    }
+
+                    fileCount++;
+                    if (fileCount > maxEntries)
+                    {
+                        return false;
+                    }
+
+                    long len = new FileInfo(file).Length;
+                    if (len > maxTotalBytes || totalBytes > maxTotalBytes - len)
+                    {
+                        return false;
+                    }
+                    totalBytes += len;
+                }
+
+                foreach (string dir in Directory.GetDirectories(current))
+                {
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        return false;
+                    }
+
+                    stack.Push(dir);
+                }
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return true;
+    }
+
     private static async Task<bool> TryExtractSevenZipDefaultAsync(
         string archivePath,
         string destinationDirectory,
@@ -1277,6 +1701,16 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
     {
         (string exePath, bool isTar)? tool = FindSevenZipOrTarTool();
         if (!tool.HasValue)
+        {
+            return false;
+        }
+
+        // Pre-validate archive contents (traversal, symlinks, entry count, uncompressed size) before extracting.
+        IReadOnlyList<string> listArgs = tool.Value.isTar
+            ? ["-tvf", archivePath]
+            : ["l", "-slt", archivePath];
+        (bool listOk, string listing) = await TryRunToolCaptureStdoutAsync(tool.Value.exePath, listArgs, cancellationToken).ConfigureAwait(false);
+        if (!listOk || !ValidateSevenZipListing(listing, tool.Value.isTar, MaxZipEntries, MaxZipUncompressedBytes, out _))
         {
             return false;
         }
@@ -1334,7 +1768,19 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
             throw;
         }
 
-        return proc.ExitCode == 0;
+        if (proc.ExitCode != 0)
+        {
+            return false;
+        }
+
+        // Post-extraction verification: reject any reparse points, excess files, or size-bomb output.
+        if (!ValidateExtractedDirectorySafe(destinationDirectory, MaxZipEntries, MaxZipUncompressedBytes))
+        {
+            TryDeleteDirectory(destinationDirectory);
+            return false;
+        }
+
+        return true;
     }
 
     private static (string ExePath, bool IsTar)? FindSevenZipOrTarTool()
@@ -1400,8 +1846,26 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
         }
     }
 
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            // Treat unreadable entries as unsafe to traverse.
+            return true;
+        }
+    }
+
     private static IEnumerable<string> EnumerateFilesBounded(string rootDir, int maxDepth)
     {
+        if (IsReparsePoint(rootDir))
+        {
+            yield break;
+        }
+
         var stack = new Stack<(string Dir, int Depth)>();
         stack.Push((rootDir, 0));
 
@@ -1420,6 +1884,11 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
 
             foreach (string file in files)
             {
+                if (IsReparsePoint(file))
+                {
+                    continue;
+                }
+
                 yield return file;
             }
 
@@ -1440,6 +1909,11 @@ public sealed class UpscalerDownloader : IUpscalerDownloader
 
             foreach (string sub in subDirs)
             {
+                if (IsReparsePoint(sub))
+                {
+                    continue;
+                }
+
                 stack.Push((sub, depth + 1));
             }
         }

@@ -20,6 +20,8 @@ public sealed class GlobalSettings
     public OverlayKeyboardHotkey OverlayKeyboardHotkey { get; set; } = OverlayKeyboardHotkey.AltC;
     public bool RedactBackgroundProcessInReports { get; set; } = false;
     public bool AdvancedUiMode { get; set; } = false;
+
+    public GlobalSettings Clone() => (GlobalSettings)MemberwiseClone();
 }
 
 public sealed class AppConfig

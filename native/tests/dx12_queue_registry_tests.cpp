@@ -75,6 +75,14 @@ void TestAuthoritativePriorityAndReplacement() {
     Expect(!reg.HasAuthoritativeQueue(kScA, 0), "kScA removed from authoritative swapchain map");
     Expect(reg.ResolveQueue(kScB, kDev1, 10) == kQueue2, "kScB intact after kScA unregistered");
     Expect(reg.HasAuthoritativeQueue(0, kDev1), "Device authoritative queue intact after UnregisterSwapChain");
+
+    // 6. UnregisterCommandQueue purges authoritative swapchain and device entries
+    reg.UnregisterCommandQueue(kQueue2);
+    Expect(!reg.HasAuthoritativeQueue(kScB, 0), "UnregisterCommandQueue purges authoritative swapchain entry");
+    Expect(reg.ResolveQueue(kScB, kDev1, 10) == kQueue3, "After purging kQueue2, kScB falls back to device authoritative kQueue3");
+    reg.UnregisterCommandQueue(kQueue3);
+    Expect(!reg.HasAuthoritativeQueue(kScB, kDev1), "UnregisterCommandQueue purges authoritative device queue");
+    Expect(reg.ResolveQueue(kScB, kDev1, 10) == 0u, "Purged authoritative queues resolve to 0");
 }
 
 void TestLateInjectionFallbackAndCommandQueueTeardown() {
