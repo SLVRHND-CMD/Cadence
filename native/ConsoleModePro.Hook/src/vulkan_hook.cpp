@@ -715,6 +715,8 @@ void VKAPI_CALL DispatchVkDestroyDevice(
     }
 }
 
+PFN_vkVoidFunction VKAPI_CALL HookedVkGetDeviceProcAddr(VkDevice device, const char* pName);
+
 PFN_vkVoidFunction VKAPI_CALL HookedVkGetInstanceProcAddr(VkInstance instance, const char* pName) {
     PFN_vkVoidFunction fn = g_orig_vk_get_instance_proc_addr(instance, pName);
     if (fn == nullptr || pName == nullptr ||
