@@ -37,16 +37,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
         _tempRootDirectory = string.IsNullOrWhiteSpace(tempRootDirectory) ? Path.GetTempPath() : tempRootDirectory;
     }
 
-    internal static Version ResolveCurrentVersion()
-    {
-        Version? v = Assembly.GetExecutingAssembly().GetName().Version;
-        if (v is null)
-        {
-            return new Version(1, 0, 0);
-        }
-
-        return new Version(v.Major, v.Minor, Math.Max(0, v.Build));
-    }
+    internal static Version ResolveCurrentVersion() => AppVersionInfo.CurrentVersion;
 
     internal static bool TryParseSemVer(string? tag, out Version version)
     {
@@ -657,7 +648,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
         using HttpResponseMessage resp = await UpscalerDownloader.SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
-            $"Cadence/{FormatVersion(_currentVersion)}",
+            $"Cadence/{FormatSemVer(_currentVersion)}",
             acceptJson,
             HttpCompletionOption.ResponseContentRead,
             ct).ConfigureAwait(false);
@@ -680,7 +671,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
         using HttpResponseMessage resp = await UpscalerDownloader.SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
-            $"Cadence/{FormatVersion(_currentVersion)}",
+            $"Cadence/{FormatSemVer(_currentVersion)}",
             acceptJson: false,
             HttpCompletionOption.ResponseHeadersRead,
             ct).ConfigureAwait(false);
@@ -720,7 +711,9 @@ public sealed class UpdateService : IUpdateService, IDisposable
         }
     }
 
-    private static string FormatVersion(Version v) => $"v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+    private static string FormatSemVer(Version v) => $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+
+    private static string FormatVersion(Version v) => $"v{FormatSemVer(v)}";
 
     private static string EscapePowerShellSingleQuoted(string value) => value.Replace("'", "''");
 

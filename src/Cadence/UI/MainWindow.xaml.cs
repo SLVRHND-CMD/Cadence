@@ -117,13 +117,9 @@ public partial class MainWindow : Window
         IGamepadInputService? gamepadService = null)
     {
         InitializeComponent();
-        Version? ver = Assembly.GetExecutingAssembly().GetName().Version;
-        if (ver is not null)
-        {
-            string verText = $"v{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
-            TitleVersionText.Text = verText;
-            AppSubtitleText.Text = $"Console Frame Pacing  •  {verText}";
-        }
+        string verText = AppVersionInfo.DisplayVersion;
+        TitleVersionText.Text = verText;
+        AppSubtitleText.Text = $"Console Frame Pacing  •  {verText}";
 
         _displayService = displayService;
         _nativeEngine = nativeEngine;

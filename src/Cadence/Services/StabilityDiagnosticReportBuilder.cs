@@ -379,32 +379,7 @@ internal static partial class StabilityDiagnosticReportBuilder
     internal static string SanitizeDisplayLabel(string? raw) =>
         string.IsNullOrWhiteSpace(raw) ? "Primary Display" : ScrubPathsAndIdentities(raw.Trim());
 
-    internal static string GetCadenceVersion()
-    {
-        try
-        {
-            Assembly asm = typeof(StabilityGuardService).Assembly;
-            string? info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (!string.IsNullOrWhiteSpace(info))
-            {
-                int plusIdx = info.IndexOf('+');
-                string clean = plusIdx > 0 ? info[..plusIdx] : info;
-                return clean.StartsWith('v') ? clean : $"v{clean}";
-            }
-
-            Version? ver = asm.GetName().Version;
-            if (ver is not null)
-            {
-                return $"v{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
-            }
-        }
-        catch
-        {
-            // Ignore reflection fallback issues.
-        }
-
-        return "v1.6.0";
-    }
+    internal static string GetCadenceVersion() => AppVersionInfo.DisplayVersion;
 
     private static void AppendSessionMetadataHtmlRows(
         StringBuilder sb,
