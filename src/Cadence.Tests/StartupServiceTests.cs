@@ -46,6 +46,60 @@ public sealed class StartupServiceTests
         Assert.False(StartupService.MatchesProcessPath(registryValue, currentProcessPath));
     }
 
+    [Theory]
+    [InlineData("\"C:\\Games\\Cadence\\Cadence.exe\" --tray", @"C:\Games\Cadence\Cadence.exe")]
+    [InlineData(@"C:\Games\Cadence\Cadence.exe --tray", @"C:\Games\Cadence\Cadence.exe")]
+    [InlineData(@"C:\Games\Cadence\Cadence.exe", @"C:\Games\Cadence\Cadence.exe")]
+    public void TryExtractRegisteredExePath_ParsesQuotedAndUnquotedCommands(string command, string expected)
+    {
+        bool ok = StartupService.TryExtractRegisteredExePath(command, out string actual);
+
+        Assert.True(ok);
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\"C:\\Unclosed\\Cadence.exe")]
+    public void TryExtractRegisteredExePath_RejectsInvalidValues(string? command)
+    {
+        Assert.False(StartupService.TryExtractRegisteredExePath(command, out _));
+    }
+
+    [Fact]
+    public void ShouldRefreshStartupEntry_MigratesLegacyKeyWhenPathMatches()
+    {
+        const string current = @"C:\Apps\Cadence\Cadence.exe";
+        string reg = $"\"{current}\" --tray";
+
+        Assert.True(StartupService.ShouldRefreshStartupEntry(reg, isLegacyValueName: true, current, _ => true));
+        Assert.False(StartupService.ShouldRefreshStartupEntry(reg, isLegacyValueName: false, current, _ => true));
+    }
+
+    [Fact]
+    public void ShouldRefreshStartupEntry_RefreshesStaleVersionedAndLegacyExePathsWhenMissing()
+    {
+        const string current = @"C:\Apps\Cadence-v1.7.0-win-x64\Cadence.exe";
+        const string oldVersioned = "\"C:\\Apps\\Cadence-v1.6.2-win-x64\\Cadence.exe\" --tray";
+        const string oldLegacy = "\"C:\\Apps\\ConsoleModePro\\ConsoleModePro.exe\" --tray";
+
+        Assert.True(StartupService.ShouldRefreshStartupEntry(oldVersioned, isLegacyValueName: false, current, _ => false));
+        Assert.True(StartupService.ShouldRefreshStartupEntry(oldLegacy, isLegacyValueName: true, current, _ => false));
+    }
+
+    [Fact]
+    public void ShouldRefreshStartupEntry_SkipsExistingSecondaryInstallAndUnrelatedExe()
+    {
+        const string current = @"C:\Apps\Cadence-v1.7.0-win-x64\Cadence.exe";
+        const string otherCadence = "\"D:\\Other\\Cadence.exe\" --tray";
+        const string unrelated = "\"C:\\Tools\\OtherApp.exe\" --tray";
+
+        Assert.False(StartupService.ShouldRefreshStartupEntry(otherCadence, isLegacyValueName: false, current, _ => true));
+        Assert.False(StartupService.ShouldRefreshStartupEntry(unrelated, isLegacyValueName: false, current, _ => false));
+    }
+
     [Fact]
     public void ValidateExeInput_AcceptsValidExecutableName()
     {
