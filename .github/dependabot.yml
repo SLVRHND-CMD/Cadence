@@ -6,11 +6,11 @@ updates:
       interval: "weekly"
 
   - package-ecosystem: "nuget"
-    directory: "/src/ConsoleModePro"
+    directory: "/src/Cadence"
     schedule:
       interval: "weekly"
 
   - package-ecosystem: "nuget"
-    directory: "/src/ConsoleModePro.Tests"
+    directory: "/src/Cadence.Tests"
     schedule:
       interval: "weekly"

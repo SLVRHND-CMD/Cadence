@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ConsoleModeProNative LANGUAGES C CXX)
+project(CadenceNative LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,22 +13,22 @@ endif()
 
 # Platform-independent frame pacing, swapchain policy, overlay state, arbiter, IPC client, VRR controller & IPC protocol library
 find_package(Threads REQUIRED)
-add_library(consolemode_pacer STATIC
-    native/ConsoleModePro.Hook/src/dx12_queue_registry.cpp
-    native/ConsoleModePro.Hook/src/frame_pacer.cpp
-    native/ConsoleModePro.Hook/src/ipc_client.cpp
-    native/ConsoleModePro.Hook/src/swapchain_policy.cpp
-    native/ConsoleModePro.Hook/src/overlay_state.cpp
-    native/ConsoleModePro.Hook/src/present_arbiter.cpp
-    native/ConsoleModePro.Drivers/src/vrr_controller.cpp
+add_library(cadence_pacer STATIC
+    native/Cadence.Hook/src/dx12_queue_registry.cpp
+    native/Cadence.Hook/src/frame_pacer.cpp
+    native/Cadence.Hook/src/ipc_client.cpp
+    native/Cadence.Hook/src/swapchain_policy.cpp
+    native/Cadence.Hook/src/overlay_state.cpp
+    native/Cadence.Hook/src/present_arbiter.cpp
+    native/Cadence.Drivers/src/vrr_controller.cpp
 )
-target_include_directories(consolemode_pacer PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Hook/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Drivers/include
+target_include_directories(cadence_pacer PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/native/Cadence.Hook/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/native/Cadence.Drivers/include
 )
-target_link_libraries(consolemode_pacer PUBLIC Threads::Threads)
+target_link_libraries(cadence_pacer PUBLIC Threads::Threads)
 if(MSVC)
-    target_compile_options(consolemode_pacer PRIVATE /W4 /sdl /guard:cf)
+    target_compile_options(cadence_pacer PRIVATE /W4 /sdl /guard:cf)
 endif()
 
 if(WIN32)
@@ -99,32 +99,32 @@ if(WIN32)
         _UNICODE
     )
 
-    add_library(ConsoleModeProHook SHARED
-        native/ConsoleModePro.Hook/src/dllmain.cpp
-        native/ConsoleModePro.Hook/src/hook_runtime.cpp
-        native/ConsoleModePro.Hook/src/dxgi_hook.cpp
-        native/ConsoleModePro.Hook/src/opengl_hook.cpp
-        native/ConsoleModePro.Hook/src/vulkan_hook.cpp
-        native/ConsoleModePro.Hook/src/xinput_hook.cpp
-        native/ConsoleModePro.Hook/src/overlay_renderer.cpp
-        native/ConsoleModePro.Hook/version.rc
+    add_library(CadenceHook SHARED
+        native/Cadence.Hook/src/dllmain.cpp
+        native/Cadence.Hook/src/hook_runtime.cpp
+        native/Cadence.Hook/src/dxgi_hook.cpp
+        native/Cadence.Hook/src/opengl_hook.cpp
+        native/Cadence.Hook/src/vulkan_hook.cpp
+        native/Cadence.Hook/src/xinput_hook.cpp
+        native/Cadence.Hook/src/overlay_renderer.cpp
+        native/Cadence.Hook/version.rc
     )
-    set_target_properties(ConsoleModeProHook PROPERTIES
-        OUTPUT_NAME "ConsoleModePro.Hook.x64"
+    set_target_properties(CadenceHook PROPERTIES
+        OUTPUT_NAME "Cadence.Hook.x64"
         PREFIX ""
     )
-    target_include_directories(ConsoleModeProHook PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Hook/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Hook/src
+    target_include_directories(CadenceHook PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/native/Cadence.Hook/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/native/Cadence.Hook/src
     )
-    target_compile_definitions(ConsoleModeProHook PRIVATE
+    target_compile_definitions(CadenceHook PRIVATE
         WIN32_LEAN_AND_MEAN
         NOMINMAX
         UNICODE
         _UNICODE
     )
-    target_link_libraries(ConsoleModeProHook PRIVATE
-        consolemode_pacer
+    target_link_libraries(CadenceHook PRIVATE
+        cadence_pacer
         minhook
         imgui_static
         dxgi
@@ -136,41 +136,41 @@ if(WIN32)
         user32
     )
     if(MSVC)
-        target_compile_options(ConsoleModeProHook PRIVATE /W4 /sdl /guard:cf)
-        target_link_options(ConsoleModeProHook PRIVATE /GUARD:CF)
+        target_compile_options(CadenceHook PRIVATE /W4 /sdl /guard:cf)
+        target_link_options(CadenceHook PRIVATE /GUARD:CF)
     endif()
 
-    add_library(ConsoleModeProDrivers SHARED
-        native/ConsoleModePro.Drivers/src/nvapi_vrr_backend.cpp
-        native/ConsoleModePro.Drivers/src/adlx_vrr_backend.cpp
-        native/ConsoleModePro.Drivers/src/drivers_exports.cpp
-        native/ConsoleModePro.Drivers/version.rc
+    add_library(CadenceDrivers SHARED
+        native/Cadence.Drivers/src/nvapi_vrr_backend.cpp
+        native/Cadence.Drivers/src/adlx_vrr_backend.cpp
+        native/Cadence.Drivers/src/drivers_exports.cpp
+        native/Cadence.Drivers/version.rc
     )
-    set_target_properties(ConsoleModeProDrivers PROPERTIES
-        OUTPUT_NAME "ConsoleModePro.Drivers.x64"
+    set_target_properties(CadenceDrivers PROPERTIES
+        OUTPUT_NAME "Cadence.Drivers.x64"
         PREFIX ""
     )
-    target_include_directories(ConsoleModeProDrivers PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Drivers/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/native/ConsoleModePro.Drivers/src
+    target_include_directories(CadenceDrivers PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/native/Cadence.Drivers/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/native/Cadence.Drivers/src
         ${nvapi_SOURCE_DIR}
         ${adlx_SOURCE_DIR}
     )
-    target_compile_definitions(ConsoleModeProDrivers PRIVATE
+    target_compile_definitions(CadenceDrivers PRIVATE
         WIN32_LEAN_AND_MEAN
         NOMINMAX
         UNICODE
         _UNICODE
     )
-    target_link_libraries(ConsoleModeProDrivers PRIVATE
-        consolemode_pacer
+    target_link_libraries(CadenceDrivers PRIVATE
+        cadence_pacer
         adlx_helper
         ${nvapi_SOURCE_DIR}/amd64/nvapi64.lib
         user32
     )
     if(MSVC)
-        target_compile_options(ConsoleModeProDrivers PRIVATE /W4 /sdl /guard:cf)
-        target_link_options(ConsoleModeProDrivers PRIVATE /GUARD:CF)
+        target_compile_options(CadenceDrivers PRIVATE /W4 /sdl /guard:cf)
+        target_link_options(CadenceDrivers PRIVATE /GUARD:CF)
     endif()
 endif()
 
@@ -186,7 +186,7 @@ if(BUILD_TESTING)
         add_executable(${test_name}
             native/tests/${test_name}.cpp
         )
-        target_link_libraries(${test_name} PRIVATE consolemode_pacer)
+        target_link_libraries(${test_name} PRIVATE cadence_pacer)
         add_test(NAME ${test_name} COMMAND ${test_name})
     endforeach()
 endif()

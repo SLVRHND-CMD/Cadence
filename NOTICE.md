@@ -23,7 +23,7 @@ Because the upstream projects below use copyleft or vendor-shader licenses that 
 
 ## Bundled Native Dependencies
 
-The compiled native libraries (`ConsoleModePro.Hook.x64.dll` and `ConsoleModePro.Drivers.x64.dll`) statically incorporate the following open-source and vendor SDK components:
+The compiled native libraries (`Cadence.Hook.x64.dll` and `Cadence.Drivers.x64.dll`) statically incorporate the following open-source and vendor SDK components:
 
 ### 1. Dear ImGui (`https://github.com/ocornut/imgui`) — MIT License
 Copyright (c) 2014-2025 Omar Cornut
@@ -73,4 +73,4 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ### 5. Khronos Vulkan-Headers (`https://github.com/KhronosGroup/Vulkan-Headers`) — Apache-2.0 OR MIT License
 Copyright (c) 2015-2024 The Khronos Group Inc.
 
-Used under the MIT / Apache-2.0 dual license for Vulkan C header definitions (`vulkan.h` / `vk_platform.h`) compiled into `ConsoleModePro.Hook.x64.dll`.
+Used under the MIT / Apache-2.0 dual license for Vulkan C header definitions (`vulkan.h` / `vk_platform.h`) compiled into `Cadence.Hook.x64.dll`.

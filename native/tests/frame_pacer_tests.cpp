@@ -1,7 +1,7 @@
-#include "consolemode/frame_pacer.h"
-#include "consolemode/ipc_protocol.h"
-#include "consolemode/overlay_state.h"
-#include "consolemode/vrr_controller.h"
+#include "cadence/frame_pacer.h"
+#include "cadence/ipc_protocol.h"
+#include "cadence/overlay_state.h"
+#include "cadence/vrr_controller.h"
 
 #include <array>
 #include <cmath>
@@ -23,7 +23,7 @@ void Expect(bool cond, const char* msg) {
 }
 
 void TestRationalIntervals() {
-    using consolemode::FramePacer;
+    using cadence::FramePacer;
 
     // 60 FPS = 16,666,667 ns
     Expect(FramePacer::ComputeTargetIntervalNs(60, 1) == 16'666'667LL, "60 FPS interval");
@@ -43,7 +43,7 @@ void TestHybridPacingAndTelemetry() {
     int64_t fake_now = 1'000'000'000LL;
     int64_t slept_total = 0;
 
-    consolemode::FramePacer pacer(
+    cadence::FramePacer pacer(
         [&]() {
             // Advance slightly during spin-wait checks so the loop terminates deterministically.
             fake_now += 100'000LL;
@@ -54,7 +54,7 @@ void TestHybridPacingAndTelemetry() {
             fake_now += ns;
         });
 
-    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(40, 1, cadence::ipc::PacingMode::HybridWait);
 
     // First frame sets anchor deadline
     pacer.Pace();
@@ -75,14 +75,14 @@ void TestHitchRecovery() {
     int64_t fake_now = 1'000'000'000LL;
     int64_t sleep_calls = 0;
 
-    consolemode::FramePacer pacer(
+    cadence::FramePacer pacer(
         [&]() { return fake_now; },
         [&](int64_t ns) {
             ++sleep_calls;
             fake_now += ns;
         });
 
-    pacer.Configure(60, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(60, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.Pace(); // Anchor
 
     // Simulate a 200ms loading-screen hitch
@@ -94,13 +94,13 @@ void TestHitchRecovery() {
     fake_now += 5'000'000LL;
     int64_t before = fake_now;
     // Allow spin loop to advance cleanly
-    consolemode::FramePacer pacer2(
+    cadence::FramePacer pacer2(
         [&]() {
             fake_now += 500'000LL;
             return fake_now;
         },
         [&](int64_t ns) { fake_now += ns; });
-    pacer2.Configure(60, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer2.Configure(60, 1, cadence::ipc::PacingMode::HybridWait);
     pacer2.Pace();
     fake_now += 200'000'000LL;
     pacer2.Pace();
@@ -111,9 +111,9 @@ void TestHitchRecovery() {
 }
 
 void TestOverlayState() {
-    using consolemode::OverlayState;
-    using consolemode::ipc::OverlayHudMode;
-    using consolemode::ipc::PacingMode;
+    using cadence::OverlayState;
+    using cadence::ipc::OverlayHudMode;
+    using cadence::ipc::PacingMode;
 
     OverlayState state;
 
@@ -179,12 +179,12 @@ void TestOverlayState() {
     Expect(state.HudMode() == OverlayHudMode::Mini, "Cycles back to Mini HUD");
 }
 
-class MockVrrBackend final : public consolemode::vrr::IVrrBackend {
+class MockVrrBackend final : public cadence::vrr::IVrrBackend {
 public:
-    MockVrrBackend(consolemode::vrr::GpuVendor vendor, bool init_ok, bool supported, bool initial_enabled)
+    MockVrrBackend(cadence::vrr::GpuVendor vendor, bool init_ok, bool supported, bool initial_enabled)
         : vendor_(vendor), init_ok_(init_ok), supported_(supported), enabled_(initial_enabled) {}
 
-    consolemode::vrr::GpuVendor Vendor() const override { return vendor_; }
+    cadence::vrr::GpuVendor Vendor() const override { return vendor_; }
     bool Initialize() override {
         ++init_calls;
         return init_ok_;
@@ -210,14 +210,14 @@ public:
     mutable int is_enabled_calls = 0;
 
 private:
-    consolemode::vrr::GpuVendor vendor_;
+    cadence::vrr::GpuVendor vendor_;
     bool init_ok_;
     bool supported_;
     bool enabled_;
 };
 
 void TestVrrController() {
-    using namespace consolemode::vrr;
+    using namespace cadence::vrr;
 
     // 1. NVIDIA absent + AMD present with FreeSync -> selects AMD and toggles cleanly
     {
@@ -304,7 +304,7 @@ void TestVrrController() {
 }
 
 void TestOverlayHudToggleAndInitialMode() {
-    using namespace consolemode;
+    using namespace cadence;
 
     OverlayState s;
 
@@ -342,7 +342,7 @@ void TestBusyWaitAndReset() {
     int64_t fake_now = 1'000'000'000LL;
     int sleep_calls = 0;
 
-    consolemode::FramePacer pacer(
+    cadence::FramePacer pacer(
         [&]() {
             fake_now += 250'000LL;
             return fake_now;
@@ -352,7 +352,7 @@ void TestBusyWaitAndReset() {
             fake_now += ns;
         });
 
-    pacer.Configure(60, 1, consolemode::ipc::PacingMode::BusyWait);
+    pacer.Configure(60, 1, cadence::ipc::PacingMode::BusyWait);
     pacer.Pace(); // Anchor
     fake_now += 2'000'000LL;
     pacer.Pace();
@@ -379,7 +379,7 @@ void TestStabilityTelemetryMetrics() {
     int64_t fake_now = 1'000'000'000LL;
     int calls_in_frame = 0;
 
-    consolemode::FramePacer pacer(
+    cadence::FramePacer pacer(
         [&]() {
             if (calls_in_frame++ > 0) {
                 fake_now += 500'000LL;
@@ -395,7 +395,7 @@ void TestStabilityTelemetryMetrics() {
     };
 
     // 1. Steady 10ms work under 40 FPS (25ms target) -> 60.0% headroom, near-0 jitter, 0 overruns, 0 hitches
-    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(40, 1, cadence::ipc::PacingMode::HybridWait);
     step_frame(0);
     for (int i = 0; i < 10; ++i) {
         step_frame(10'000'000LL);
@@ -428,7 +428,7 @@ void TestStabilityTelemetryMetrics() {
 
     // 4. Uncapped mode reports 0 headroom and detects uncapped jitter + spike hitches
     pacer.Reset();
-    pacer.Configure(0, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(0, 1, cadence::ipc::PacingMode::HybridWait);
     step_frame(0);
     for (int i = 0; i < 10; ++i) {
         step_frame((i % 2 == 0) ? 10'000'000LL : 20'000'000LL);
@@ -444,7 +444,7 @@ void TestStabilityTelemetryMetrics() {
 }
 
 void TestOverlayStabilitySnapshot() {
-    using namespace consolemode;
+    using namespace cadence;
 
     OverlayState state;
     StabilityOverlaySnapshot raw{};
@@ -475,7 +475,7 @@ void TestAdaptiveGpuSyncAndFgSkip() {
     // 1. Adaptive serial -> 1-frame pipelined switching (Review Focus #2)
     int64_t fake_now = 1'000'000'000LL;
     int64_t sleep_calls = 0;
-    consolemode::FramePacer pacer(
+    cadence::FramePacer pacer(
         [&]() {
             fake_now += 100'000LL;
             return fake_now;
@@ -485,7 +485,7 @@ void TestAdaptiveGpuSyncAndFgSkip() {
             fake_now += ns;
         });
 
-    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(40, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.Pace(0, false); // Anchor
     Expect(!pacer.UsePipelinedGpuSync(), "Starts in serial GPU sync mode");
 
@@ -507,7 +507,7 @@ void TestAdaptiveGpuSyncAndFgSkip() {
     // 2. FG skip guard (< 35% of base target interval)
     int64_t fg_now = 2'000'000'000LL;
     int64_t fg_sleeps = 0;
-    consolemode::FramePacer fg_pacer(
+    cadence::FramePacer fg_pacer(
         [&]() {
             fg_now += 100'000LL;
             return fg_now;
@@ -516,7 +516,7 @@ void TestAdaptiveGpuSyncAndFgSkip() {
             ++fg_sleeps;
             fg_now += ns;
         });
-    fg_pacer.Configure(30, 1, consolemode::ipc::PacingMode::HybridWait);
+    fg_pacer.Configure(30, 1, cadence::ipc::PacingMode::HybridWait);
     fg_pacer.SetFrameGenAware(true);
     fg_pacer.Pace(0, false); // Base frame at t=2.000s, next deadline = 2.033333s
 
@@ -534,7 +534,7 @@ void TestAdaptiveGpuSyncAndFgSkip() {
 
 void TestScanoutTelemetry() {
     int64_t fake_now = 1'000'000'000LL;
-    consolemode::FramePacer pacer(
+    cadence::FramePacer pacer(
         [&]() {
             fake_now += 100'000LL;
             return fake_now;
@@ -542,7 +542,7 @@ void TestScanoutTelemetry() {
         [&](int64_t ns) { fake_now += ns; });
 
     // 1. Fixed-Hz 40@120Hz (target_sync_interval = 3)
-    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(40, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.SetTargetSyncInterval(3u);
     pacer.SetActiveSyncInterval(3u);
     pacer.RecordScanoutSample(1'000'000'000LL, 10u, true);
@@ -558,7 +558,7 @@ void TestScanoutTelemetry() {
 
     // 2. VRR target_sync_interval = 0 at 30 FPS (33.33 ms) detects 20%+ drift
     pacer.Reset();
-    pacer.Configure(30, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(30, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.SetTargetSyncInterval(0u);
     pacer.RecordScanoutSample(1'000'000'000LL, 0u, false);
     pacer.RecordScanoutSample(1'016'700'000LL, 0u, false); // 16.7 ms
@@ -569,7 +569,7 @@ void TestScanoutTelemetry() {
 
     // 3. FG-aware output FPS > 1.5x base target suppresses scanout_judder_count
     pacer.Reset();
-    pacer.Configure(30, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(30, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.SetFrameGenAware(true);
     pacer.SetTargetSyncInterval(0u);
     pacer.Pace(0, false);
@@ -584,7 +584,7 @@ void TestScanoutTelemetry() {
 
     // 4. Cross-domain transition between hardware SyncQPCTime and fallback QPC re-anchors without fake judder
     pacer.Reset();
-    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(40, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.SetTargetSyncInterval(0u);
     pacer.RecordScanoutSample(1'000'000'000LL, 10u, true);  // hardware domain
     pacer.RecordScanoutSample(1'050'000'000LL, 0u, false);  // fallback domain (+50ms jump ignored via re-anchor)
@@ -596,7 +596,7 @@ void TestScanoutTelemetry() {
 
     // 5. Rolling gpu_wait_time_us decays back to 0 when GPU waits stop
     pacer.Reset();
-    pacer.Configure(40, 1, consolemode::ipc::PacingMode::HybridWait);
+    pacer.Configure(40, 1, cadence::ipc::PacingMode::HybridWait);
     pacer.Pace(0, false);
     fake_now += 20'000'000LL;
     pacer.Pace(15'000u, false);
@@ -609,7 +609,7 @@ void TestScanoutTelemetry() {
 }
 
 void TestOverlayChordsAndGlyphLabels() {
-    using namespace consolemode;
+    using namespace cadence;
     constexpr uint16_t kGuide = 0x0400u;
     constexpr uint16_t kA = 0x1000u;
     constexpr uint16_t kLB = 0x0100u;
@@ -654,7 +654,7 @@ void TestOverlayChordsAndGlyphLabels() {
 }
 
 void TestExtremeIntervalClampAndWorkStart() {
-    using consolemode::FramePacer;
+    using cadence::FramePacer;
 
     // 1. Extreme fps_num/fps_den ratio clamps to 10 s (0.1 FPS floor) without int64_t overflow UB.
     const int64_t clamped = FramePacer::ComputeTargetIntervalNs(1u, UINT32_MAX);
@@ -667,7 +667,7 @@ void TestExtremeIntervalClampAndWorkStart() {
             return fake_now;
         },
         [&](int64_t ns) { fake_now += ns; });
-    clamp_pacer.Configure(1u, UINT32_MAX, consolemode::ipc::PacingMode::HybridWait);
+    clamp_pacer.Configure(1u, UINT32_MAX, cadence::ipc::PacingMode::HybridWait);
     clamp_pacer.SetFrameGenAware(true);
     clamp_pacer.Pace();
     fake_now += 1'000'000'000LL;
@@ -681,7 +681,7 @@ void TestExtremeIntervalClampAndWorkStart() {
     FramePacer work_pacer(
         [&]() { return work_now; },
         [&](int64_t ns) { work_now += ns; });
-    work_pacer.Configure(60u, 1u, consolemode::ipc::PacingMode::HybridWait);
+    work_pacer.Configure(60u, 1u, cadence::ipc::PacingMode::HybridWait);
 
     // Frame 1 establishes baseline at t = 1.000s.
     work_pacer.Pace();
@@ -716,7 +716,7 @@ int main() {
     TestExtremeIntervalClampAndWorkStart();
 
     if (g_failures == 0) {
-        std::cout << "All ConsoleModePro C++ native tests passed!\n";
+        std::cout << "All Cadence C++ native tests passed!\n";
         return 0;
     }
     return 1;

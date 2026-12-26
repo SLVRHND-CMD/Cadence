@@ -7,18 +7,18 @@ param(
 $ErrorActionPreference = "Stop"
 
 $nativeBuildDir = Join-Path $PSScriptRoot "build-native"
-$nativeHookDll = Join-Path $nativeBuildDir "Release\ConsoleModePro.Hook.x64.dll"
-$nativeDriversDll = Join-Path $nativeBuildDir "Release\ConsoleModePro.Drivers.x64.dll"
-$projectPath = Join-Path $PSScriptRoot "src\ConsoleModePro\ConsoleModePro.csproj"
+$nativeHookDll = Join-Path $nativeBuildDir "Release\Cadence.Hook.x64.dll"
+$nativeDriversDll = Join-Path $nativeBuildDir "Release\Cadence.Drivers.x64.dll"
+$projectPath = Join-Path $PSScriptRoot "src\Cadence\Cadence.csproj"
 $releasesDir = Join-Path $PSScriptRoot "releases"
 $previousDir = Join-Path $releasesDir "previous"
 $stagingDir = Join-Path $releasesDir ".staging"
 $latestExe = Join-Path $releasesDir "Cadence.exe"
-$latestHookDll = Join-Path $releasesDir "ConsoleModePro.Hook.x64.dll"
-$latestDriversDll = Join-Path $releasesDir "ConsoleModePro.Drivers.x64.dll"
+$latestHookDll = Join-Path $releasesDir "Cadence.Hook.x64.dll"
+$latestDriversDll = Join-Path $releasesDir "Cadence.Drivers.x64.dll"
 $previousExe = Join-Path $previousDir "Cadence.exe"
-$previousHookDll = Join-Path $previousDir "ConsoleModePro.Hook.x64.dll"
-$previousDriversDll = Join-Path $previousDir "ConsoleModePro.Drivers.x64.dll"
+$previousHookDll = Join-Path $previousDir "Cadence.Hook.x64.dll"
+$previousDriversDll = Join-Path $previousDir "Cadence.Drivers.x64.dll"
 
 # Guard against replacing a running release executable.
 $running = Get-Process -Name "Cadence" -ErrorAction SilentlyContinue
@@ -62,7 +62,7 @@ if (-not (Test-Path -LiteralPath $nativeDriversDll)) {
 if (-not $SkipTests) {
     Write-Host "Running C# unit tests..."
     $testArgs = @(
-        "test", (Join-Path $PSScriptRoot "ConsoleModePro.sln"),
+        "test", (Join-Path $PSScriptRoot "Cadence.sln"),
         "-c", "Release",
         "--nologo"
     )
@@ -104,8 +104,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $stagedExe = Join-Path $stagingDir "Cadence.exe"
-$stagedHookDll = Join-Path $stagingDir "ConsoleModePro.Hook.x64.dll"
-$stagedDriversDll = Join-Path $stagingDir "ConsoleModePro.Drivers.x64.dll"
+$stagedHookDll = Join-Path $stagingDir "Cadence.Hook.x64.dll"
+$stagedDriversDll = Join-Path $stagingDir "Cadence.Drivers.x64.dll"
 if (-not (Test-Path -LiteralPath $stagedExe)) {
     throw "Expected published executable was not found at '$stagedExe'."
 }
@@ -139,8 +139,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "NOTICE.md") -Destination (Join-
 
 $hashTargets = @(
     @{ Path = $latestExe; Name = "Cadence.exe" },
-    @{ Path = $latestHookDll; Name = "ConsoleModePro.Hook.x64.dll" },
-    @{ Path = $latestDriversDll; Name = "ConsoleModePro.Drivers.x64.dll" }
+    @{ Path = $latestHookDll; Name = "Cadence.Hook.x64.dll" },
+    @{ Path = $latestDriversDll; Name = "Cadence.Drivers.x64.dll" }
 )
 $hashLines = foreach ($item in $hashTargets) {
     $hash = (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256).Hash.ToLowerInvariant()

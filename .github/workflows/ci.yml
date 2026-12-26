@@ -29,15 +29,15 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build ConsoleModePro Solution
-        run: dotnet build ConsoleModePro.sln -c Release --nologo
+      - name: Build Cadence Solution
+        run: dotnet build Cadence.sln -c Release --nologo
 
       - name: Verify Native DLLs Copied to App Output
         shell: pwsh
         run: |
-          foreach ($file in @("ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
+          foreach ($file in @("Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll")) {
             $nativePath = "build-native\Release\$file"
-            $appPath = "src\ConsoleModePro\bin\Release\net10.0-windows\$file"
+            $appPath = "src\Cadence\bin\Release\net10.0-windows\$file"
             if (-not (Test-Path -LiteralPath $nativePath)) {
               throw "Missing $nativePath"
             }
@@ -47,12 +47,12 @@ jobs:
           }
 
       - name: Run C# Unit Tests
-        run: dotnet test ConsoleModePro.sln -c Release --no-build --nologo
+        run: dotnet test Cadence.sln -c Release --no-build --nologo
 
       - name: Publish Self-Contained Release Bundle (win-x64)
         shell: pwsh
         run: |
-          dotnet publish src/ConsoleModePro/ConsoleModePro.csproj `
+          dotnet publish src/Cadence/Cadence.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -63,14 +63,14 @@ jobs:
             -p:DebugSymbols=false `
             -o dist/Cadence-win-x64
 
-          foreach ($dll in @("ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
+          foreach ($dll in @("Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll")) {
             $dest = "dist\Cadence-win-x64\$dll"
             if (-not (Test-Path -LiteralPath $dest)) {
               Copy-Item -LiteralPath "build-native\Release\$dll" -Destination $dest -Force
             }
           }
 
-          foreach ($file in @("Cadence.exe", "ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
+          foreach ($file in @("Cadence.exe", "Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll")) {
             $path = "dist\Cadence-win-x64\$file"
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Missing release bundle file: $path"
