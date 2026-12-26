@@ -87,6 +87,11 @@ public partial class App : Application
             return;
         }
 
+        _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
+        _legacyShowWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, LegacyShowWindowEventName);
+        _shutdownCts = new CancellationTokenSource();
+        _showWindowListenerTask = Task.Run(() => ListenForShowWindowSignal(_showWindowEvent, _legacyShowWindowEvent, _shutdownCts.Token));
+
         _logger = new AppLogger();
         string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.2";
         _logger.Info("App", $"Cadence v{version} starting on {Environment.OSVersion}. Log file: '{_logger.CurrentLogFilePath}'.");
@@ -94,11 +99,6 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
         SystemEvents.SessionEnding += OnSystemSessionEnding;
-
-        _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
-        _legacyShowWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, LegacyShowWindowEventName);
-        _shutdownCts = new CancellationTokenSource();
-        _showWindowListenerTask = Task.Run(() => ListenForShowWindowSignal(_showWindowEvent, _legacyShowWindowEvent, _shutdownCts.Token));
 
         _configStore = new ConfigStore(_logger);
         IDisplayService displayService = new DisplayService(_logger);
@@ -182,19 +182,30 @@ public partial class App : Application
 
     private static bool TrySignalExistingInstance()
     {
-        foreach (string eventName in (string[])[ShowWindowEventName, LegacyShowWindowEventName])
+        const int maxAttempts = 10;
+        const int retryDelayMs = 50;
+
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
         {
-            try
+            foreach (string eventName in (string[])[ShowWindowEventName, LegacyShowWindowEventName])
             {
-                using var existingEvent = EventWaitHandle.OpenExisting(eventName);
-                if (existingEvent.Set())
+                try
                 {
-                    return true;
+                    using var existingEvent = EventWaitHandle.OpenExisting(eventName);
+                    if (existingEvent.Set())
+                    {
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Event may not be created yet or cannot be opened; try fallback / retry.
                 }
             }
-            catch
+
+            if (attempt + 1 < maxAttempts)
             {
-                // Event does not exist or cannot be opened; try fallback.
+                Thread.Sleep(retryDelayMs);
             }
         }
 
