@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./src/ConsoleModePro/Assets/Cadence.png" alt="Cadence Icon" width="84" />
+<img src="./src/Cadence/Assets/Cadence.png" alt="Cadence Icon" width="84" />
 
 # Cadence
 
@@ -10,9 +10,9 @@
 
 [![Platform](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square&logo=windows)](https://dotnet.microsoft.com/)
 [![Portable](https://img.shields.io/badge/Portable-No%20Installer%20Required-4CC9D8?style=flat-square)](https://github.com/SLVRHND-CMD/Cadence/releases/latest)
-[![Engine](https://img.shields.io/badge/Works%20With-DX11%20%7C%20DX12%20%7C%20Vulkan%20%7C%20OpenGL-00599C?style=flat-square)](./native/ConsoleModePro.Hook)
-[![Overlay](https://img.shields.io/badge/In--Game%20Menu-Controller%20%2B%20Keyboard-4CC9D8?style=flat-square)](./native/ConsoleModePro.Hook)
-[![VRR](https://img.shields.io/badge/VRR-G--Sync%20%2B%20FreeSync-22C58B?style=flat-square)](./native/ConsoleModePro.Drivers)
+[![Engine](https://img.shields.io/badge/Works%20With-DX11%20%7C%20DX12%20%7C%20Vulkan%20%7C%20OpenGL-00599C?style=flat-square)](./native/Cadence.Hook)
+[![Overlay](https://img.shields.io/badge/In--Game%20Menu-Controller%20%2B%20Keyboard-4CC9D8?style=flat-square)](./native/Cadence.Hook)
+[![VRR](https://img.shields.io/badge/VRR-G--Sync%20%2B%20FreeSync-22C58B?style=flat-square)](./native/Cadence.Drivers)
 [![License](https://img.shields.io/badge/License-MIT-22C58B?style=flat-square)](./LICENSE)
 
 </div>
@@ -58,8 +58,8 @@ You don't need to install any coding tools, run an installer, or configure extra
 1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.6.2-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
    - `Cadence.exe`
-   - `ConsoleModePro.Hook.x64.dll`
-   - `ConsoleModePro.Drivers.x64.dll`
+   - `Cadence.Hook.x64.dll`
+   - `Cadence.Drivers.x64.dll`
 3. **Play:** Open `Cadence.exe`, click **+ Add Game** (it automatically discovers installed games across **Steam, Epic Games, GOG Galaxy, Xbox / PC Game Pass, and Playnite**!), pick **60**, **40**, **30**, or **Custom FPS**, and hit **▶ Launch Game** (or **Apply Now** if the game is already running).
 
 *Upgrading from ConsoleMode Pro v1.1.0 or earlier? Just run `Cadence.exe` — all your saved game profiles, settings, and downloaded OptiScaler / FSR 4 files carry over automatically from `%AppData%\ConsoleModePro`, and future updates install right inside the app!*
@@ -166,8 +166,8 @@ ctest --test-dir build-native -C Release --output-on-failure
 
 ### 2. Build, Test, or Publish a Self-Contained Bundle
 ```powershell
-dotnet build ConsoleModePro.sln -c Release
-dotnet test ConsoleModePro.sln -c Release
+dotnet build Cadence.sln -c Release
+dotnet test Cadence.sln -c Release
 
 # Optional: publish self-contained Cadence.exe + DLLs into .\releases\
 .\publish-release.ps1

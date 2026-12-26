@@ -1,4 +1,4 @@
-#include "consolemode/dx12_queue_registry.h"
+#include "cadence/dx12_queue_registry.h"
 
 #include <atomic>
 #include <cstdint>
@@ -18,7 +18,7 @@ void Expect(bool cond, const char* msg) {
 }
 
 void TestZeroAndNullGuards() {
-    using consolemode::Dx12QueueRegistry;
+    using cadence::Dx12QueueRegistry;
 
     Dx12QueueRegistry reg;
     reg.RegisterAuthoritativeSwapChainQueue(0, 0, 0);
@@ -35,7 +35,7 @@ void TestZeroAndNullGuards() {
 }
 
 void TestAuthoritativePriorityAndReplacement() {
-    using consolemode::Dx12QueueRegistry;
+    using cadence::Dx12QueueRegistry;
 
     constexpr uintptr_t kDev1 = 0x1000u;
     constexpr uintptr_t kDev2 = 0x2000u;
@@ -86,7 +86,7 @@ void TestAuthoritativePriorityAndReplacement() {
 }
 
 void TestLateInjectionFallbackAndCommandQueueTeardown() {
-    using consolemode::Dx12QueueRegistry;
+    using cadence::Dx12QueueRegistry;
 
     constexpr uintptr_t kDev = 0x5000u;
     constexpr uintptr_t kSc = 0xF000u;
@@ -129,7 +129,7 @@ void TestLateInjectionFallbackAndCommandQueueTeardown() {
 }
 
 void TestConcurrentAccess() {
-    using consolemode::Dx12QueueRegistry;
+    using cadence::Dx12QueueRegistry;
 
     Dx12QueueRegistry reg;
     std::atomic<bool> start{false};

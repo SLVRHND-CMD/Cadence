@@ -1,4 +1,4 @@
-#include "consolemode/swapchain_policy.h"
+#include "cadence/swapchain_policy.h"
 
 #include <cstdint>
 #include <iostream>
@@ -14,8 +14,8 @@ void Expect(bool cond, const char* msg) {
     }
 }
 
-consolemode::policy::SwapChainUpgradeRequest BaseDx11Request() {
-    consolemode::policy::SwapChainUpgradeRequest req{};
+cadence::policy::SwapChainUpgradeRequest BaseDx11Request() {
+    cadence::policy::SwapChainUpgradeRequest req{};
     req.is_dx11 = true;
     req.is_dx12 = false;
     req.windowed = true;
@@ -33,7 +33,7 @@ consolemode::policy::SwapChainUpgradeRequest BaseDx11Request() {
 }
 
 void TestDx11UpgradeMatrix() {
-    using namespace consolemode::policy;
+    using namespace cadence::policy;
 
     // 1. Eligible legacy Blt DX11 windowed swapchain upgrades fully
     {
@@ -145,7 +145,7 @@ void TestDx11UpgradeMatrix() {
 }
 
 void TestDx12UpgradeMatrix() {
-    using namespace consolemode::policy;
+    using namespace cadence::policy;
 
     SwapChainUpgradeRequest base{};
     base.is_dx12 = true;
@@ -209,7 +209,7 @@ void TestDx12UpgradeMatrix() {
 }
 
 void TestResizeBuffersAndSyncInterval() {
-    using namespace consolemode::policy;
+    using namespace cadence::policy;
 
     // ResizeBuffers preserves both game flags and injected flags
     Expect(ComputeResizeBuffersFlags(0x0u, 0x0u) == 0x0u, "ResizeBuffers zero flags");
@@ -247,7 +247,7 @@ void TestResizeBuffersAndSyncInterval() {
 }
 
 void TestShouldInjectPresentTearingMatrix() {
-    using namespace consolemode::policy;
+    using namespace cadence::policy;
 
     Expect(ShouldInjectPresentTearing(0, 0, true, false, true), "Injects tearing when all conditions met");
     Expect(ShouldInjectPresentTearing(0, 0x4u, true, false, true), "Injects tearing alongside unrelated present flag");

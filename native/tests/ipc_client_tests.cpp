@@ -1,4 +1,4 @@
-#include "consolemode/ipc_client.h"
+#include "cadence/ipc_client.h"
 
 #include <array>
 #include <atomic>
@@ -19,7 +19,7 @@ void Expect(bool cond, const char* msg) {
 }
 
 void VerifyBinaryLayout() {
-    using namespace consolemode::ipc;
+    using namespace cadence::ipc;
     static_assert(sizeof(IpcBlock) == 256, "IpcBlock must be exactly 256 bytes");
     static_assert(offsetof(IpcBlock, magic) == 0);
     static_assert(offsetof(IpcBlock, config_sequence) == 8);
@@ -56,15 +56,15 @@ void VerifyBinaryLayout() {
     static_assert(static_cast<uint32_t>(StabilityVerdictCode::ScanoutCadenceDrift) == 7u);
 }
 
-consolemode::ipc::IpcBlock MakeValidBlock() {
-    consolemode::ipc::IpcBlock block{};
-    block.magic = consolemode::ipc::kIpcMagic;
-    block.version = consolemode::ipc::kIpcVersion;
+cadence::ipc::IpcBlock MakeValidBlock() {
+    cadence::ipc::IpcBlock block{};
+    block.magic = cadence::ipc::kIpcMagic;
+    block.version = cadence::ipc::kIpcVersion;
     return block;
 }
 
 void TestAttachValidation() {
-    using namespace consolemode;
+    using namespace cadence;
 
     IpcClient client;
     Expect(!client.IsConnected(), "Starts disconnected");
@@ -87,7 +87,7 @@ void TestAttachValidation() {
 }
 
 void TestSeqlockAndPidFiltering() {
-    using namespace consolemode;
+    using namespace cadence;
 
     auto block = MakeValidBlock();
     IpcClient client;
@@ -136,7 +136,7 @@ void TestSeqlockAndPidFiltering() {
 }
 
 void TestSanitizationAndCulpritTermination() {
-    using namespace consolemode;
+    using namespace cadence;
 
     auto block = MakeValidBlock();
     block.config_sequence = 2;
@@ -168,7 +168,7 @@ void TestSanitizationAndCulpritTermination() {
 }
 
 void TestHostHookMemoryOwnershipAndDisconnect() {
-    using namespace consolemode;
+    using namespace cadence;
 
     auto block = MakeValidBlock();
     block.config_sequence = 10;
@@ -247,7 +247,7 @@ void TestHostHookMemoryOwnershipAndDisconnect() {
 }
 
 void TestConcurrentSeqlockNoTearing() {
-    using namespace consolemode;
+    using namespace cadence;
 
     auto block = MakeValidBlock();
     block.target_pid = 42;
@@ -303,7 +303,7 @@ void TestConcurrentSeqlockNoTearing() {
 }
 
 void TestReadStabilitySnapshotConsistencyAndTermination() {
-    using namespace consolemode;
+    using namespace cadence;
 
     ipc::IpcBlock block{};
     block.magic = ipc::kIpcMagic;

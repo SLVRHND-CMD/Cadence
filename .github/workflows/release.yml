@@ -42,15 +42,15 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build ConsoleModePro Solution
-        run: dotnet build ConsoleModePro.sln -c Release --nologo
+      - name: Build Cadence Solution
+        run: dotnet build Cadence.sln -c Release --nologo
 
       - name: Verify Native DLLs Copied to App Output
         shell: pwsh
         run: |
-          foreach ($file in @("ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
+          foreach ($file in @("Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll")) {
             $nativePath = "build-native\Release\$file"
-            $appPath = "src\ConsoleModePro\bin\Release\net10.0-windows\$file"
+            $appPath = "src\Cadence\bin\Release\net10.0-windows\$file"
             if (-not (Test-Path -LiteralPath $nativePath)) {
               throw "Missing $nativePath"
             }
@@ -60,7 +60,7 @@ jobs:
           }
 
       - name: Run C# Unit Tests
-        run: dotnet test ConsoleModePro.sln -c Release --no-build --nologo
+        run: dotnet test Cadence.sln -c Release --no-build --nologo
 
       - name: Publish, Package & Checksum Release Bundle (win-x64)
         shell: pwsh
@@ -75,7 +75,7 @@ jobs:
           }
 
           $bundleDir = "dist\Cadence-win-x64"
-          dotnet publish src/ConsoleModePro/ConsoleModePro.csproj `
+          dotnet publish src/Cadence/Cadence.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -92,7 +92,7 @@ jobs:
             throw "dotnet publish failed with exit code $LASTEXITCODE"
           }
 
-          foreach ($dll in @("ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll")) {
+          foreach ($dll in @("Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll")) {
             $dest = Join-Path $bundleDir $dll
             if (-not (Test-Path -LiteralPath $dest)) {
               Copy-Item -LiteralPath "build-native\Release\$dll" -Destination $dest -Force
@@ -102,7 +102,7 @@ jobs:
           Copy-Item -LiteralPath "LICENSE" -Destination (Join-Path $bundleDir "LICENSE") -Force
           Copy-Item -LiteralPath "NOTICE.md" -Destination (Join-Path $bundleDir "NOTICE.md") -Force
 
-          foreach ($file in @("Cadence.exe", "ConsoleModePro.Hook.x64.dll", "ConsoleModePro.Drivers.x64.dll", "LICENSE", "NOTICE.md")) {
+          foreach ($file in @("Cadence.exe", "Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll", "LICENSE", "NOTICE.md")) {
             $path = Join-Path $bundleDir $file
             if (-not (Test-Path -LiteralPath $path)) {
               throw "Missing release bundle file: $path"
@@ -118,8 +118,8 @@ jobs:
           $hashTargets = @(
             @{ Path = $zipPath; Name = $zipName },
             @{ Path = (Join-Path $bundleDir "Cadence.exe"); Name = "Cadence.exe" },
-            @{ Path = (Join-Path $bundleDir "ConsoleModePro.Hook.x64.dll"); Name = "ConsoleModePro.Hook.x64.dll" },
-            @{ Path = (Join-Path $bundleDir "ConsoleModePro.Drivers.x64.dll"); Name = "ConsoleModePro.Drivers.x64.dll" }
+            @{ Path = (Join-Path $bundleDir "Cadence.Hook.x64.dll"); Name = "Cadence.Hook.x64.dll" },
+            @{ Path = (Join-Path $bundleDir "Cadence.Drivers.x64.dll"); Name = "Cadence.Drivers.x64.dll" }
           )
 
           $hashLines = foreach ($item in $hashTargets) {

@@ -1,0 +1,416 @@
+using Cadence.Models;
+
+namespace Cadence.Services;
+
+public sealed class BottleneckAnalyzer
+{
+    private const int RollingWindowCapacity = 10;
+    private const int WorkMedianWindowCapacity = 12;
+    private const int WarmupMinSamples = 3;
+    private const ulong WarmupMinFrames = 30;
+
+    private readonly record struct TickSample(
+        ulong DeltaFrames,
+        uint DeltaHitches,
+        uint DeltaOverruns);
+
+    private readonly Queue<TickSample> _recentWindow = new();
+    private readonly Queue<double> _recentWorkMs = new();
+    private readonly Dictionary<StabilityVerdict, int> _verdictCounts = [];
+
+    private ulong _lastFrameCount;
+    private uint _lastHitchCount;
+    private uint _lastOverrunCount;
+    private uint _lastScanoutJudderCount;
+    private bool _hasBaseline;
+
+    private ulong _totalFrames;
+    private ulong _totalOverruns;
+    private uint _totalHitches;
+    private double _workTimeSumMs;
+    private double _onePctLowSumFps;
+    private int _sampleCount;
+    private StabilityVerdict _lastVerdict = StabilityVerdict.Unknown;
+
+    public double CurrentOverrunRatio { get; private set; }
+    public uint LastDeltaHitches { get; private set; }
+    public uint LastDeltaScanoutJudder { get; private set; }
+    public bool LastSampleWasShaderSpike { get; private set; }
+
+    public void Reset()
+    {
+        _recentWindow.Clear();
+        _recentWorkMs.Clear();
+        _verdictCounts.Clear();
+        _lastFrameCount = 0;
+        _lastHitchCount = 0;
+        _lastOverrunCount = 0;
+        _lastScanoutJudderCount = 0;
+        _hasBaseline = false;
+        _totalFrames = 0;
+        _totalOverruns = 0;
+        _totalHitches = 0;
+        _workTimeSumMs = 0;
+        _onePctLowSumFps = 0;
+        _sampleCount = 0;
+        _lastVerdict = StabilityVerdict.Unknown;
+        CurrentOverrunRatio = 0.0;
+        LastDeltaHitches = 0;
+        LastDeltaScanoutJudder = 0;
+        LastSampleWasShaderSpike = false;
+    }
+
+    public StabilityDiagnosis Evaluate(
+        FrameStabilitySnapshot frame,
+        SystemTelemetrySample? system,
+        int targetFps,
+        StabilityOptimizationFlags activeOptimizations,
+        DateTimeOffset? evaluatedAtUtc = null)
+    {
+        DateTimeOffset timestamp = evaluatedAtUtc ?? DateTimeOffset.UtcNow;
+
+        ulong deltaFrames = 0;
+        uint deltaHitches = 0;
+        uint deltaOverruns = 0;
+        uint deltaScanoutJudder = 0;
+
+        if (!_hasBaseline || frame.FrameCount < _lastFrameCount)
+        {
+            _hasBaseline = true;
+            deltaFrames = frame.FrameCount;
+            deltaHitches = frame.HitchCount;
+            deltaOverruns = frame.BudgetOverrunCount;
+            deltaScanoutJudder = frame.ScanoutJudderCount;
+        }
+        else
+        {
+            deltaFrames = frame.FrameCount - _lastFrameCount;
+            deltaHitches = frame.HitchCount >= _lastHitchCount ? frame.HitchCount - _lastHitchCount : frame.HitchCount;
+            deltaOverruns = frame.BudgetOverrunCount >= _lastOverrunCount ? frame.BudgetOverrunCount - _lastOverrunCount : frame.BudgetOverrunCount;
+            deltaScanoutJudder = frame.ScanoutJudderCount >= _lastScanoutJudderCount
+                ? frame.ScanoutJudderCount - _lastScanoutJudderCount
+                : frame.ScanoutJudderCount;
+        }
+
+        _lastFrameCount = frame.FrameCount;
+        _lastHitchCount = frame.HitchCount;
+        _lastOverrunCount = frame.BudgetOverrunCount;
+        _lastScanoutJudderCount = frame.ScanoutJudderCount;
+
+        LastDeltaHitches = deltaHitches;
+        LastDeltaScanoutJudder = deltaScanoutJudder;
+        LastSampleWasShaderSpike = false;
+        _totalFrames += deltaFrames;
+        _totalOverruns += deltaOverruns;
+        _totalHitches += deltaHitches;
+
+        _recentWindow.Enqueue(new TickSample(deltaFrames, deltaHitches, deltaOverruns));
+        while (_recentWindow.Count > RollingWindowCapacity)
+        {
+            _recentWindow.Dequeue();
+        }
+
+        ulong recentFrames = 0;
+        uint recentHitches = 0;
+        uint recentOverruns = 0;
+        foreach (TickSample item in _recentWindow)
+        {
+            recentFrames += item.DeltaFrames;
+            recentHitches += item.DeltaHitches;
+            recentOverruns += item.DeltaOverruns;
+        }
+
+        double overrunRatio = recentFrames > 0 ? (double)recentOverruns / recentFrames : 0.0;
+        CurrentOverrunRatio = overrunRatio;
+
+        double workMs = frame.AvgWorkTimeMs > 0 ? frame.AvgWorkTimeMs : frame.LastWorkTimeMs;
+        if (workMs > 0)
+        {
+            _recentWorkMs.Enqueue(workMs);
+            while (_recentWorkMs.Count > WorkMedianWindowCapacity)
+            {
+                _recentWorkMs.Dequeue();
+            }
+        }
+        double medianWorkMs = ComputeMedianWorkMs(workMs);
+        double onBudgetPct = _totalFrames > 0
+            ? Math.Clamp((1.0 - ((double)_totalOverruns / _totalFrames)) * 100.0, 0.0, 100.0)
+            : 100.0;
+
+        _sampleCount++;
+        if (workMs > 0)
+        {
+            _workTimeSumMs += workMs;
+        }
+        if (frame.OnePercentLowFps > 0)
+        {
+            _onePctLowSumFps += frame.OnePercentLowFps;
+        }
+
+        if (_sampleCount < WarmupMinSamples || frame.FrameCount < WarmupMinFrames)
+        {
+            _lastVerdict = StabilityVerdict.Unknown;
+            return new StabilityDiagnosis(
+                Verdict: StabilityVerdict.Unknown,
+                Headline: "Analyzing frame pacing...",
+                Detail: $"Collecting baseline samples ({frame.FrameCount}/{WarmupMinFrames} frames).",
+                Recommendation: "Keep playing normally for a few seconds.",
+                RecommendedTargetFps: null,
+                CulpritProcessName: null,
+                ActiveOptimizations: activeOptimizations,
+                OnBudgetPercent: Math.Round(onBudgetPct, 1),
+                SessionHitchCount: _totalHitches,
+                LatestFrame: frame,
+                LatestSystem: system,
+                EvaluatedAtUtc: timestamp);
+        }
+
+        double budgetMs = targetFps > 0 ? 1000.0 / targetFps : 0.0;
+        double jitterThresholdMs = budgetMs > 0 ? Math.Max(1.5, budgetMs * 0.08) : 2.5;
+        double scanoutJitterThresholdMs = budgetMs > 0 ? Math.Max(2.0, budgetMs * 0.10) : 3.0;
+        bool workWithinBudget = budgetMs <= 0 || workMs <= budgetMs * 0.95;
+        bool scanoutDrifting = workWithinBudget &&
+                               (frame.ScanoutJitterMs >= scanoutJitterThresholdMs || deltaScanoutJudder >= 2);
+        bool isTransientShaderSpike = budgetMs > 0 &&
+                                      deltaHitches is > 0 and <= 2 &&
+                                      medianWorkMs > 0 &&
+                                      medianWorkMs <= budgetMs * 0.85 &&
+                                      overrunRatio < 0.08;
+
+        StabilityVerdict verdict;
+        string headline;
+        string detail;
+        string recommendation;
+        int? recommendedFps = null;
+        string? culprit = null;
+
+        if (system is { TopBackgroundProcessCpuPercent: >= 12.0 } &&
+            !string.IsNullOrWhiteSpace(system.TopBackgroundProcessName) &&
+            (recentHitches > 1 || overrunRatio >= 0.08 || frame.JitterMs >= jitterThresholdMs || !workWithinBudget || scanoutDrifting))
+        {
+            verdict = StabilityVerdict.BackgroundInterference;
+            culprit = system.TopBackgroundProcessName;
+            headline = $"Background CPU hog: {culprit}";
+            detail = $"{culprit} is consuming {system.TopBackgroundProcessCpuPercent:0.0}% total CPU alongside {recentHitches} hitch(es).";
+            recommendation = !activeOptimizations.HasFlag(StabilityOptimizationFlags.ProcessPriorityBoosted)
+                ? $"Enable 'Optimize CPU scheduling' or close/pause {culprit}."
+                : $"Close or pause {culprit} (e.g., Windows Defender scan, browser video, or launcher update) to stop stutters.";
+        }
+        else if (system is not null &&
+                 ((system.VramUsagePercent >= 93.0) ||
+                  (system.RamUsagePercent >= 92.0) ||
+                  (system.AvailableRamMb > 0 && system.AvailableRamMb < 1024) ||
+                  (system.TargetPageFaultsPerSec >= 4000 && recentHitches >= 1)) &&
+                 (recentHitches > 1 || overrunRatio >= 0.08 || frame.JitterMs >= jitterThresholdMs || !workWithinBudget || scanoutDrifting))
+        {
+            verdict = StabilityVerdict.MemoryOrPagingHitch;
+            headline = system.VramUsagePercent >= 93.0 ? "VRAM saturation hitch" : "RAM / paging hitch";
+            detail = system.VramUsagePercent >= 93.0
+                ? $"Dedicated VRAM is at {system.VramUsagePercent:0.0}% with {recentHitches} hitch(es)."
+                : $"System RAM is {system.RamUsagePercent:0.0}% ({system.AvailableRamMb} MB free, {system.TargetPageFaultsPerSec:0}/s page faults).";
+            recommendation = system.VramUsagePercent >= 93.0
+                ? "Lower texture quality or disable high-VRAM features so assets stay resident on GPU."
+                : "Close memory-heavy background apps (browsers, launchers) to avoid disk paging stalls.";
+        }
+        else if (scanoutDrifting)
+        {
+            verdict = StabilityVerdict.ScanoutCadenceDrift;
+            headline = "Physical scanout cadence drift";
+            detail = $"CPU frame work fits budget ({workMs:0.0} ms), but display scanout jitter is {frame.ScanoutJitterMs:0.0} ms ({deltaScanoutJudder} judder event(s), SyncInterval {frame.ActiveSyncInterval}).";
+            recommendation = "Enable GPU-Synced Pacing, turn off in-game V-Sync in VRR mode, launch through Cadence so swapchain flags attach, or try Fixed 120 Hz lock.";
+        }
+        else if (isTransientShaderSpike)
+        {
+            LastSampleWasShaderSpike = true;
+            verdict = StabilityVerdict.Stable;
+            headline = "Stable frame pacing";
+            detail = $"Transient shader/traversal spike filtered ({deltaHitches} hitch(es), median work {medianWorkMs:0.0} ms inside {budgetMs:0.0} ms budget).";
+            recommendation = "No tier change needed.";
+        }
+        else if (recentHitches <= 1 &&
+                 overrunRatio < 0.08 &&
+                 frame.JitterMs < jitterThresholdMs &&
+                 workWithinBudget)
+        {
+            verdict = StabilityVerdict.Stable;
+            headline = "Stable frame pacing";
+            detail = budgetMs > 0
+                ? $"Render work {workMs:0.0} ms fits cleanly inside the {budgetMs:0.0} ms target ({frame.HeadroomPercent:0}% headroom)."
+                : $"Uncapped work {workMs:0.0} ms with low jitter ({frame.JitterMs:0.0} ms MAD) and 1% low {frame.OnePercentLowFps:0.0} FPS.";
+            recommendation = "No changes needed.";
+        }
+        else if (system is not null &&
+                 (system.TargetPeakThreadCpuPercent >= 88.0 || system.SystemCpuPercent >= 90.0) &&
+                 (system.GpuUtilizationPercent is null || system.GpuUtilizationPercent < 92.0))
+        {
+            verdict = StabilityVerdict.CpuBound;
+            headline = "CPU thread bottleneck";
+            detail = $"Main game thread peaked at {system.TargetPeakThreadCpuPercent:0.0}% (system CPU {system.SystemCpuPercent:0.0}%) while missing frame deadlines.";
+            recommendedFps = ComputeSustainableTargetFps(targetFps, workMs);
+            recommendation = !activeOptimizations.HasFlag(StabilityOptimizationFlags.CpuAffinityOptimized) &&
+                             !activeOptimizations.HasFlag(StabilityOptimizationFlags.ProcessPriorityBoosted)
+                ? "Enable 'Optimize CPU scheduling' (P-core affinity + AboveNormal priority) or reduce CPU-heavy settings (crowds, physics, draw distance)."
+                : (recommendedFps.HasValue
+                    ? $"Try stepping target to {recommendedFps.Value} FPS or lowering CPU-heavy settings (geometry, physics, NPCs)."
+                    : "Lower CPU-heavy settings (physics, NPC density, draw distance).");
+        }
+        else if ((system?.GpuUtilizationPercent >= 92.0) ||
+                 (budgetMs > 0 && workMs > budgetMs * 0.96 && (system is null || system.TargetPeakThreadCpuPercent < 85.0)))
+        {
+            verdict = StabilityVerdict.GpuBound;
+            recommendedFps = ComputeSustainableTargetFps(targetFps, workMs);
+            headline = "GPU budget overrun";
+            string gpuText = system?.GpuUtilizationPercent.HasValue == true
+                ? $" (GPU 3D load {system.GpuUtilizationPercent.Value:0.0}%)"
+                : string.Empty;
+            detail = budgetMs > 0
+                ? $"Frame work ({workMs:0.0} ms) exceeds the {budgetMs:0.0} ms budget{gpuText} — {overrunRatio * 100.0:0}% overruns."
+                : $"GPU is saturated at {system?.GpuUtilizationPercent ?? 95:0.0}% with {workMs:0.0} ms average work.";
+            recommendation = recommendedFps.HasValue
+                ? $"Step down to {recommendedFps.Value} FPS (or enable Smart Auto-Tier / FSR-DLSS upscaling) for flat frame pacing."
+                : "Enable upscaling or lower GPU-heavy settings (volumetrics, shadows, reflection MSAA).";
+        }
+        else
+        {
+            verdict = StabilityVerdict.PacingJitter;
+            if (system?.IsPowerSaverPlanActive == true)
+            {
+                headline = "Power Saver throttling jitter";
+                detail = $"Windows Power Saver plan is active; frame-time jitter is {frame.JitterMs:0.0} ms with {recentHitches} hitch(es).";
+                recommendation = "Switch Windows Power Plan to Balanced or High Performance.";
+            }
+            else
+            {
+                headline = "Frame-pacing / engine jitter";
+                detail = $"Jitter {frame.JitterMs:0.0} ms (1% low {frame.OnePercentLowFps:0.0} FPS, {recentHitches} hitch(es)) despite average headroom.";
+                recommendation = "Try 'Max Smoothness (BusyWait)' pacing or disable overlapping overlays/background capture tools.";
+            }
+        }
+
+        _verdictCounts[verdict] = _verdictCounts.GetValueOrDefault(verdict) + 1;
+        _lastVerdict = verdict;
+
+        return new StabilityDiagnosis(
+            Verdict: verdict,
+            Headline: headline,
+            Detail: detail,
+            Recommendation: recommendation,
+            RecommendedTargetFps: recommendedFps,
+            CulpritProcessName: culprit,
+            ActiveOptimizations: activeOptimizations,
+            OnBudgetPercent: Math.Round(onBudgetPct, 1),
+            SessionHitchCount: _totalHitches,
+            LatestFrame: frame,
+            LatestSystem: system,
+            EvaluatedAtUtc: timestamp);
+    }
+
+    private double ComputeMedianWorkMs(double fallback)
+    {
+        if (_recentWorkMs.Count == 0)
+        {
+            return fallback;
+        }
+
+        double[] sorted = _recentWorkMs.ToArray();
+        Array.Sort(sorted);
+        int mid = sorted.Length / 2;
+        return (sorted.Length & 1) == 1
+            ? sorted[mid]
+            : (sorted[mid - 1] + sorted[mid]) * 0.5;
+    }
+
+    public SessionHealthSummary BuildSessionSummary(
+        string gameDisplayName,
+        string exeName,
+        NativeGraphicsApi api,
+        DateTimeOffset startedAtUtc,
+        DateTimeOffset endedAtUtc,
+        StabilityOptimizationFlags appliedOptimizations)
+    {
+        double onBudget = _totalFrames > 0
+            ? Math.Clamp((1.0 - ((double)_totalOverruns / _totalFrames)) * 100.0, 0.0, 100.0)
+            : 100.0;
+        double avgWork = _sampleCount > 0 ? _workTimeSumMs / _sampleCount : 0.0;
+        double avgOnePctLow = _sampleCount > 0 ? _onePctLowSumFps / _sampleCount : 0.0;
+
+        StabilityVerdict dominant = _lastVerdict;
+        if (_verdictCounts.Count > 0)
+        {
+            // Prefer dominant non-Stable bottleneck if it accounted for at least 25% of classified samples.
+            int totalClassified = _verdictCounts.Values.Sum();
+            KeyValuePair<StabilityVerdict, int>? topIssue = _verdictCounts
+                .Where(kv => kv.Key != StabilityVerdict.Stable && kv.Key != StabilityVerdict.Unknown)
+                .OrderByDescending(kv => kv.Value)
+                .Cast<KeyValuePair<StabilityVerdict, int>?>()
+                .FirstOrDefault();
+
+            dominant = topIssue.HasValue && topIssue.Value.Value * 4 >= totalClassified
+                ? topIssue.Value.Key
+                : _verdictCounts.OrderByDescending(kv => kv.Value).First().Key;
+        }
+
+        string summaryText = dominant switch
+        {
+            StabilityVerdict.Stable => $"Smooth session: {onBudget:0.0}% on-budget, {_totalHitches} hitch(es), avg work {avgWork:0.0} ms.",
+            StabilityVerdict.GpuBound => $"GPU-limited: {onBudget:0.0}% on-budget (avg work {avgWork:0.0} ms, 1% low {avgOnePctLow:0.0} FPS).",
+            StabilityVerdict.CpuBound => $"CPU thread bottleneck: {onBudget:0.0}% on-budget, {_totalHitches} hitch(es).",
+            StabilityVerdict.BackgroundInterference => $"Background CPU interference detected ({_totalHitches} hitch(es)).",
+            StabilityVerdict.MemoryOrPagingHitch => $"Memory/VRAM paging stalls detected ({_totalHitches} hitch(es)).",
+            StabilityVerdict.PacingJitter => $"Inconsistent frame pacing ({_totalHitches} hitch(es), {onBudget:0.0}% on-budget).",
+            _ => $"Session ended ({_totalHitches} hitch(es), avg work {avgWork:0.0} ms)."
+        };
+
+        string recommendation = dominant switch
+        {
+            StabilityVerdict.GpuBound when avgWork > 17.5 && avgWork <= 24.0 =>
+                "Consider 40 FPS (Balanced) or enabling Smart Auto-Tier for locked frame pacing.",
+            StabilityVerdict.GpuBound when avgWork > 24.0 =>
+                "Consider 30 FPS (Cinematic) or lowering GPU settings / enabling upscaling.",
+            StabilityVerdict.CpuBound =>
+                "Enable 'Optimize CPU scheduling' (P-core affinity + AboveNormal priority) or trim CPU settings.",
+            StabilityVerdict.BackgroundInterference =>
+                "Pause heavy background apps (AV scans, browsers, updaters) before launching.",
+            StabilityVerdict.MemoryOrPagingHitch =>
+                "Lower texture pool/VRAM load or close background apps before launching.",
+            StabilityVerdict.PacingJitter =>
+                "Try 'Max Smoothness (BusyWait)' pacing and verify Windows Power Plan is Balanced/High Performance.",
+            _ => "Current settings kept frame pacing healthy."
+        };
+
+        return new SessionHealthSummary(
+            GameDisplayName: gameDisplayName,
+            ExeName: exeName,
+            GraphicsApi: api,
+            StartedAtUtc: startedAtUtc,
+            EndedAtUtc: endedAtUtc,
+            OnBudgetPercent: Math.Round(onBudget, 1),
+            TotalHitches: _totalHitches,
+            AvgWorkTimeMs: Math.Round(avgWork, 2),
+            AvgOnePercentLowFps: Math.Round(avgOnePctLow, 1),
+            DominantVerdict: dominant,
+            SummaryText: summaryText,
+            RecommendationText: recommendation,
+            AppliedOptimizations: appliedOptimizations);
+    }
+
+    private static int? ComputeSustainableTargetFps(int currentTargetFps, double workMs)
+    {
+        if (workMs <= 0)
+        {
+            return null;
+        }
+
+        if ((currentTargetFps == 0 || currentTargetFps > 40) && workMs <= 24.0)
+        {
+            return 40;
+        }
+
+        if ((currentTargetFps == 0 || currentTargetFps > 30) && workMs <= 32.5)
+        {
+            return 30;
+        }
+
+        return null;
+    }
+}

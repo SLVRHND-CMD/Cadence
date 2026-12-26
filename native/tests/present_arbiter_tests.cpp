@@ -1,4 +1,4 @@
-#include "consolemode/present_arbiter.h"
+#include "cadence/present_arbiter.h"
 
 #include <atomic>
 #include <cstdint>
@@ -18,8 +18,8 @@ void Expect(bool cond, const char* msg) {
 }
 
 void TestInitialAndDirectOwnership() {
-    using consolemode::arbiter::PresentArbiter;
-    using consolemode::ipc::GraphicsApi;
+    using cadence::arbiter::PresentArbiter;
+    using cadence::ipc::GraphicsApi;
 
     PresentArbiter arbiter(2000);
     Expect(arbiter.ActiveApi() == GraphicsApi::Unknown, "Starts with Unknown active API");
@@ -32,8 +32,8 @@ void TestInitialAndDirectOwnership() {
 }
 
 void TestNestedDepthDoesNotMutateState() {
-    using consolemode::arbiter::PresentArbiter;
-    using consolemode::ipc::GraphicsApi;
+    using cadence::arbiter::PresentArbiter;
+    using cadence::ipc::GraphicsApi;
 
     PresentArbiter arbiter(2000);
     Expect(arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 1000, 0), "Initial DX11 allowed");
@@ -48,8 +48,8 @@ void TestNestedDepthDoesNotMutateState() {
 }
 
 void TestInteropWindowBoundariesAndRefresh() {
-    using consolemode::arbiter::PresentArbiter;
-    using consolemode::ipc::GraphicsApi;
+    using cadence::arbiter::PresentArbiter;
+    using cadence::ipc::GraphicsApi;
 
     PresentArbiter arbiter(2000);
 
@@ -72,8 +72,8 @@ void TestInteropWindowBoundariesAndRefresh() {
 }
 
 void TestZeroWindowAndNonMonotonicTimestampAndReset() {
-    using consolemode::arbiter::PresentArbiter;
-    using consolemode::ipc::GraphicsApi;
+    using cadence::arbiter::PresentArbiter;
+    using cadence::ipc::GraphicsApi;
 
     // 0ms window disables interop suppression
     {
@@ -103,8 +103,8 @@ void TestZeroWindowAndNonMonotonicTimestampAndReset() {
 }
 
 void TestConcurrentSafety() {
-    using consolemode::arbiter::PresentArbiter;
-    using consolemode::ipc::GraphicsApi;
+    using cadence::arbiter::PresentArbiter;
+    using cadence::ipc::GraphicsApi;
 
     PresentArbiter arbiter(100);
     std::atomic<bool> start{false};

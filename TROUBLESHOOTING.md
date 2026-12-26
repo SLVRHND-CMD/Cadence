@@ -18,7 +18,7 @@ Common fixes and diagnostic steps for **Cadence** *(formerly ConsoleMode Pro)*. 
    - Try switching the game between **Borderless Fullscreen** and **Exclusive Fullscreen** (some drivers and Vulkan swapchains behave differently on resize or Alt-Tab).
    - Temporarily close or disable conflicting overlays/hooks (e.g., **RTSS**, **MSI Afterburner**, **Special K**, or recording hooks) that may intercept the same swapchain.
 4. **Still hidden in a Vulkan game:**
-   - Keep `ConsoleModePro.Hook.x64.dll` and `ConsoleModePro.Drivers.x64.dll` in the exact same folder as `Cadence.exe`, and check `%AppData%\ConsoleModePro\logs\` for the latest session log.
+   - Keep `Cadence.Hook.x64.dll` and `Cadence.Drivers.x64.dll` in the exact same folder as `Cadence.exe`, and check `%AppData%\ConsoleModePro\logs\` for the latest session log.
 
 ---
 
@@ -28,7 +28,7 @@ Common fixes and diagnostic steps for **Cadence** *(formerly ConsoleMode Pro)*. 
    - Cadence injects a native graphics hook DLL and is designed **only for single-player / offline games without anti-cheat**. Do **not** use it with online multiplayer games protected by Vanguard, Easy Anti-Cheat, BattlEye, or Ricochet.
    - Even if no anti-cheat warning appears, some single-player games ship with always-on anti-cheat or aggressive integrity checks.
 2. **Check Antivirus / Windows Defender exclusions:**
-   - If your antivirus quarantined `ConsoleModePro.Hook.x64.dll` or `ConsoleModePro.Drivers.x64.dll`, restore it and verify all three release files sit together in the same folder. Add an exclusion for your Cadence folder only if you verified the release against `SHA256SUMS.txt`.
+   - If your antivirus quarantined `Cadence.Hook.x64.dll` or `Cadence.Drivers.x64.dll`, restore it and verify all three release files sit together in the same folder. Add an exclusion for your Cadence folder only if you verified the release against `SHA256SUMS.txt`.
 3. **Elevation (Run as Administrator):**
    - Normally you should **not** run Cadence as Administrator. Only right-click and choose **Run as administrator** if the target game itself runs elevated (otherwise Windows blocks attachment).
 4. **Launcher stubs & splash screens:**
