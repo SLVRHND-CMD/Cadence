@@ -20,15 +20,15 @@ public sealed class StartupService : IStartupService
 
     internal static string BuildStartupCommand(string processPath) => $"\"{processPath}\" {TrayArgument}";
 
-    internal static bool MatchesProcessPath(string? registryValue, string? currentProcessPath)
+    internal static bool TryExtractRegisteredExePath(string? registryValue, out string registeredExe)
     {
-        if (string.IsNullOrWhiteSpace(registryValue) || string.IsNullOrWhiteSpace(currentProcessPath))
+        registeredExe = string.Empty;
+        if (string.IsNullOrWhiteSpace(registryValue))
         {
             return false;
         }
 
         string trimmed = registryValue.Trim();
-        string registeredExe;
         if (trimmed.StartsWith('"'))
         {
             int closingQuote = trimmed.IndexOf('"', 1);
@@ -38,11 +38,20 @@ public sealed class StartupService : IStartupService
             }
 
             registeredExe = trimmed[1..closingQuote];
+            return !string.IsNullOrWhiteSpace(registeredExe);
         }
-        else
+
+        int firstSpace = trimmed.IndexOf(' ');
+        registeredExe = firstSpace > 0 ? trimmed[..firstSpace] : trimmed;
+        return !string.IsNullOrWhiteSpace(registeredExe);
+    }
+
+    internal static bool MatchesProcessPath(string? registryValue, string? currentProcessPath)
+    {
+        if (string.IsNullOrWhiteSpace(currentProcessPath) ||
+            !TryExtractRegisteredExePath(registryValue, out string registeredExe))
         {
-            int firstSpace = trimmed.IndexOf(' ');
-            registeredExe = firstSpace > 0 ? trimmed[..firstSpace] : trimmed;
+            return false;
         }
 
         try
@@ -56,6 +65,36 @@ public sealed class StartupService : IStartupService
         {
             return string.Equals(registeredExe, currentProcessPath.Trim(), StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    internal static bool ShouldRefreshStartupEntry(
+        string? registryValue,
+        bool isLegacyValueName,
+        string? currentProcessPath,
+        Func<string, bool> fileExists)
+    {
+        if (string.IsNullOrWhiteSpace(currentProcessPath) ||
+            !TryExtractRegisteredExePath(registryValue, out string registeredExe))
+        {
+            return false;
+        }
+
+        if (MatchesProcessPath(registryValue, currentProcessPath))
+        {
+            return isLegacyValueName;
+        }
+
+        string registeredFileName = Path.GetFileName(registeredExe);
+        bool isKnownAppExe =
+            string.Equals(registeredFileName, "Cadence.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(registeredFileName, "ConsoleModePro.exe", StringComparison.OrdinalIgnoreCase);
+
+        if (!isKnownAppExe)
+        {
+            return false;
+        }
+
+        return !fileExists(registeredExe);
     }
 
     public bool IsStartWithWindowsEnabled()
@@ -81,6 +120,38 @@ public sealed class StartupService : IStartupService
         catch (Exception ex)
         {
             _logger.Error("Startup", "Failed to read Windows startup registry entry.", ex);
+            return false;
+        }
+    }
+
+    public bool RefreshStartupPathIfNeeded()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+            if (key is null)
+            {
+                return false;
+            }
+
+            bool isLegacy = false;
+            string? value = key.GetValue(AppValueName) as string;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                value = key.GetValue(LegacyAppValueName) as string;
+                isLegacy = !string.IsNullOrWhiteSpace(value);
+            }
+
+            if (ShouldRefreshStartupEntry(value, isLegacy, Environment.ProcessPath, File.Exists))
+            {
+                return SetStartWithWindows(true);
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Startup", $"Failed to inspect Windows startup registry entry for migration: {ex.Message}");
             return false;
         }
     }

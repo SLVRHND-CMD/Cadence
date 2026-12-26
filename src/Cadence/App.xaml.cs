@@ -20,13 +20,18 @@ namespace Cadence;
 public partial class App : Application
 {
     private const string SingleInstanceMutexName = @"Local\Cadence_SingleInstance_Mutex";
+    private const string LegacySingleInstanceMutexName = @"Local\ConsoleModePro_SingleInstance_Mutex";
     private const string ShowWindowEventName = @"Local\Cadence_ShowWindow_Event";
+    private const string LegacyShowWindowEventName = @"Local\ConsoleModePro_ShowWindow_Event";
 
     private Mutex? _singleInstanceMutex;
+    private Mutex? _legacySingleInstanceMutex;
     private EventWaitHandle? _showWindowEvent;
+    private EventWaitHandle? _legacyShowWindowEvent;
     private CancellationTokenSource? _shutdownCts;
     private Task? _showWindowListenerTask;
     private bool _ownsMutex;
+    private bool _ownsLegacyMutex;
     private bool _isShuttingDown;
 
     private IAppLogger _logger = NullAppLogger.Instance;
@@ -50,8 +55,25 @@ public partial class App : Application
 
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
         _ownsMutex = createdNew;
-        if (!createdNew)
+        _legacySingleInstanceMutex = new Mutex(initiallyOwned: true, LegacySingleInstanceMutexName, out bool createdLegacyNew);
+        _ownsLegacyMutex = createdLegacyNew;
+        if (!createdNew || !createdLegacyNew)
         {
+            if (_ownsMutex)
+            {
+                _singleInstanceMutex.ReleaseMutex();
+                _ownsMutex = false;
+            }
+            if (_ownsLegacyMutex)
+            {
+                _legacySingleInstanceMutex.ReleaseMutex();
+                _ownsLegacyMutex = false;
+            }
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+            _legacySingleInstanceMutex.Dispose();
+            _legacySingleInstanceMutex = null;
+
             if (!TrySignalExistingInstance())
             {
                 MessageBox.Show(
@@ -74,8 +96,9 @@ public partial class App : Application
         SystemEvents.SessionEnding += OnSystemSessionEnding;
 
         _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
+        _legacyShowWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, LegacyShowWindowEventName);
         _shutdownCts = new CancellationTokenSource();
-        _showWindowListenerTask = Task.Run(() => ListenForShowWindowSignal(_showWindowEvent, _shutdownCts.Token));
+        _showWindowListenerTask = Task.Run(() => ListenForShowWindowSignal(_showWindowEvent, _legacyShowWindowEvent, _shutdownCts.Token));
 
         _configStore = new ConfigStore(_logger);
         IDisplayService displayService = new DisplayService(_logger);
@@ -84,10 +107,7 @@ public partial class App : Application
         IStartupService startupService = new StartupService(_logger);
         try
         {
-            if (startupService.IsStartWithWindowsEnabled())
-            {
-                startupService.SetStartWithWindows(true);
-            }
+            startupService.RefreshStartupPathIfNeeded();
         }
         catch (Exception ex)
         {
@@ -162,24 +182,32 @@ public partial class App : Application
 
     private static bool TrySignalExistingInstance()
     {
-        try
+        foreach (string eventName in (string[])[ShowWindowEventName, LegacyShowWindowEventName])
         {
-            using var existingEvent = EventWaitHandle.OpenExisting(ShowWindowEventName);
-            return existingEvent.Set();
+            try
+            {
+                using var existingEvent = EventWaitHandle.OpenExisting(eventName);
+                if (existingEvent.Set())
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Event does not exist or cannot be opened; try fallback.
+            }
         }
-        catch
-        {
-            return false;
-        }
+
+        return false;
     }
 
-    private void ListenForShowWindowSignal(EventWaitHandle showEvent, CancellationToken token)
+    private void ListenForShowWindowSignal(EventWaitHandle showEvent, EventWaitHandle legacyShowEvent, CancellationToken token)
     {
-        WaitHandle[] handles = [showEvent, token.WaitHandle];
+        WaitHandle[] handles = [showEvent, legacyShowEvent, token.WaitHandle];
         while (!token.IsCancellationRequested)
         {
             int signaledIndex = WaitHandle.WaitAny(handles);
-            if (signaledIndex == 0 && !token.IsCancellationRequested)
+            if ((signaledIndex == 0 || signaledIndex == 1) && !token.IsCancellationRequested)
             {
                 SafeBeginInvoke(ShowMainWindow);
             }
@@ -278,6 +306,7 @@ public partial class App : Application
         SystemEvents.SessionEnding -= OnSystemSessionEnding;
         _shutdownCts?.Cancel();
         _showWindowEvent?.Set();
+        _legacyShowWindowEvent?.Set();
         _mainWindow?.CleanupResources();
 
         if (_orchestrator is not null)
@@ -295,14 +324,20 @@ public partial class App : Application
         _upscalerDownloader?.Dispose();
         _trayManager?.Dispose();
         _showWindowEvent?.Dispose();
+        _legacyShowWindowEvent?.Dispose();
         _shutdownCts?.Dispose();
 
         if (_ownsMutex)
         {
             _singleInstanceMutex?.ReleaseMutex();
         }
+        if (_ownsLegacyMutex)
+        {
+            _legacySingleInstanceMutex?.ReleaseMutex();
+        }
 
         _singleInstanceMutex?.Dispose();
+        _legacySingleInstanceMutex?.Dispose();
         base.OnExit(e);
     }
 
