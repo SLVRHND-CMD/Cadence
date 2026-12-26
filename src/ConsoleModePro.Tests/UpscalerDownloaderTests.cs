@@ -849,9 +849,13 @@ public sealed class UpscalerDownloaderTests : IDisposable
             Symbolic Link = C:\Windows\System32\kernel32.dll
             """;
         Assert.False(UpscalerDownloader.ValidateSevenZipListing(symlink7z, isTar: false, maxEntries: 10, maxTotalBytes: 8192, out _));
+        string symlink7zCrlf = symlink7z.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal);
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(symlink7zCrlf, isTar: false, maxEntries: 10, maxTotalBytes: 8192, out _));
 
         // 7z size bomb & entry-count bomb
         Assert.False(UpscalerDownloader.ValidateSevenZipListing(valid7z, isTar: false, maxEntries: 10, maxTotalBytes: 2500, out _));
+        string valid7zCrlf = valid7z.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal);
+        Assert.False(UpscalerDownloader.ValidateSevenZipListing(valid7zCrlf, isTar: false, maxEntries: 10, maxTotalBytes: 2500, out _));
         Assert.False(UpscalerDownloader.ValidateSevenZipListing(valid7z, isTar: false, maxEntries: 1, maxTotalBytes: 8192, out _));
 
         // Valid tar -tvf listing

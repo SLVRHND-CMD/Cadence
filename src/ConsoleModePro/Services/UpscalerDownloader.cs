@@ -1347,7 +1347,10 @@ public sealed class UpscalerDownloader : IUpscalerDownloader, IDisposable
 
         int entryCount = 0;
         long totalBytes = 0;
-        string[] lines = listingOutput.Split(['\r', '\n'], StringSplitOptions.None);
+        string[] lines = listingOutput
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Split('\n', StringSplitOptions.None);
 
         if (isTar)
         {

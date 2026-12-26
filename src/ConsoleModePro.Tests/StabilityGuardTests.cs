@@ -819,17 +819,20 @@ public sealed class StabilityGuardTests
         display.QueriedDevices.Clear();
 
         DateTimeOffset t = new(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
-        guard.ProcessTick(new NativeEngineStatus(
-            true,
-            "hook.dll",
-            true,
-            7777,
-            NativeGraphicsApi.DirectX12,
-            45.0,
-            22.2,
-            true,
-            StabilityTelemetry: new FrameStabilitySnapshot(120, 20.0, 20.0, 24.0, 40.0, 2, 10, 0.0, 1.5)),
-            t);
+        for (int i = 0; i < 3; i++)
+        {
+            guard.ProcessTick(new NativeEngineStatus(
+                true,
+                "hook.dll",
+                true,
+                7777,
+                NativeGraphicsApi.DirectX12,
+                45.0,
+                22.2,
+                true,
+                StabilityTelemetry: new FrameStabilitySnapshot((ulong)((i + 1) * 60), 20.0, 20.0, 24.0, 40.0, (uint)((i + 1) * 2), (uint)((i + 1) * 10), 0.0, 1.5)),
+                t.AddSeconds(i));
+        }
 
         Assert.Equal(primaryBefore, display.PrimaryQueries);
         Assert.Contains(@"\\.\DISPLAY2", display.QueriedDevices);
