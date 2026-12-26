@@ -182,6 +182,7 @@ if(BUILD_TESTING)
         present_arbiter_tests
         dx12_queue_registry_tests
         ipc_client_tests
+        hook_init_policy_tests
     )
         add_executable(${test_name}
             native/tests/${test_name}.cpp
