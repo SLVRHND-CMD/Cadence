@@ -55,14 +55,18 @@ On a console, games lock smoothly to **30, 40, or 60 FPS** without jitter or mic
 
 You don't need to install any coding tools, run an installer, or configure extra frame-limiter apps:
 
-1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.6.2-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download.
+1. **Download:** Go to [**GitHub Releases (Latest)**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) and grab the latest **`Cadence-vX.Y.Z-win-x64.zip`** *(for example, `Cadence-v1.7.0-win-x64.zip`)* — see what's new in [CHANGELOG.md](./CHANGELOG.md), and optionally download `SHA256SUMS.txt` to verify the download:
+   ```powershell
+   Get-FileHash .\Cadence-v1.7.0-win-x64.zip -Algorithm SHA256
+   ```
+   Compare the lowercase hash against the matching line in `SHA256SUMS.txt`.
 2. **Unzip:** Extract the `.zip` into any folder on your PC and keep these three files together in the same folder:
    - `Cadence.exe`
    - `Cadence.Hook.x64.dll`
    - `Cadence.Drivers.x64.dll`
 3. **Play:** Open `Cadence.exe`, click **+ Add Game** (it automatically discovers installed games across **Steam, Epic Games, GOG Galaxy, Xbox / PC Game Pass, and Playnite**!), pick **60**, **40**, **30**, or **Custom FPS**, and hit **▶ Launch Game** (or **Apply Now** if the game is already running).
 
-*Upgrading from ConsoleMode Pro v1.1.0 or earlier? Just run `Cadence.exe` — all your saved game profiles, settings, and downloaded OptiScaler / FSR 4 files carry over automatically from `%AppData%\ConsoleModePro`, and future updates install right inside the app!*
+> **Upgrading from v1.6.2 or earlier?** Because `v1.7.0` finishes renaming the companion native DLLs from `ConsoleModePro.*.x64.dll` to `Cadence.*.x64.dll`, please download and extract `Cadence-v1.7.0-win-x64.zip` **manually once**. Your saved game profiles, settings, recovery state, and downloaded OptiScaler / FSR 4 / DLSS files in `%AppData%\ConsoleModePro` (and existing `.cmpro.orig` backups in game folders) carry over automatically. After updating to `v1.7.0`, future in-app updates work normally again.
 
 *Want early test builds before a release? Check the latest green run in [**GitHub Actions CI**](https://github.com/SLVRHND-CMD/Cadence/actions) and download the **`Cadence-win-x64`** artifact.*
 

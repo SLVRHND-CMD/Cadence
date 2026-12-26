@@ -2,6 +2,21 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [v1.7.0] - 2026-12-26
+
+*(Consolidation Release: Hardening, Modular Architecture, Cadence Rename & Migration Safety — [Full release notes](./docs/release-notes/v1.7.0.md))*
+
+> **One-Time Manual Upgrade Notice (from v1.6.2 or earlier):** Because `v1.7.0` renames the companion native DLLs from `ConsoleModePro.*.x64.dll` to `Cadence.*.x64.dll`, please download and extract `Cadence-v1.7.0-win-x64.zip` manually once. Your settings, profiles, recovery state, downloaded upscalers in `%AppData%\ConsoleModePro`, and game-folder `.cmpro.orig` backups are preserved automatically. Subsequent in-app updates work normally again.
+
+### Reliability, Hardening & Codebase Consolidation
+- **Native Hook, IPC & Security Hardening:** Consolidated audit hardening across DX12/Vulkan hook safety, seqlock IPC consistency, process-identity validation, filesystem/symlink boundary guards, recovery/concurrency reliability, and UI accessibility.
+- **Safe Native Attach & Init Failure Handling:** Updated `Cadence.Hook.x64.dll` (`DllMain`) to create its shutdown event before pinning, handle `CreateEventW`, module-pin, and `CreateThread` failures safely under Windows Loader Lock rules (leaving a failed post-pin attach inert), preserve terminal failure states across detach, and leave the IPC heartbeat cleared on runtime init failure so an uninitialized hook is never reported as ready.
+- **Cadence Codebase & DLL Rename:** Renamed the solution, C# projects/namespaces, and native DLLs to `Cadence.sln`, `Cadence`, `Cadence.Tests`, `Cadence.Hook.x64.dll`, and `Cadence.Drivers.x64.dll` (and split large service/UI classes into focused modules).
+- **Migration Safety:** Preserved `%AppData%\ConsoleModePro` and `.consolemode-upscaler-manifest.json` / `.cmpro.orig` backups; added cross-version single-instance mutex/event handling, legacy `ConsoleModePro` Run-key migration & stale versioned-folder Startup path refresh, legacy `consolemode-*.log` retention cleanup, and stale legacy DLL cleanup in the updater.
+- **Unified Version Metadata:** Consolidated application version, diagnostic report version, and HTTP `User-Agent` strings behind `AppVersionInfo` so metadata stays aligned with `v1.7.0`.
+
+---
+
 ## [v1.6.2] - 2026-12-25
 
 *(Upscaler Downloads, Overlay Input Isolation, Auto-Updater Rename, DX12 Hardening & Simple UI Mode — [Full release notes](./docs/release-notes/v1.6.2.md))*

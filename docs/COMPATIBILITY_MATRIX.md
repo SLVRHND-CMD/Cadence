@@ -13,7 +13,7 @@ Copy this block for each test rig:
 | Field | Value |
 | :--- | :--- |
 | **Date** | `YYYY-MM-DD` |
-| **Cadence Version / Commit** | `v1.6.0` / `<commit>` |
+| **Cadence Version / Commit** | `v1.7.0` / `<commit>` |
 | **Windows Version / Build** | e.g., Windows 11 24H2 (`26100.xxxx`) |
 | **CPU** | e.g., Ryzen 7 7800X3D / Core i7-13700K |
 | **GPU & Driver Version** | e.g., RX 7800 XT (Adrenalin xx.x.x) / RTX 4070 (Game Ready xxx.xx) |
@@ -27,8 +27,8 @@ Copy this block for each test rig:
 
 | Area | Automated CI Coverage | Physical Hardware Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **Native C++20 Core (`frame_pacer`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`)** | 5 deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
-| **.NET 10 Control Center, Diagnostics, Upscaler & Portability** | Mocked xUnit suite (`ConsoleModePro.Tests`) | N/A (mocked hardware) | Privacy, DLSS preview, rollback & schema validation covered |
+| **Native C++20 Core (`frame_pacer`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`, `hook_init_policy`)** | Deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
+| **.NET 10 Control Center, Diagnostics, Upscaler & Portability** | Mocked xUnit suite (`Cadence.Tests`) | N/A (mocked hardware) | Privacy, DLSS preview, rollback & schema validation covered |
 | **AMD Radeon (ADLX / FreeSync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Adrenalin driver, display & VRR range below |
 | **NVIDIA GeForce (NVAPI / G-Sync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Game Ready driver, display & VRR range below |
 | **Intel Graphics (Fixed-Hz Fallback)** | Safe no-op fallback verified | **Not Yet Validated** | Intel IGCL hardware VRR is **not implemented** |

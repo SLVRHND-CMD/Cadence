@@ -6,8 +6,8 @@ Security fixes are released on the latest minor/patch version of **Cadence**.
 
 | Version | Supported |
 | ------- | --------- |
-| 1.6.x   | Yes       |
-| < 1.6.0 | No        |
+| 1.7.x   | Yes       |
+| < 1.7.0 | No        |
 
 ## Reporting a Vulnerability
 

@@ -93,8 +93,8 @@ public partial class App : Application
         _showWindowListenerTask = Task.Run(() => ListenForShowWindowSignal(_showWindowEvent, _legacyShowWindowEvent, _shutdownCts.Token));
 
         _logger = new AppLogger();
-        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.2";
-        _logger.Info("App", $"Cadence v{version} starting on {Environment.OSVersion}. Log file: '{_logger.CurrentLogFilePath}'.");
+        string version = AppVersionInfo.DisplayVersion;
+        _logger.Info("App", $"Cadence {version} starting on {Environment.OSVersion}. Log file: '{_logger.CurrentLogFilePath}'.");
 
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;

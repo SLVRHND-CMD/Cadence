@@ -138,7 +138,7 @@ public sealed partial class UpscalerDownloader : IUpscalerDownloader, IDisposabl
         using HttpResponseMessage resp = await SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
-            "Cadence/1.6.2",
+            AppVersionInfo.HttpUserAgent,
             acceptJson,
             HttpCompletionOption.ResponseContentRead,
             ct).ConfigureAwait(false);
@@ -164,7 +164,7 @@ public sealed partial class UpscalerDownloader : IUpscalerDownloader, IDisposabl
         using HttpResponseMessage resp = await SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
-            "Cadence/1.6.2",
+            AppVersionInfo.HttpUserAgent,
             acceptJson: false,
             HttpCompletionOption.ResponseHeadersRead,
             ct).ConfigureAwait(false);
