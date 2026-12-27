@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Configure Native Hook (CMake x64)
-        run: cmake -B build-native -A x64
+        run: cmake -B build-native -A x64 -DCADENCE_BUILD_RRI_SANDBOX=ON
 
       - name: Build Native Hook (Release x64)
         run: cmake --build build-native --config Release

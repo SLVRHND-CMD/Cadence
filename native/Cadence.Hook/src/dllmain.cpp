@@ -1,4 +1,5 @@
 #include "cadence/hook_init_policy.h"
+#include "d3d11_rri_hook.h"
 #include "dxgi_hook.h"
 #include "hook_runtime.h"
 #include "opengl_hook.h"
@@ -11,6 +12,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
+#include <string>
 
 namespace {
 
@@ -115,6 +118,35 @@ extern "C" __declspec(dllexport) uint32_t __cdecl cadence_hook_get_init_phase() 
 
 extern "C" __declspec(dllexport) uint32_t __cdecl cadence_hook_get_attach_failure_reason() {
     return g_attach_failure_reason.load(std::memory_order_acquire);
+}
+
+extern "C" __declspec(dllexport) uint32_t __cdecl cadence_hook_export_rri_inventory_json(
+    char* buffer,
+    uint32_t buffer_size) {
+    std::string json;
+    if (!cadence::d3d11_rri::ExportInventoryJson(json) || json.empty()) {
+        if (buffer != nullptr && buffer_size > 0u) {
+            buffer[0] = '\0';
+        }
+        return 0u;
+    }
+    const size_t len = json.size();
+    if (len > UINT32_MAX - 1u) {
+        if (buffer != nullptr && buffer_size > 0u) {
+            buffer[0] = '\0';
+        }
+        return 0u;
+    }
+    if (buffer != nullptr && buffer_size > 0u) {
+        const size_t copy_len = (len < static_cast<size_t>(buffer_size - 1u))
+            ? len
+            : static_cast<size_t>(buffer_size - 1u);
+        if (copy_len > 0u) {
+            std::memcpy(buffer, json.data(), copy_len);
+        }
+        buffer[copy_len] = '\0';
+    }
+    return static_cast<uint32_t>(len);
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID /*lpvReserved*/) {

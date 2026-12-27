@@ -48,7 +48,7 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 
 ### Milestone 6 & 7 — Hotkey Presets, Portability, Hardening & Native Test Expansion (`v1.5.0` – `v1.7.0`, *Implemented; hardware matrix in progress*)
 - Configurable `OverlayKeyboardHotkey` (`AltC`, `AltEnd`, `AltF8`), validated **Profile Import / Export** (`ProfilePortabilityService`), session report privacy redaction (`RedactBackgroundProcessInReports`), and enriched diagnostic attach states.
-- Renamed projects, namespaces, and native DLLs to `Cadence` (`v1.7.0`), hardened `DllMain` attach/init failure handling (`hook_init_policy_tests`), and expanded C++20 CTest coverage to **6 deterministic targets**.
+- Renamed projects, namespaces, and native DLLs to `Cadence` (`v1.7.0`), hardened `DllMain` attach/init failure handling (`hook_init_policy_tests`), and expanded C++20 CTest coverage to **6 deterministic targets** *(expanded to **8 deterministic targets** in Phase B below)*.
 - *(The built-in NVIDIA DLSS swapper and upscaler preview/verify tooling from v1.5.0–v1.6.0 were retired in the Pre-Expansion Core Simplification below.)*
 - Physical AMD/NVIDIA/Intel-fallback and DX11/DX12/Vulkan/OpenGL validation rows remain tracked as **Not Yet Validated** in `docs/COMPATIBILITY_MATRIX.md` until dated hardware logs are recorded.
 
@@ -61,14 +61,18 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 
 ### Phase B Foundations *(Implemented — CI/Unit-Tested; Hardware Validation Pending)*
 - **M1 PR 1–2 (Stability Guard 2.0 Managed Core — PR #31):** Added `InstrumentationStatus`, `MeasurementFreshness`, `MetricMeasurement`, `FrameInstrumentationReport`, strict `GpuExecutionTime` vs. `GpuWaitTime` separation, stale system-telemetry gating (`StaleSystemSampleThreshold = 5 s`), `DiagnosisConfidence`, structured `DiagnosisEvidence`, `StabilityDiagnosisDetails`, and redaction-safe Text/Markdown/HTML report explainability (`StabilityGuardTests`).
-- **M2 PR 1–3 (Read-Only Render Resource Inspector — D3D11 Prototype — PR #32, #33, #34):** Added pre-code spike gate (`docs/research/RENDER_RESOURCE_INSPECTOR_SPIKE.md`), platform-independent C++20 `cadence::rri` core (`rri_{model,ring_buffer,graph,classifier}` + 7th CTest target `rri_graph_tests`), optional Windows `tools/RriSandboxD3D11/` (`-DCADENCE_BUILD_RRI_SANDBOX=ON`, OFF by default), and strictly opt-in read-only `d3d11_rri_hook.{h,cpp}` gated by `FlagEnableResourceInspector = 1u << 9` (zero hooks when off).
-- **M3 PR 1 (Game Integration Registry & Transactional Rollback — PR #35):** Added `IGameIntegrationAdapter`, conservative `IntegrationMatcher` (blocks protected executables and rejects generic shipping exe names without identity evidence or user confirmation), `ConfigBoundaryValidator` (path containment, reparse-point rejection, SHA-256 external edit conflict detection, atomic write), `NoOpGameIntegrationAdapter`, `GameIntegrationRegistry`, and `GameSettingsTransactionCoordinator` (`GameIntegrationTests`).
+- **M1 PR 3–4 (Opt-In GPU Execution Timestamps — PR #39, #43):** Completed `gpu_timestamp_evaluator.h`, 8th deterministic CTest target `gpu_timestamp_tests`, additive `FlagEnableGpuTimestamps = 1u << 10`, IPC telemetry fields (`gpu_exec_time_us`, `gpu_exec_status`), non-blocking 3-slot D3D11 disjoint+timestamp query ring and D3D12 timestamp query heap ring, honest `Unsupported` status for Vulkan/OpenGL (never fabricating `0 ms`), plus opt-in per-profile `EnableGpuExecutionTimestamps` UI/orchestrator toggle and truthful `GPU Exec:` status readout.
+- **M2 PR 1–3 (Read-Only Render Resource Inspector — D3D11 Prototype — PR #32, #33, #34):** Added pre-code spike gate (`docs/research/RENDER_RESOURCE_INSPECTOR_SPIKE.md`), platform-independent C++20 `cadence::rri` core (`rri_{model,ring_buffer,graph,classifier}` + 7th CTest target `rri_graph_tests`), optional Windows `tools/RriSandboxD3D11/` (`-DCADENCE_BUILD_RRI_SANDBOX=ON`, OFF by default; compiled in Windows CI with `--debug`, `--export-rri`, `F9` export, and `WM_SIZE` resize handling), and strictly opt-in read-only `d3d11_rri_hook.{h,cpp}` gated by `FlagEnableResourceInspector = 1u << 9` (zero hooks when off), plus exported `cadence_hook_export_rri_inventory_json` validation seam and per-profile `EnableResourceInspector` UI/orchestrator toggle.
+- **M3 PR 1–2 (Game Integration Registry, Recovery Persistence & Transactional Rollback — PR #35 + reconciled PR #36):** Added `IGameIntegrationAdapter`, conservative `IntegrationMatcher` (blocks protected executables, rejects generic shipping exe names without identity evidence or user confirmation, and sanitizes `ConfirmedIntegrationAdapterId`), `ConfigBoundaryValidator` (path containment, reparse-point rejection, SHA-256 external edit conflict detection, atomic write), `NoOpGameIntegrationAdapter`, `GameIntegrationRegistry`, `ISettingsRecoveryStore` / `JsonSettingsRecoveryStore` (`integration-recovery.json`), and `GameSettingsTransactionCoordinator` with active-snapshot persistence, `VerifyAsync` exception rollback, and conflict/failure recovery warning persistence (`GameIntegrationTests`).
 - **M4 PR 1 (Adaptive Resolution Governor & Arbitration — PR #37):** Added `AdaptiveResolutionGovernor` (conservative hysteresis, valid GPU execution gating, ineffective-step halt, rate cap, manual override pause) and `AdaptiveOptimizationArbitrator` (`AdaptiveResolutionGovernorTests`).
+- **M5 PR 1–2 (Console Motion Profiles & Capability-Aware UX — PR #40, #42):** Added `ConsoleMotionProfileModels.cs`, capability-aware preview/status contract (`ConsoleMotionProfileService`), canonical opt-in `GameProfile` fields (`EnableAdaptiveQuality`, `ConsoleMotionPreset`, `MotionBlurPreference`, `AdaptiveMinScalePercent`, `AdaptiveMaxScalePercent`), and Simple/Advanced WPF UI wiring (`MainWindow.xaml` / `MainWindow.ProfilesAndSettings.cs`, `ConsoleMotionProfileTests`).
+
+> **Framework vs. Real Game Adapter Status:** M3–M5 currently ship the complete integration, recovery, governor, and capability-driven UI **frameworks** with `NoOpGameIntegrationAdapter` only. **No real game-engine adapter is implemented yet**, and **physical Windows hardware validation remains pending** (see `docs/HARDWARE_VALIDATION_GUIDE.md` and `docs/COMPATIBILITY_MATRIX.md`).
 
 ### Future / Planned *(Not Yet Implemented)*
-- **M1 PR 3:** Opt-in native DX11/DX12 GPU execution timestamp queries (disjoint-safe, bounded overhead, off-switch).
-- **M2 PR 4+:** Hardware RenderDoc validation of D3D11 RRI on `tools/RriSandboxD3D11`, D3D12 RRI (descriptor heap + command-list recorders, PIX-validated), and Khronos Vulkan Loader Layer (`VK_LAYER_CADENCE_rri`).
-- **M4 PR 2+ & M5:** First real Unreal Engine DRS adapter (self-built UE test project → one confirmed title) and capability-driven **Console Motion Profiles** + Simple/Advanced UI wiring.
+- **Phase B Physical Hardware Validation *(Pending)*:** Execute `docs/HARDWARE_VALIDATION_GUIDE.md` and `docs/COMPATIBILITY_MATRIX.md` on physical Windows x64 hardware (D3D11 RRI vs. RenderDoc, D3D11/D3D12 GPU timestamp accuracy & overhead, Vulkan/OpenGL `Unsupported` check, M5 desktop UI check) and record dated evidence before claiming any hardware pass.
+- **Next Milestone — M4 PR 2+ (First Controlled Unreal Engine DRS Integration):** Build/verify against a self-authored Unreal Engine test project first, then **one** confirmed UE title exposing documented dynamic resolution / screen percentage, wired onto the existing M3–M5 framework.
+- **M2 PR 4+:** D3D12 RRI (descriptor heap + command-list recorders, PIX-validated) and Khronos Vulkan Loader Layer (`VK_LAYER_CADENCE_rri`).
 - **Deferred:** **Intel IGCL** hardware VRR control, **ETW (Event Tracing for Windows)** zero-delay process interception before first swapchain creation, and OpenGL RRI.
 
 ---
@@ -82,6 +86,7 @@ Cadence/
 ├── TROUBLESHOOTING.md                   # User-facing troubleshooting & legacy recovery guide
 ├── docs/
 │   ├── COMPATIBILITY_MATRIX.md          # Automated CI vs. physical hardware validation matrix & log
+│   ├── HARDWARE_VALIDATION_GUIDE.md     # Repeatable Windows x64 Phase B validation runbook
 │   ├── media/                           # README visual mockups & architecture diagram
 │   ├── research/                        # Pre-expansion audit & RENDER_RESOURCE_INSPECTOR_SPIKE.md
 │   └── release-notes/                   # Historical GitHub release notes (v1.1.0 – v1.7.0)
@@ -104,7 +109,7 @@ Cadence/
 │   │       ├── vulkan_hook.h/.cpp       # Vulkan vkQueuePresentKHR hooks
 │   │       ├── opengl_hook.h/.cpp       # OpenGL wglSwapBuffers hooks
 │   │       ├── overlay_renderer.cpp     # Dear ImGui HUD & Quick Access Menu
-│   │       └── dllmain.cpp              # Hook bootstrap, module pinning, timer resolution
+│   │       └── dllmain.cpp              # Hook bootstrap, module pinning, timer resolution, diagnostic exports
 │   ├── Cadence.Drivers/                 # Native NVAPI (G-Sync) & ADLX (FreeSync) VRR driver DLL
 │   └── tests/                           # 8 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy, rri_graph, gpu_timestamp)
 ├── src/
@@ -112,8 +117,8 @@ Cadence/
 │   │   ├── Assets/                      # Cadence.png & Cadence.ico
 │   │   ├── Models/                      # AppConfig, GameProfile, CouchPcModels, StabilityModels, GameIntegrationModels, ConsoleMotionProfileModels
 │   │   ├── Services/
-│   │   │   ├── Interfaces/              # IDisplayService, INativeEngineService, IProcessWatcher, IVrrProvider, IConfigStore, IGameIntegrationAdapter
-│   │   │   ├── GameIntegrations/        # Registry, conservative matcher, boundary validator, No-Op adapter, transaction coordinator
+│   │   │   ├── Interfaces/              # IDisplayService, INativeEngineService, IProcessWatcher, IVrrProvider, IConfigStore, IGameIntegrationAdapter, ISettingsRecoveryStore
+│   │   │   ├── GameIntegrations/        # Registry, conservative matcher, boundary validator, No-Op adapter, JsonSettingsRecoveryStore, transaction coordinator
 │   │   │   ├── AdaptiveQuality/         # AdaptiveResolutionGovernor, AdaptiveOptimizationArbitrator & ConsoleMotionProfileService
 │   │   │   ├── NativeIpcProtocol.cs     # StructLayout-matched C# mirror of ipc_protocol.h
 │   │   │   ├── NativeEngineService.cs   # Shared-memory host + x64 DLL injector + telemetry reader

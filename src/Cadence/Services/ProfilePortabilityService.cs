@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cadence.Models;
+using Cadence.Services.GameIntegrations;
 
 namespace Cadence.Services;
 
@@ -152,12 +153,14 @@ public static class ProfilePortabilityService
             ? Path.GetFileNameWithoutExtension(normalizedExe)
             : raw.DisplayName.Trim();
 
-        // Never trust local filesystem paths, machine-specific device IDs, or auto-injection triggers from imported files.
+        // Never trust local filesystem paths, machine-specific device IDs, or auto-injection/instrumentation/config-write triggers from imported files.
         clean.ExePath = string.Empty;
         clean.TargetDisplayDeviceName = string.Empty;
         clean.TargetAudioDeviceId = string.Empty;
         clean.AutoApply = false;
         clean.EnableAdaptiveQuality = false;
+        clean.EnableGpuExecutionTimestamps = false;
+        clean.EnableResourceInspector = false;
 
         clean.CustomTargetFps = Math.Clamp(clean.CustomTargetFps, 15, 360);
         if (!Enum.IsDefined(clean.TargetFpsMode)) clean.TargetFpsMode = TargetFpsMode.Balanced40;
@@ -173,6 +176,7 @@ public static class ProfilePortabilityService
         clean.AdaptiveMaxScalePercent = double.IsFinite(clean.AdaptiveMaxScalePercent)
             ? Math.Clamp(clean.AdaptiveMaxScalePercent, clean.AdaptiveMinScalePercent, 100.0)
             : 100.0;
+        clean.ConfirmedIntegrationAdapterId = IntegrationMatcher.SanitizeAdapterId(clean.ConfirmedIntegrationAdapterId);
 
         return clean;
     }
@@ -201,6 +205,7 @@ public static class ProfilePortabilityService
         existing.MotionBlurPreference = sanitized.MotionBlurPreference;
         existing.AdaptiveMinScalePercent = sanitized.AdaptiveMinScalePercent;
         existing.AdaptiveMaxScalePercent = sanitized.AdaptiveMaxScalePercent;
+        existing.ConfirmedIntegrationAdapterId = sanitized.ConfirmedIntegrationAdapterId;
         existing.MakeTargetDisplayPrimary = sanitized.MakeTargetDisplayPrimary;
         existing.HdrMode = sanitized.HdrMode;
     }

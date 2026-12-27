@@ -40,7 +40,7 @@ Copy this block for each test rig:
 | **OpenGL (`wglSwapBuffers`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify pacing stability & overlay coexistence |
 | **DirectX 11 Read-Only RRI (`d3d11_rri_hook` + `RriSandboxD3D11`)** | `rri_graph_tests` + MSVC DLL build | **Not Yet Validated** | RenderDoc capture & `< 0.15 ms` CPU / `0.00 ms` GPU budget pending Windows hardware run |
 | **DirectX 11 & DirectX 12 GPU Execution Timestamps (`FlagEnableGpuTimestamps`)** | `gpu_timestamp_tests` + `NativeIpcProtocolTests` + MSVC DLL build | **Not Yet Validated** | Non-blocking 3-slot D3D11 & D3D12 timestamp rings; hardware overhead & accuracy validation pending; Vulkan/OpenGL report `Unsupported` |
-| **Game Integration Registry, Adaptive Resolution Governor & Console Motion Profiles (M3–M5, Complete in CI)** | `GameIntegrationTests` + `AdaptiveResolutionGovernorTests` + `ConsoleMotionProfileTests` | **Not Yet Validated** | Ships with no-op adapter only; live Unreal Engine DRS title & Windows desktop UI validation pending |
+| **Game Integration Registry, Recovery Persistence, Adaptive Resolution Governor & Console Motion Profiles (M3–M5, Complete in CI)** | `GameIntegrationTests` + `AdaptiveResolutionGovernorTests` + `ConsoleMotionProfileTests` | **Not Yet Validated** | Includes `ISettingsRecoveryStore` / `JsonSettingsRecoveryStore` & `VerifyAsync` rollback; ships with `NoOpGameIntegrationAdapter` only — live UE DRS title & Windows desktop UI validation pending |
 
 ---
 
@@ -94,6 +94,11 @@ Test representative combinations supported by your display:
 - [ ] **Manual Frame Gen Coordination (Disabled):** Leaving **Frame Gen Coordination** unchecked keeps `FlagFrameGenAware` clear even if third-party upscaler/FG DLLs exist in the game folder.
 - [ ] **Upgrade from v1.7.0 `config.json`:** Loading a legacy config with old upscaler properties creates `%AppData%\ConsoleModePro\config.legacy-upscaler-backup.json` once, preserves all non-upscaler settings and `EnableFrameGenCoordination`, and leaves `%AppData%\ConsoleModePro\Upscalers` untouched.
 - [ ] **Standalone Legacy Restore Utility:** Running `tools/Cadence.LegacyUpscalerRestore --dry-run` and `--apply` on a test game folder containing a valid `.consolemode-upscaler-manifest.json` and `.cmpro.orig` backup verifies hashes, restores originals cleanly, and leaves modified files/backups intact on partial failure.
+
+### 7. Phase B Subsystems ([HARDWARE_VALIDATION_GUIDE.md](HARDWARE_VALIDATION_GUIDE.md))
+- [ ] **Validation 1 — D3D11 Read-Only RRI (`RriSandboxD3D11.exe`):** Exported JSON matches RenderDoc capture, `SwapChainResize` epoch increments cleanly on window resize, overhead stays `< 0.15 ms` CPU / `0.00 ms` GPU, and `ID3D11Debug::ReportLiveDeviceObjects` (`--debug`) reports zero leaked COM refs from Cadence.
+- [ ] **Validation 2 — D3D11 & D3D12 GPU Execution Timestamps:** `GPU Exec` reports `Available` with realistic ms distinct from `GpuWaitTimeMs` on D3D11/D3D12, zero D3D12 debug-layer errors, clean drain on resize/Alt-Tab/device-removed, and `GPU Exec: Unsupported` (never `0 ms`) on Vulkan/OpenGL.
+- [ ] **Validation 3 — M5 Simple & Advanced WPF UI:** Adaptive Quality toggle auto-disabled without a verified adapter, read-only adapter/coexistence notes truthful (no synthetic post-Present blur, manual FG/external upscaler notes), and legacy config / portability import sanitization verified.
 
 ---
 

@@ -685,6 +685,18 @@
                                 <TextBlock Text="Cadence manages frame delivery and session settings; third-party upscalers (OptiScaler, DLSS, FSR, XeSS) are managed independently by you."
                                            Style="{StaticResource MutedCaptionStyle}"
                                            Margin="0,-2,0,10" />
+                                <CheckBox x:Name="GpuTimestampsCheck"
+                                          Content="GPU Execution Timestamps (opt-in — D3D11/D3D12 timing)"
+                                          ToolTip="Enables non-blocking 3-slot hardware timestamp queries to report true GPU execution time on D3D11/D3D12. Vulkan and OpenGL honestly report Unsupported."
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,6"
+                                          Click="ProfileOptionChanged" />
+                                <CheckBox x:Name="ResourceInspectorCheck"
+                                          Content="Read-Only Render Resource Inspector (opt-in — D3D11 diagnostics)"
+                                          ToolTip="Enables opt-in read-only D3D11 metadata and binding tracking for hardware validation. Zero tracking overhead when disabled."
+                                          Foreground="{StaticResource TextPrimaryBrush}"
+                                          Margin="0,0,0,6"
+                                          Click="ProfileOptionChanged" />
 
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <TextBlock Text="Steam App ID (optional):" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />

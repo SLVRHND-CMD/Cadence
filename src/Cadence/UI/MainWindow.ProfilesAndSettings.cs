@@ -280,6 +280,8 @@ public partial class MainWindow
         GpuFencePacingCheck.IsChecked = profile.EnableGpuFencePacing;
         VrrSafeCapCheck.IsChecked = profile.EnableVrrSafeCap;
         FrameGenCoordCheck.IsChecked = profile.EnableFrameGenCoordination;
+        if (GpuTimestampsCheck is not null) GpuTimestampsCheck.IsChecked = profile.EnableGpuExecutionTimestamps;
+        if (ResourceInspectorCheck is not null) ResourceInspectorCheck.IsChecked = profile.EnableResourceInspector;
         EnableOverlayCheck.IsChecked = profile.EnableOverlay;
         AutoApplyCheck.IsChecked = profile.AutoApply;
         OptimizeCpuCheck.IsChecked = profile.OptimizeCpuScheduling;
@@ -462,6 +464,8 @@ public partial class MainWindow
         profile.EnableGpuFencePacing = GpuFencePacingCheck.IsChecked == true;
         profile.EnableVrrSafeCap = VrrSafeCapCheck.IsChecked == true;
         profile.EnableFrameGenCoordination = FrameGenCoordCheck.IsChecked == true;
+        profile.EnableGpuExecutionTimestamps = GpuTimestampsCheck?.IsChecked == true;
+        profile.EnableResourceInspector = ResourceInspectorCheck?.IsChecked == true;
         profile.EnableOverlay = EnableOverlayCheck.IsChecked == true;
         profile.AutoApply = AutoApplyCheck.IsChecked == true;
         profile.OptimizeCpuScheduling = OptimizeCpuCheck.IsChecked == true;

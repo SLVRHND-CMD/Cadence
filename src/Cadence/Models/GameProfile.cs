@@ -61,6 +61,11 @@ public sealed class GameProfile
     public MotionBlurPreference MotionBlurPreference { get; set; } = MotionBlurPreference.GameDefault;
     public double AdaptiveMinScalePercent { get; set; } = 67.0;
     public double AdaptiveMaxScalePercent { get; set; } = 100.0;
+    public string ConfirmedIntegrationAdapterId { get; set; } = string.Empty;
+
+    // Opt-in native diagnostic instrumentation flags (all default off)
+    public bool EnableGpuExecutionTimestamps { get; set; } = false;
+    public bool EnableResourceInspector { get; set; } = false;
 
     // Couch PC per-profile targeting (all default to no-op for single-monitor SDR setups)
     public string TargetDisplayDeviceName { get; set; } = string.Empty;
@@ -94,6 +99,9 @@ public sealed class GameProfile
         MotionBlurPreference = MotionBlurPreference,
         AdaptiveMinScalePercent = AdaptiveMinScalePercent,
         AdaptiveMaxScalePercent = AdaptiveMaxScalePercent,
+        ConfirmedIntegrationAdapterId = ConfirmedIntegrationAdapterId,
+        EnableGpuExecutionTimestamps = EnableGpuExecutionTimestamps,
+        EnableResourceInspector = EnableResourceInspector,
         TargetDisplayDeviceName = TargetDisplayDeviceName,
         MakeTargetDisplayPrimary = MakeTargetDisplayPrimary,
         HdrMode = HdrMode,

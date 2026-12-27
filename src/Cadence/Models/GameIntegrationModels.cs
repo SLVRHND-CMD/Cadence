@@ -127,3 +127,12 @@ public sealed record GameSettingsTransactionResult(
     VerificationResult? VerificationResult,
     RestoreSettingsResult? RollbackResult,
     string Summary);
+
+public sealed record GameSettingsRecoveryRecord(
+    string SnapshotId,
+    string AdapterId,
+    string GameExeName,
+    DateTimeOffset CreatedAtUtc,
+    RestoreStatus Status,
+    string Warning,
+    GameSettingsSnapshot Snapshot);

@@ -95,6 +95,8 @@ public partial class MainWindow
 
             if (status.ActiveFlags.HasFlag(NativeFeatureFlags.AllowTearing)) active.Add("Low-Lag VRR");
             if (status.ActiveFlags.HasFlag(NativeFeatureFlags.EnableOverlay)) active.Add("Overlay");
+            if (status.ActiveFlags.HasFlag(NativeFeatureFlags.FlagEnableGpuTimestamps)) active.Add("GPU Timestamps");
+            if (status.ActiveFlags.HasFlag(NativeFeatureFlags.FlagEnableResourceInspector)) active.Add("RRI");
 
             if (active.Count > 0)
             {
@@ -160,10 +162,18 @@ public partial class MainWindow
             ? $" | Peak Thread: {sys.TargetPeakThreadCpuPercent:0}% | RAM: {sys.RamUsagePercent:0}%" +
               (sys.GpuUtilizationPercent.HasValue ? $" | GPU: {sys.GpuUtilizationPercent.Value:0}%" : string.Empty)
             : string.Empty;
+        string gpuExecSuffix = diag.LatestFrame.GpuExecutionStatus == InstrumentationStatus.NotInstrumented
+            ? string.Empty
+            : (diag.LatestFrame.GpuExecutionStatus == InstrumentationStatus.Available &&
+               diag.LatestFrame.GpuExecutionTimeMs is double gpuMs &&
+               double.IsFinite(gpuMs) &&
+               gpuMs > 0.0
+                ? $" | GPU Exec: {gpuMs:0.00} ms"
+                : $" | GPU Exec: {diag.LatestFrame.GpuExecutionStatus}");
 
         return $"1% Low: {diag.LatestFrame.OnePercentLowFps:0.0} FPS | Work: {workMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0}% free) | " +
                $"Scanout Jitter: {diag.LatestFrame.ScanoutJitterMs:0.00} ms ({syncMode}) | " +
-               $"Hitches: {diag.SessionHitchCount} | On-Budget: {diag.OnBudgetPercent:0.0}% | Boosts: {boosts}{cpuGpuSuffix}";
+               $"Hitches: {diag.SessionHitchCount} | On-Budget: {diag.OnBudgetPercent:0.0}% | Boosts: {boosts}{cpuGpuSuffix}{gpuExecSuffix}";
     }
 
     private void RefreshDisplayCapabilities()
