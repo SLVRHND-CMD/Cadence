@@ -8,14 +8,19 @@
 #endif
 
 #include <d3d11.h>
+#include <d3d11sdklayers.h>
 #include <dxgi1_2.h>
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -23,6 +28,21 @@ namespace {
 
 constexpr UINT kInitialWidth = 1280;
 constexpr UINT kInitialHeight = 720;
+
+using ExportRriJsonFn = uint32_t(__cdecl*)(char*, uint32_t);
+
+struct SandboxWindowState {
+    bool resize_pending = false;
+    UINT pending_width = kInitialWidth;
+    UINT pending_height = kInitialHeight;
+    bool export_requested = false;
+};
+
+struct SandboxOptions {
+    uint64_t max_frames = 0u;
+    bool enable_debug = false;
+    std::string export_rri_path;
+};
 
 struct SandboxResources {
     ComPtr<ID3D11Texture2D> scene_color;
@@ -72,6 +92,51 @@ struct SandboxResources {
         scene_color.Reset();
     }
 };
+
+bool ExportRriInventoryToFile(const std::string& output_path) {
+    HMODULE hook_module = GetModuleHandleW(L"Cadence.Hook.x64.dll");
+    if (hook_module == nullptr) {
+        std::fprintf(stdout, "RRI export skipped: Cadence.Hook.x64.dll is not loaded.\n");
+        return false;
+    }
+
+    auto export_fn = reinterpret_cast<ExportRriJsonFn>(
+        GetProcAddress(hook_module, "cadence_hook_export_rri_inventory_json"));
+    if (export_fn == nullptr) {
+        std::fprintf(stderr, "RRI export failed: cadence_hook_export_rri_inventory_json export missing.\n");
+        return false;
+    }
+
+    const uint32_t required_len = export_fn(nullptr, 0u);
+    if (required_len == 0u) {
+        std::fprintf(stdout, "RRI export returned empty inventory (inspector may be disabled).\n");
+        return false;
+    }
+
+    std::vector<char> buffer(static_cast<size_t>(required_len) + 1u, '\0');
+    const uint32_t written_len = export_fn(buffer.data(), static_cast<uint32_t>(buffer.size()));
+    if (written_len == 0u) {
+        std::fprintf(stderr, "RRI export failed while copying JSON payload.\n");
+        return false;
+    }
+
+    std::ofstream out(output_path, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        std::fprintf(stderr, "RRI export failed: could not open '%s' for writing.\n", output_path.c_str());
+        return false;
+    }
+
+    const size_t bytes_to_write = (written_len < buffer.size()) ? static_cast<size_t>(written_len) : (buffer.size() - 1u);
+    out.write(buffer.data(), static_cast<std::streamsize>(bytes_to_write));
+    out.close();
+    if (!out) {
+        std::fprintf(stderr, "RRI export failed: write error for '%s'.\n", output_path.c_str());
+        return false;
+    }
+
+    std::fprintf(stdout, "RRI inventory exported (%zu bytes) -> %s\n", bytes_to_write, output_path.c_str());
+    return true;
+}
 
 bool CreateSandboxResources(
     ID3D11Device* device,
@@ -211,27 +276,59 @@ void RecordSandboxFrame(
 }
 
 LRESULT CALLBACK SandboxWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_DESTROY) {
-        PostQuitMessage(0);
-        return 0;
+    auto* state = reinterpret_cast<SandboxWindowState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_NCCREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        case WM_SIZE:
+            if (state != nullptr && wp != SIZE_MINIMIZED) {
+                const UINT new_w = static_cast<UINT>(LOWORD(lp));
+                const UINT new_h = static_cast<UINT>(HIWORD(lp));
+                if (new_w > 0u && new_h > 0u) {
+                    state->pending_width = new_w;
+                    state->pending_height = new_h;
+                    state->resize_pending = true;
+                }
+            }
+            return 0;
+        case WM_KEYDOWN:
+            if (state != nullptr && wp == VK_F9) {
+                state->export_requested = true;
+                return 0;
+            }
+            break;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+        default:
+            break;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-uint64_t ParseMaxFrames(int argc, char** argv) {
-    for (int i = 1; i + 1 < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0) {
-            const long long val = std::atoll(argv[i + 1]);
-            return val > 0 ? static_cast<uint64_t>(val) : 0u;
+SandboxOptions ParseOptions(int argc, char** argv) {
+    SandboxOptions opts;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
+            const long long val = std::atoll(argv[++i]);
+            opts.max_frames = val > 0 ? static_cast<uint64_t>(val) : 0u;
+        } else if (std::strcmp(argv[i], "--debug") == 0) {
+            opts.enable_debug = true;
+        } else if (std::strcmp(argv[i], "--export-rri") == 0 && i + 1 < argc) {
+            opts.export_rri_path = argv[++i];
         }
     }
-    return 0u;
+    return opts;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    const uint64_t max_frames = ParseMaxFrames(argc, argv);
+    const SandboxOptions opts = ParseOptions(argc, argv);
+    const std::string export_path = opts.export_rri_path.empty() ? "rri-inventory.json" : opts.export_rri_path;
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -240,6 +337,7 @@ int main(int argc, char** argv) {
     wc.lpszClassName = L"CadenceRriSandboxD3D11";
     RegisterClassExW(&wc);
 
+    SandboxWindowState win_state;
     HWND hwnd = CreateWindowExW(
         0,
         wc.lpszClassName,
@@ -252,7 +350,7 @@ int main(int argc, char** argv) {
         nullptr,
         nullptr,
         wc.hInstance,
-        nullptr);
+        &win_state);
     if (!hwnd) {
         return 1;
     }
@@ -260,17 +358,34 @@ int main(int argc, char** argv) {
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> immediate;
-    if (FAILED(D3D11CreateDevice(
+    UINT create_flags = opts.enable_debug ? D3D11_CREATE_DEVICE_DEBUG : 0u;
+    HRESULT create_hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_HARDWARE,
+        nullptr,
+        create_flags,
+        &level,
+        1,
+        D3D11_SDK_VERSION,
+        &device,
+        nullptr,
+        &immediate);
+    if (FAILED(create_hr) && opts.enable_debug) {
+        std::fprintf(stderr, "Warning: D3D11 debug layer unavailable (hr=0x%08lX); retrying without D3D11_CREATE_DEVICE_DEBUG.\n",
+            static_cast<unsigned long>(create_hr));
+        create_hr = D3D11CreateDevice(
             nullptr,
             D3D_DRIVER_TYPE_HARDWARE,
             nullptr,
-            0,
+            0u,
             &level,
             1,
             D3D11_SDK_VERSION,
             &device,
             nullptr,
-            &immediate))) {
+            &immediate);
+    }
+    if (FAILED(create_hr)) {
         DestroyWindow(hwnd);
         return 2;
     }
@@ -312,7 +427,18 @@ int main(int argc, char** argv) {
         return 6;
     }
 
+    win_state.resize_pending = false;
     ShowWindow(hwnd, SW_SHOW);
+
+    LARGE_INTEGER qpc_freq{};
+    QueryPerformanceFrequency(&qpc_freq);
+    LARGE_INTEGER prev_tick{};
+    QueryPerformanceCounter(&prev_tick);
+
+    std::vector<double> frame_times_ms;
+    if (opts.max_frames > 0u) {
+        frame_times_ms.reserve(static_cast<size_t>(opts.max_frames));
+    }
 
     uint64_t frame = 0;
     bool running = true;
@@ -329,16 +455,70 @@ int main(int argc, char** argv) {
             break;
         }
 
+        if (win_state.resize_pending) {
+            const UINT new_w = win_state.pending_width;
+            const UINT new_h = win_state.pending_height;
+            win_state.resize_pending = false;
+            immediate->OMSetRenderTargets(0, nullptr, nullptr);
+            immediate->ClearState();
+            res.Release();
+            if (SUCCEEDED(swapchain->ResizeBuffers(0, new_w, new_h, DXGI_FORMAT_UNKNOWN, 0))) {
+                CreateSandboxResources(device.Get(), swapchain.Get(), new_w, new_h, res);
+            }
+        }
+
+        if (win_state.export_requested) {
+            win_state.export_requested = false;
+            ExportRriInventoryToFile(export_path);
+        }
+
         RecordSandboxFrame(immediate.Get(), deferred.Get(), res, frame);
         swapchain->Present(1, 0);
+
+        LARGE_INTEGER now_tick{};
+        QueryPerformanceCounter(&now_tick);
+        if (qpc_freq.QuadPart > 0) {
+            const double dt_ms = static_cast<double>(now_tick.QuadPart - prev_tick.QuadPart) * 1000.0 /
+                                 static_cast<double>(qpc_freq.QuadPart);
+            if (frame > 0u) {
+                frame_times_ms.push_back(dt_ms);
+            }
+        }
+        prev_tick = now_tick;
         ++frame;
 
-        if (max_frames > 0u && frame >= max_frames) {
+        if (opts.max_frames > 0u && frame >= opts.max_frames) {
             break;
         }
     }
 
+    if (!opts.export_rri_path.empty()) {
+        ExportRriInventoryToFile(export_path);
+    }
+
+    double median_ms = 0.0;
+    if (!frame_times_ms.empty()) {
+        std::sort(frame_times_ms.begin(), frame_times_ms.end());
+        const size_t mid = frame_times_ms.size() / 2u;
+        median_ms = (frame_times_ms.size() % 2u == 0u)
+            ? (frame_times_ms[mid - 1u] + frame_times_ms[mid]) * 0.5
+            : frame_times_ms[mid];
+    }
+    std::fprintf(stdout, "frames=%llu median_frame_ms=%.3f\n",
+        static_cast<unsigned long long>(frame),
+        median_ms);
+
     res.Release();
+    swapchain.Reset();
+    deferred.Reset();
+    immediate.Reset();
+    if (opts.enable_debug) {
+        ComPtr<ID3D11Debug> d3d_debug;
+        if (SUCCEEDED(device.As(&d3d_debug))) {
+            d3d_debug->ReportLiveDeviceObjects(D3D11_RLDO_DETAIL | D3D11_RLDO_IGNORE_INTERNAL);
+        }
+    }
+    device.Reset();
     DestroyWindow(hwnd);
     return 0;
 }

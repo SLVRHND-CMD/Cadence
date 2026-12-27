@@ -1,5 +1,7 @@
 using System.IO;
+using System.Text.Json;
 using Cadence.Models;
+using Cadence.Services;
 using Cadence.Services.GameIntegrations;
 using Cadence.Services.Interfaces;
 using Xunit;
@@ -365,6 +367,324 @@ public sealed class GameIntegrationTests
         {
             temp.Delete(recursive: true);
             outside.Delete(recursive: true);
+        }
+    }
+
+    // ---------------- M3 PR 2 (Reconciled): Recovery Persistence & Profile Preferences ----------------
+
+    private sealed class ThrowingVerifyAdapter : IGameIntegrationAdapter
+    {
+        private readonly RestoreStatus _restoreStatus;
+        public int RestoreCalls { get; private set; }
+
+        public ThrowingVerifyAdapter(RestoreStatus restoreStatus)
+        {
+            _restoreStatus = restoreStatus;
+        }
+
+        public string Id => "fake.verify-throw";
+        public string DisplayName => "Fake Verify Throw Adapter";
+        public string Version => "1.0.0";
+
+        public IntegrationMatchResult Match(GameIdentity game) =>
+            new(Id, IntegrationMatchConfidence.Verified, "Matched.");
+
+        public IntegrationCapabilityReport Inspect(GameIdentity game) =>
+            new(
+                AdapterId: Id,
+                AdapterDisplayName: DisplayName,
+                AdapterVersion: Version,
+                Match: Match(game),
+                Capabilities:
+                [
+                    new IntegrationCapability(
+                        IntegrationCapabilityKind.DynamicInternalResolution,
+                        IsSupported: true,
+                        ApplicationMode: SettingApplicationMode.Live,
+                        MinValue: 50.0,
+                        MaxValue: 100.0)
+                ]);
+
+        public Task<GameSettingsSnapshot> CaptureAsync(GameIdentity game, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new GameSettingsSnapshot(
+                SnapshotId: "snap-throw",
+                AdapterId: Id,
+                Game: game,
+                CapturedAtUtc: DateTimeOffset.UtcNow,
+                Entries: [new GameSettingEntry("r.ScreenPercentage", "100")]));
+
+        public Task<ApplySettingsResult> ApplyAsync(GameIdentity game, IReadOnlyList<GameSettingChange> changes, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ApplySettingsResult(true, "Applied.", changes.Select(c => c.SettingKey).ToArray()));
+
+        public Task<VerificationResult> VerifyAsync(GameIdentity game, IReadOnlyList<GameSettingChange> expected, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Simulated verify boom.");
+
+        public Task<RestoreSettingsResult> RestoreAsync(GameIdentity game, GameSettingsSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            RestoreCalls++;
+            string summary = _restoreStatus == RestoreStatus.SkippedDueToUserEditConflict
+                ? "User edited config externally."
+                : "Simulated restore failure.";
+            return Task.FromResult(new RestoreSettingsResult(_restoreStatus, summary, [], ["GameUserSettings.ini"]));
+        }
+    }
+
+    [Fact]
+    public void JsonSettingsRecoveryStore_RoundTripsAndClearsRecordsAtomically()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("cadence-m3-pr2-");
+        try
+        {
+            var store = new JsonSettingsRecoveryStore(temp.FullName);
+            var snapshot = new GameSettingsSnapshot(
+                SnapshotId: "snap-rt",
+                AdapterId: "fake.ue",
+                Game: new GameIdentity("Roundtrip.exe", TitleId: "steam:77"),
+                CapturedAtUtc: DateTimeOffset.UtcNow,
+                Entries: [new GameSettingEntry("ResolutionQuality", "100")]);
+            var record = new GameSettingsRecoveryRecord(
+                SnapshotId: snapshot.SnapshotId,
+                AdapterId: snapshot.AdapterId,
+                GameExeName: snapshot.Game.ExeName,
+                CreatedAtUtc: snapshot.CapturedAtUtc,
+                Status: RestoreStatus.Failed,
+                Warning: "Manual restoration required.",
+                Snapshot: snapshot);
+
+            store.SaveRecoveryRecord(record);
+
+            var reloaded = new JsonSettingsRecoveryStore(temp.FullName);
+            GameSettingsRecoveryRecord? loaded = reloaded.LoadRecoveryRecord(snapshot.SnapshotId);
+            Assert.NotNull(loaded);
+            Assert.Equal(RestoreStatus.Failed, loaded.Status);
+            Assert.Equal("Manual restoration required.", loaded.Warning);
+            Assert.Single(reloaded.LoadAllRecoveryRecords());
+
+            reloaded.ClearRecoveryRecord(snapshot.SnapshotId);
+            Assert.Null(reloaded.LoadRecoveryRecord(snapshot.SnapshotId));
+            Assert.Empty(reloaded.LoadAllRecoveryRecords());
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TransactionCoordinator_WithRecoveryStore_PersistsActiveSnapshotAndClearsOnCleanRestore()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("cadence-m3-pr2-");
+        DirectoryInfo dataDir = Directory.CreateTempSubdirectory("cadence-m3-pr2-data-");
+        try
+        {
+            string cfgPath = Path.Combine(temp.FullName, "GameUserSettings.ini");
+            await File.WriteAllTextAsync(cfgPath, "ResolutionQuality=100");
+
+            var adapter = new FakeFileBackedAdapter("fake.ue", temp.FullName);
+            var registry = new GameIntegrationRegistry();
+            registry.Register(adapter);
+            var recoveryStore = new JsonSettingsRecoveryStore(dataDir.FullName);
+            var coordinator = new GameSettingsTransactionCoordinator(registry, recoveryStore);
+            var game = new GameIdentity("TestGame.exe");
+
+            GameSettingsTransactionResult result = await coordinator.ExecuteAsync(
+                game,
+                [new GameSettingChange("ResolutionQuality", "80", IntegrationCapabilityKind.DynamicInternalResolution, NumericValue: 80.0)]);
+
+            Assert.Equal(TransactionOutcome.AppliedAndVerified, result.Outcome);
+            Assert.NotNull(result.Snapshot);
+            GameSettingsRecoveryRecord? activeRecord = recoveryStore.LoadRecoveryRecord(result.Snapshot.SnapshotId);
+            Assert.NotNull(activeRecord);
+            Assert.Equal(RestoreStatus.NoOp, activeRecord.Status);
+
+            RestoreSettingsResult restored = await coordinator.RestoreSessionAsync(adapter, game, result.Snapshot);
+            Assert.Equal(RestoreStatus.Restored, restored.Status);
+            Assert.False(restored.RecoveryRecordPersisted);
+            Assert.Null(recoveryStore.LoadRecoveryRecord(result.Snapshot.SnapshotId));
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+            dataDir.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(RestoreStatus.SkippedDueToUserEditConflict, TransactionOutcome.RolledBackAfterVerificationFailure)]
+    [InlineData(RestoreStatus.Failed, TransactionOutcome.FailedAndRollbackFailed)]
+    public async Task TransactionCoordinator_WithRecoveryStore_PersistsWarningAndSetsFlagOnConflictOrVerifyException(
+        RestoreStatus restoreStatus,
+        TransactionOutcome expectedOutcome)
+    {
+        DirectoryInfo dataDir = Directory.CreateTempSubdirectory("cadence-m3-pr2-data-");
+        try
+        {
+            var adapter = new ThrowingVerifyAdapter(restoreStatus);
+            var registry = new GameIntegrationRegistry();
+            registry.Register(adapter);
+            var recoveryStore = new JsonSettingsRecoveryStore(dataDir.FullName);
+            var coordinator = new GameSettingsTransactionCoordinator(registry, recoveryStore);
+
+            GameSettingsTransactionResult result = await coordinator.ExecuteAsync(
+                new GameIdentity("VerifyBoom.exe"),
+                [new GameSettingChange("r.ScreenPercentage", "80", IntegrationCapabilityKind.DynamicInternalResolution, NumericValue: 80.0)]);
+
+            Assert.Equal(expectedOutcome, result.Outcome);
+            Assert.Equal(1, adapter.RestoreCalls);
+            Assert.NotNull(result.RollbackResult);
+            Assert.True(result.RollbackResult.RecoveryRecordPersisted);
+            Assert.Contains("Verify threw", result.VerificationResult?.Summary);
+
+            GameSettingsRecoveryRecord? persisted = recoveryStore.LoadRecoveryRecord("snap-throw");
+            Assert.NotNull(persisted);
+            Assert.Equal(restoreStatus, persisted.Status);
+            Assert.False(string.IsNullOrWhiteSpace(persisted.Warning));
+        }
+        finally
+        {
+            dataDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GameProfile_AdaptiveQualityAndInstrumentationDefaultsOff_AndClonePreservesFields()
+    {
+        var profile = new GameProfile();
+        Assert.False(profile.EnableAdaptiveQuality);
+        Assert.Equal(67.0, profile.AdaptiveMinScalePercent);
+        Assert.Equal(100.0, profile.AdaptiveMaxScalePercent);
+        Assert.Equal(string.Empty, profile.ConfirmedIntegrationAdapterId);
+        Assert.False(profile.EnableGpuExecutionTimestamps);
+        Assert.False(profile.EnableResourceInspector);
+
+        profile.EnableAdaptiveQuality = true;
+        profile.AdaptiveMinScalePercent = 65.0;
+        profile.AdaptiveMaxScalePercent = 95.0;
+        profile.ConfirmedIntegrationAdapterId = "cadence.ue.demo";
+        profile.EnableGpuExecutionTimestamps = true;
+        profile.EnableResourceInspector = true;
+
+        GameProfile clone = profile.Clone();
+        Assert.True(clone.EnableAdaptiveQuality);
+        Assert.Equal(65.0, clone.AdaptiveMinScalePercent);
+        Assert.Equal(95.0, clone.AdaptiveMaxScalePercent);
+        Assert.Equal("cadence.ue.demo", clone.ConfirmedIntegrationAdapterId);
+        Assert.True(clone.EnableGpuExecutionTimestamps);
+        Assert.True(clone.EnableResourceInspector);
+    }
+
+    [Fact]
+    public void ProfilePortabilityService_AdaptiveQualityImport_ForcesOptInOffClampsScaleAndSanitizesAdapterId()
+    {
+        var incoming = new GameProfile
+        {
+            ExeName = "SampleGame.exe",
+            DisplayName = "Sample Game",
+            ExePath = @"C:\Games\Sample\SampleGame.exe",
+            EnableAdaptiveQuality = true,
+            AdaptiveMinScalePercent = 20.0, // clamps to 50.0
+            AdaptiveMaxScalePercent = 35.0, // clamps to >= min (50.0)
+            ConfirmedIntegrationAdapterId = @"..\evil\adapter",
+            EnableGpuExecutionTimestamps = true,
+            EnableResourceInspector = true
+        };
+
+        string json = ProfilePortabilityService.ExportProfilesToJson([incoming]);
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement exportedProfile = doc.RootElement.GetProperty("Profiles")[0];
+        Assert.Equal(string.Empty, exportedProfile.GetProperty("ExePath").GetString());
+        Assert.False(exportedProfile.TryGetProperty("AdaptiveMinRenderScalePercent", out _));
+        Assert.False(exportedProfile.TryGetProperty("AdaptiveMaxRenderScalePercent", out _));
+
+        List<GameProfile> target =
+        [
+            new GameProfile
+            {
+                ExeName = "ExistingGame.exe",
+                DisplayName = "Existing Game",
+                EnableAdaptiveQuality = false,
+                AdaptiveMinScalePercent = 67.0,
+                AdaptiveMaxScalePercent = 100.0,
+                EnableGpuExecutionTimestamps = false,
+                EnableResourceInspector = false
+            }
+        ];
+
+        ProfileImportResult newImport = ProfilePortabilityService.ImportProfilesFromJson(json, target);
+        Assert.Equal(1, newImport.ImportedCount);
+        GameProfile imported = Assert.Single(target, p => p.ExeName == "SampleGame.exe");
+        Assert.False(imported.EnableAdaptiveQuality);
+        Assert.False(imported.EnableGpuExecutionTimestamps);
+        Assert.False(imported.EnableResourceInspector);
+        Assert.Equal(50.0, imported.AdaptiveMinScalePercent);
+        Assert.Equal(50.0, imported.AdaptiveMaxScalePercent);
+        Assert.Equal(string.Empty, imported.ConfirmedIntegrationAdapterId);
+
+        // Importing onto an existing profile must not enable opt-in adaptive or instrumentation triggers.
+        var updateIncoming = new GameProfile
+        {
+            ExeName = "ExistingGame.exe",
+            DisplayName = "Existing Game",
+            EnableAdaptiveQuality = true,
+            AdaptiveMinScalePercent = 70.0,
+            AdaptiveMaxScalePercent = 90.0,
+            ConfirmedIntegrationAdapterId = "cadence.ue.verified",
+            EnableGpuExecutionTimestamps = true,
+            EnableResourceInspector = true
+        };
+        string updateJson = ProfilePortabilityService.ExportProfilesToJson([updateIncoming]);
+        ProfileImportResult updateResult = ProfilePortabilityService.ImportProfilesFromJson(updateJson, target);
+        Assert.Equal(1, updateResult.UpdatedCount);
+        GameProfile updated = Assert.Single(target, p => p.ExeName == "ExistingGame.exe");
+        Assert.False(updated.EnableAdaptiveQuality);
+        Assert.False(updated.EnableGpuExecutionTimestamps);
+        Assert.False(updated.EnableResourceInspector);
+        Assert.Equal(70.0, updated.AdaptiveMinScalePercent);
+        Assert.Equal(90.0, updated.AdaptiveMaxScalePercent);
+        Assert.Equal("cadence.ue.verified", updated.ConfirmedIntegrationAdapterId);
+    }
+
+    [Fact]
+    public void ConfigStore_LoadConfig_SanitizesConfirmedAdapterIdAndDefaultsInstrumentationOff()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("cadence-m3-cfg-");
+        try
+        {
+            string configPath = Path.Combine(temp.FullName, "config.json");
+            const string json = """
+                {
+                  "Profiles": [
+                    {
+                      "ExeName": "legacy.exe",
+                      "DisplayName": "Legacy",
+                      "ConfirmedIntegrationAdapterId": "../bad/adapter"
+                    },
+                    {
+                      "ExeName": "clean.exe",
+                      "DisplayName": "Clean",
+                      "ConfirmedIntegrationAdapterId": "cadence.ue.demo"
+                    }
+                  ]
+                }
+                """;
+            File.WriteAllText(configPath, json);
+
+            var store = new ConfigStore(temp.FullName);
+            AppConfig loaded = store.LoadConfig();
+
+            GameProfile legacy = Assert.Single(loaded.Profiles, p => p.ExeName == "legacy.exe");
+            Assert.Equal(string.Empty, legacy.ConfirmedIntegrationAdapterId);
+            Assert.False(legacy.EnableGpuExecutionTimestamps);
+            Assert.False(legacy.EnableResourceInspector);
+
+            GameProfile clean = Assert.Single(loaded.Profiles, p => p.ExeName == "clean.exe");
+            Assert.Equal("cadence.ue.demo", clean.ConfirmedIntegrationAdapterId);
+            Assert.False(clean.EnableGpuExecutionTimestamps);
+            Assert.False(clean.EnableResourceInspector);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
         }
     }
 }

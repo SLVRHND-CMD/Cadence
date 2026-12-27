@@ -37,11 +37,13 @@ dotnet run --project src/Cadence/Cadence.csproj -c Release
 Validates the opt-in D3D11 Render Resource Inspector enabled by `FlagEnableResourceInspector` (`1u << 9`).
 
 1. **Baseline (Inspector OFF):**
-   - Run `RriSandboxD3D11.exe` with `FlagEnableResourceInspector` cleared.
-   - Record median CPU frame time and GPU frame time over 300+ frames.
+   - In Cadence under **Advanced Settings → Display & Sync**, ensure **Read-Only Render Resource Inspector (opt-in — D3D11 diagnostics)** is unchecked (default).
+   - Run `build-win\Release\RriSandboxD3D11.exe --frames 400 --debug` and attach Cadence.
+   - Record the printed `median_frame_ms` CPU/present interval and GPU frame time (over 300+ frames).
 2. **Inspector ON:**
-   - Enable `FlagEnableResourceInspector` (`1u << 9`) and run `RriSandboxD3D11.exe`.
-   - Confirm exported JSON inventory (via `ExportInventoryJson`) captures:
+   - Enable **Read-Only Render Resource Inspector (opt-in — D3D11 diagnostics)** (`FlagEnableResourceInspector = 1u << 9`).
+   - Run `build-win\Release\RriSandboxD3D11.exe --frames 400 --debug --export-rri rri-inventory.json` and attach Cadence (or press **`F9`** while running to export on demand via the DLL's `cadence_hook_export_rri_inventory_json` export).
+   - Confirm exported JSON inventory (`rri-inventory.json`) captures:
      - Scene color render target
      - Depth buffer (paired strictly within the active device context)
      - Deferred velocity-like target (distinct context; **not** falsely paired with main depth)
@@ -51,8 +53,8 @@ Validates the opt-in D3D11 Render Resource Inspector enabled by `FlagEnableResou
    - Verify resource formats, dimensions, and pass pairings match the exported JSON inventory with no fabricated roles or missing resize epochs.
 4. **Overhead, Resize & Lifetime Checks:**
    - Confirm delta overhead stays within target budgets: **`< 0.15 ms` CPU** and **`0.00 ms` GPU**.
-   - Resize the sandbox window several times and confirm the `SwapChainResize` epoch increments cleanly without stale handles or crashes.
-   - Exit cleanly under the D3D11 debug layer and confirm `ID3D11Debug::ReportLiveDeviceObjects` reports **zero** leaked strong COM references from Cadence.
+   - Resize the sandbox window several times (`WM_SIZE` triggers `ResizeBuffers` and resource recreation) and confirm the `SwapChainResize` epoch increments cleanly without stale handles or crashes.
+   - Exit cleanly with `--debug` enabled and confirm `ID3D11Debug::ReportLiveDeviceObjects` reports **zero** leaked strong COM references from Cadence.
 
 ---
 
@@ -61,18 +63,19 @@ Validates the opt-in D3D11 Render Resource Inspector enabled by `FlagEnableResou
 Validates the opt-in non-blocking 3-slot timestamp query rings enabled by `FlagEnableGpuTimestamps` (`1u << 10`).
 
 1. **DirectX 11:**
-   - Attach to `RriSandboxD3D11.exe` (or a controlled D3D11 title) with `FlagEnableGpuTimestamps` set.
-   - Verify `GpuExecutionStatus` reports `Available` (with occasional `Disjoint` ignored cleanly, never emitted as `0 ms`).
+   - Enable **GPU Execution Timestamps (opt-in — D3D11/D3D12 timing)** under **Advanced Settings → Display & Sync** on the profile.
+   - Attach to `RriSandboxD3D11.exe` (or a controlled D3D11 title).
+   - Confirm engine status shows `GPU Timestamps` and Stability Guard metrics display `GPU Exec: <value> ms` (`GpuExecutionStatus == Available`, with occasional `Disjoint` ignored cleanly and never emitted as `0 ms`).
    - Verify `GpuExecutionTimeMs` tracks actual GPU load and remains strictly distinct from `GpuWaitTimeMs`.
 2. **DirectX 12:**
-   - Attach to a controlled D3D12 app (with a registered direct command queue) with `FlagEnableGpuTimestamps` set.
-   - Verify `GpuExecutionStatus` reports `Available` with realistic values and **zero** D3D12 debug-layer errors (allocator resets, resource states, or missing command list closes).
+   - Enable **GPU Execution Timestamps (opt-in — D3D11/D3D12 timing)** and attach to a controlled D3D12 app (with a registered direct command queue).
+   - Verify `GPU Exec` reports `Available` with realistic values and **zero** D3D12 debug-layer errors (allocator resets, resource states, or missing command list closes).
 3. **State Transitions & Recovery:**
    - Trigger `ResizeBuffers`, Alt-Tab focus loss/regain, and (if testing fault paths) simulated device removal/reset (`DXGI_ERROR_DEVICE_REMOVED` / `DXGI_ERROR_DEVICE_RESET`).
    - Confirm timestamp resources drain and release cleanly with no hangs, crashes, or stale reads (`DeviceRemoved` status reported cleanly).
 4. **Vulkan & OpenGL Honesty Check:**
-   - Attach to a Vulkan and/or OpenGL app with `FlagEnableGpuTimestamps` set.
-   - Confirm `GpuExecutionStatus` reports `Unsupported` and never fabricates `0 ms`.
+   - Enable **GPU Execution Timestamps** and attach to a Vulkan and/or OpenGL app.
+   - Confirm Stability Guard reports `GPU Exec: Unsupported` and never fabricates `0 ms`.
 
 ---
 

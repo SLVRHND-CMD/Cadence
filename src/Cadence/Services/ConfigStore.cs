@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Cadence.Models;
+using Cadence.Services.GameIntegrations;
 using Cadence.Services.Interfaces;
 
 namespace Cadence.Services;
@@ -118,6 +119,7 @@ public sealed class ConfigStore : IConfigStore
                     p.AdaptiveMaxScalePercent = double.IsFinite(p.AdaptiveMaxScalePercent)
                         ? Math.Clamp(p.AdaptiveMaxScalePercent, p.AdaptiveMinScalePercent, 100.0)
                         : 100.0;
+                    p.ConfirmedIntegrationAdapterId = IntegrationMatcher.SanitizeAdapterId(p.ConfirmedIntegrationAdapterId);
                 }
                 return config;
             }

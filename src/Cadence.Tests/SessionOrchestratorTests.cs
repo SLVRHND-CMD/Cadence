@@ -2111,4 +2111,32 @@ public sealed class SessionOrchestratorTests
         Assert.True(orch.RefreshActiveGlobalSettings());
         Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
     }
+
+    [Fact]
+    public void BuildFeatureFlags_OptInInstrumentationFlags_DefaultOffAndSetWhenEnabled()
+    {
+        var defaults = new GameProfile
+        {
+            ExeName = "default.exe",
+            DisplayName = "Default Profile",
+            TargetFpsMode = TargetFpsMode.Balanced40
+        };
+
+        NativeFeatureFlags defaultFlags = SessionOrchestrator.BuildFeatureFlags(defaults, new GlobalSettings());
+        Assert.False(defaultFlags.HasFlag(NativeFeatureFlags.FlagEnableGpuTimestamps));
+        Assert.False(defaultFlags.HasFlag(NativeFeatureFlags.FlagEnableResourceInspector));
+
+        var enabled = new GameProfile
+        {
+            ExeName = "diag.exe",
+            DisplayName = "Diagnostics Profile",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            EnableGpuExecutionTimestamps = true,
+            EnableResourceInspector = true
+        };
+
+        NativeFeatureFlags enabledFlags = SessionOrchestrator.BuildFeatureFlags(enabled, new GlobalSettings());
+        Assert.True(enabledFlags.HasFlag(NativeFeatureFlags.FlagEnableGpuTimestamps));
+        Assert.True(enabledFlags.HasFlag(NativeFeatureFlags.FlagEnableResourceInspector));
+    }
 }

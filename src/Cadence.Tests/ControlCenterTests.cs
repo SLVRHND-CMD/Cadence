@@ -605,6 +605,62 @@ public sealed class ControlCenterTests
         var fixedSnap = vrrSnap with { ScanoutJitterMs = 0.25, ActiveSyncInterval = 3 };
         string fixedMetrics = MainWindow.FormatStabilityMetrics(vrrDiag with { LatestFrame = fixedSnap });
         Assert.Contains("Scanout Jitter: 0.25 ms (Sync 3)", fixedMetrics);
+        Assert.DoesNotContain("GPU Exec:", fixedMetrics);
+    }
+
+    [Fact]
+    public void MainWindow_FormatEngineStatus_ReportsGpuTimestampsAndRriWhenActive()
+    {
+        var connected = new NativeEngineStatus(
+            true,
+            "hook.dll",
+            true,
+            4321,
+            NativeGraphicsApi.DirectX11,
+            60.0,
+            16.6,
+            true,
+            NativeFeatureFlags.FlagEnableGpuTimestamps | NativeFeatureFlags.FlagEnableResourceInspector);
+
+        var (detail, _, _) = MainWindow.FormatEngineStatus(connected, Profile());
+        Assert.Contains("GPU Timestamps", detail);
+        Assert.Contains("RRI", detail);
+    }
+
+    [Fact]
+    public void MainWindow_FormatStabilityMetrics_ReportsTruthfulGpuExecStatusWithoutFabricatingZero()
+    {
+        var baseSnap = new FrameStabilitySnapshot(120, 14.0, 14.0, 16.6, 58.0, 0, 0, 15.0, 0.2);
+        var baseDiag = new StabilityDiagnosis(
+            StabilityVerdict.Stable,
+            "Stable",
+            "Detail",
+            "Tip",
+            null,
+            null,
+            StabilityOptimizationFlags.None,
+            99.0,
+            0,
+            baseSnap,
+            null,
+            DateTimeOffset.UtcNow);
+
+        string notInstrumented = MainWindow.FormatStabilityMetrics(baseDiag);
+        Assert.DoesNotContain("GPU Exec:", notInstrumented);
+
+        string available = MainWindow.FormatStabilityMetrics(
+            baseDiag with { LatestFrame = baseSnap with { GpuExecutionStatus = InstrumentationStatus.Available, GpuExecutionTimeMs = 14.25 } });
+        Assert.Contains("GPU Exec: 14.25 ms", available);
+
+        string unsupported = MainWindow.FormatStabilityMetrics(
+            baseDiag with { LatestFrame = baseSnap with { GpuExecutionStatus = InstrumentationStatus.Unsupported, GpuExecutionTimeMs = null } });
+        Assert.Contains("GPU Exec: Unsupported", unsupported);
+        Assert.DoesNotContain("GPU Exec: 0", unsupported);
+
+        string disjoint = MainWindow.FormatStabilityMetrics(
+            baseDiag with { LatestFrame = baseSnap with { GpuExecutionStatus = InstrumentationStatus.Disjoint, GpuExecutionTimeMs = 0.0 } });
+        Assert.Contains("GPU Exec: Disjoint", disjoint);
+        Assert.DoesNotContain("GPU Exec: 0", disjoint);
     }
 
     [Theory]

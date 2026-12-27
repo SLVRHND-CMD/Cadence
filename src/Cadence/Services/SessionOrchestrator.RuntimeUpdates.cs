@@ -376,6 +376,16 @@ public sealed partial class SessionOrchestrator
             flags |= NativeFeatureFlags.FlagFrameGenAware;
         }
 
+        if (profile.EnableGpuExecutionTimestamps)
+        {
+            flags |= NativeFeatureFlags.FlagEnableGpuTimestamps;
+        }
+
+        if (profile.EnableResourceInspector)
+        {
+            flags |= NativeFeatureFlags.FlagEnableResourceInspector;
+        }
+
         if (global.ControllerGlyphs == ControllerGlyphStyle.PlayStation)
         {
             flags |= NativeFeatureFlags.FlagPlayStationGlyphs;

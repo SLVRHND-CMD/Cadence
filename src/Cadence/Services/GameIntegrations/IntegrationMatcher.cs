@@ -54,4 +54,20 @@ public static class IntegrationMatcher
             !string.IsNullOrWhiteSpace(game.NormalizedExePath);
         return hasSpecificTitleOrPathEvidence && hasIdentityAnchor;
     }
+
+    public static string SanitizeAdapterId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(':') || trimmed.Contains(".."))
+        {
+            return string.Empty;
+        }
+
+        return trimmed;
+    }
 }
