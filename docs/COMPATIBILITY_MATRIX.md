@@ -37,8 +37,8 @@ Copy this block for each test rig:
 | **Vulkan (`vkQueuePresentKHR`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify DXGI-interop suppression & Alt-Tab recovery |
 | **OpenGL (`wglSwapBuffers`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify pacing stability & overlay coexistence |
 | **DirectX 11 Read-Only RRI (`d3d11_rri_hook` + `RriSandboxD3D11`)** | `rri_graph_tests` + MSVC DLL build | **Not Yet Validated** | RenderDoc capture & `< 0.15 ms` CPU / `0.00 ms` GPU budget pending Windows hardware run |
-| **DirectX 11 GPU Execution Timestamps (`FlagEnableGpuTimestamps`)** | `gpu_timestamp_tests` + `NativeIpcProtocolTests` + MSVC DLL build | **Not Yet Validated** | Non-blocking 3-slot D3D11 timestamp ring; hardware overhead & accuracy validation pending; DX12 reports `NotInstrumented`, Vulkan/OpenGL report `Unsupported` |
-| **Game Integration Registry, Adaptive Resolution Governor & Console Motion Profiles (M3–M5 PR 1)** | `GameIntegrationTests` + `AdaptiveResolutionGovernorTests` + `ConsoleMotionProfileTests` | **Not Yet Validated** | Ships with no-op adapter only; live Unreal Engine DRS title validation & M5 PR 2 WPF UI wiring pending |
+| **DirectX 11 & DirectX 12 GPU Execution Timestamps (`FlagEnableGpuTimestamps`)** | `gpu_timestamp_tests` + `NativeIpcProtocolTests` + MSVC DLL build | **Not Yet Validated** | Non-blocking 3-slot D3D11 & D3D12 timestamp rings; hardware overhead & accuracy validation pending; Vulkan/OpenGL report `Unsupported` |
+| **Game Integration Registry, Adaptive Resolution Governor & Console Motion Profiles (M3–M5, Complete in CI)** | `GameIntegrationTests` + `AdaptiveResolutionGovernorTests` + `ConsoleMotionProfileTests` | **Not Yet Validated** | Ships with no-op adapter only; live Unreal Engine DRS title & Windows desktop UI validation pending |
 
 ---
 
