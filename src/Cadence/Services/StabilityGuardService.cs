@@ -340,7 +340,8 @@ public sealed class StabilityGuardService : IDisposable
             {
                 AttachState = attachState,
                 AttachStateDetail = attachDetail,
-                VrrSupported = _orchestrator.IsVrrProviderSupported
+                VrrSupported = _orchestrator.IsVrrProviderSupported,
+                VrrCurrentlyEnabled = _orchestrator.IsVrrCurrentlyEnabled
             };
         }
 
@@ -363,7 +364,8 @@ public sealed class StabilityGuardService : IDisposable
             VrrRequested: false,
             VrrSupported: _orchestrator.IsVrrProviderSupported,
             HdrMode: ProfileHdrMode.Unchanged,
-            AudioSwitchRequested: false);
+            AudioSwitchRequested: false,
+            VrrCurrentlyEnabled: _orchestrator.IsVrrCurrentlyEnabled);
     }
 
     private void UpdateSessionMetadata(GameProfile profile, NativeEngineStatus status)
@@ -403,7 +405,11 @@ public sealed class StabilityGuardService : IDisposable
             VrrRequested: profile.SyncStrategy == SyncStrategy.Vrr,
             VrrSupported: _orchestrator.IsVrrProviderSupported,
             HdrMode: profile.HdrMode,
-            AudioSwitchRequested: !string.IsNullOrWhiteSpace(profile.TargetAudioDeviceId));
+            AudioSwitchRequested: !string.IsNullOrWhiteSpace(profile.TargetAudioDeviceId),
+            VrrCurrentlyEnabled: _orchestrator.IsVrrCurrentlyEnabled,
+            PacingMode: profile.PacingMode,
+            AllowTearingRequested: profile.AllowTearing,
+            GpuFencePacingRequested: profile.EnableGpuFencePacing);
     }
 
     private void StartSession(GameProfile profile, uint pid, NativeGraphicsApi api, DateTimeOffset now)

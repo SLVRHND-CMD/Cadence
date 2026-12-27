@@ -183,7 +183,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"- **Frame Consistency:** 1% low {diag.LatestFrame.OnePercentLowFps:0.0} FPS, P99 {diag.LatestFrame.P99FrameTimeMs:0.0} ms, jitter {diag.LatestFrame.JitterMs:0.0} ms");
             sb.AppendLine($"- **Scanout Jitter:** {diag.LatestFrame.ScanoutJitterMs:0.0} ms, **Scanout Judder:** {diag.LatestFrame.ScanoutJudderCount}");
             sb.AppendLine($"- **GPU Execution:** {FormatGpuExecution(diag)}");
-            sb.AppendLine($"- **GPU Wait:** {diag.LatestFrame.GpuWaitTimeMs:0.0} ms, **Active SyncInterval:** {(diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : diag.LatestFrame.ActiveSyncInterval.ToString())}");
+            sb.AppendLine($"- **GPU Wait:** {diag.LatestFrame.GpuWaitTimeMs:0.0} ms, **Active SyncInterval:** {FormatActiveSyncInterval(diag.LatestFrame)}");
             sb.AppendLine($"- **Active Boosts:** {FormatFlags(diag.ActiveOptimizations)}");
             sb.AppendLine();
             sb.AppendLine($"> {TelemetryDisclaimer}");
@@ -200,10 +200,13 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine("### Technical Details");
             sb.AppendLine($"- **Target FPS Mode:** {meta.TargetFpsLabel}");
             sb.AppendLine($"- **Sync Strategy:** {FormatSyncStrategy(meta.SyncStrategy)}");
+            sb.AppendLine($"- **Pacing Mode:** {meta.PacingMode}");
             sb.AppendLine($"- **Target Display:** {S(meta.TargetDisplayLabel)}");
-            sb.AppendLine($"- **VRR Requested / Supported:** {FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)}");
+            sb.AppendLine($"- **VRR Requested / Supported / Currently Enabled:** {FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)} / {FormatNullableBool(meta.VrrCurrentlyEnabled)}");
+            sb.AppendLine($"- **Allow Tearing / GPU Fence Requested:** {FormatBool(meta.AllowTearingRequested)} / {FormatBool(meta.GpuFencePacingRequested)}");
             sb.AppendLine($"- **HDR Automation:** {meta.HdrMode}");
             sb.AppendLine($"- **Audio Switch Requested:** {FormatBool(meta.AudioSwitchRequested)}");
+            AppendPresentDiagMarkdown(sb, diag.LatestFrame);
 
             if (diag.LatestSystem is { } sys)
             {
@@ -326,7 +329,7 @@ internal static partial class StabilityDiagnosticReportBuilder
         if (ctx.CurrentDiagnosis is { } diag)
         {
             string color = VerdictColor(diag.Verdict);
-            string syncText = diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : $"Fixed ({diag.LatestFrame.ActiveSyncInterval})";
+            string syncText = FormatActiveSyncInterval(diag.LatestFrame, htmlSubLabel: true);
             sb.AppendLine("<div class=\"card\">");
             sb.AppendLine($"<span class=\"badge\" style=\"background:{color}\">{E(diag.Verdict.ToString())}</span>");
             if (diag.Details is { } htmlDetails)
@@ -369,6 +372,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             }
             sb.AppendLine("<table>");
             AppendSessionMetadataHtmlRows(sb, meta, E, S);
+            AppendPresentDiagHtmlRows(sb, diag.LatestFrame, E);
             if (diag.LatestSystem is { } sys)
             {
                 sb.AppendLine($"<tr><th>Telemetry Freshness</th><td>{E(FormatSystemFreshness(diag))} (periodic Windows telemetry)</td></tr>");
@@ -451,8 +455,10 @@ internal static partial class StabilityDiagnosticReportBuilder
         sb.AppendLine($"<tr><th>Cadence Version</th><td>{E(meta.CadenceVersion)}</td></tr>");
         sb.AppendLine($"<tr><th>Target FPS Mode</th><td>{E(meta.TargetFpsLabel)}</td></tr>");
         sb.AppendLine($"<tr><th>Sync Strategy</th><td>{E(FormatSyncStrategy(meta.SyncStrategy))}</td></tr>");
+        sb.AppendLine($"<tr><th>Pacing Mode</th><td>{E(meta.PacingMode.ToString())}</td></tr>");
         sb.AppendLine($"<tr><th>Target Display</th><td>{E(S(meta.TargetDisplayLabel))}</td></tr>");
-        sb.AppendLine($"<tr><th>VRR Requested / Supported</th><td>{FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)}</td></tr>");
+        sb.AppendLine($"<tr><th>VRR Requested / Supported / Currently Enabled</th><td>{FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)} / {FormatNullableBool(meta.VrrCurrentlyEnabled)}</td></tr>");
+        sb.AppendLine($"<tr><th>Allow Tearing / GPU Fence Requested</th><td>{FormatBool(meta.AllowTearingRequested)} / {FormatBool(meta.GpuFencePacingRequested)}</td></tr>");
         sb.AppendLine($"<tr><th>HDR Automation</th><td>{E(meta.HdrMode.ToString())}</td></tr>");
         sb.AppendLine($"<tr><th>Audio Switch Requested</th><td>{FormatBool(meta.AudioSwitchRequested)}</td></tr>");
     }
@@ -465,8 +471,10 @@ internal static partial class StabilityDiagnosticReportBuilder
     {
         sb.AppendLine($"Target FPS Mode: {meta.TargetFpsLabel}");
         sb.AppendLine($"Sync Strategy: {FormatSyncStrategy(meta.SyncStrategy)}");
+        sb.AppendLine($"Pacing Mode: {meta.PacingMode}");
         sb.AppendLine($"Target Display: {S(meta.TargetDisplayLabel)}");
-        sb.AppendLine($"VRR Requested / Supported: {FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)}");
+        sb.AppendLine($"VRR Requested / Supported / Currently Enabled: {FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)} / {FormatNullableBool(meta.VrrCurrentlyEnabled)}");
+        sb.AppendLine($"Allow Tearing / GPU Fence Requested: {FormatBool(meta.AllowTearingRequested)} / {FormatBool(meta.GpuFencePacingRequested)}");
         sb.AppendLine($"HDR Automation: {meta.HdrMode}");
         sb.AppendLine($"Audio Switch Requested: {FormatBool(meta.AudioSwitchRequested)}");
         sb.AppendLine($"Active Boosts: {FormatFlags(flags)}");
@@ -487,7 +495,8 @@ internal static partial class StabilityDiagnosticReportBuilder
         AppendSessionConfigTextLines(sb, meta, flags, S);
         sb.AppendLine($"Scanout Jitter: {frame.ScanoutJitterMs:0.0} ms, Scanout Judder: {frame.ScanoutJudderCount}");
         sb.AppendLine($"GPU Execution: {FormatGpuExecution(diag)}");
-        sb.AppendLine($"GPU Wait: {frame.GpuWaitTimeMs:0.0} ms, Active SyncInterval: {(frame.ActiveSyncInterval == 0 ? "VRR (0)" : frame.ActiveSyncInterval.ToString())}");
+        sb.AppendLine($"GPU Wait: {frame.GpuWaitTimeMs:0.0} ms, Active SyncInterval: {FormatActiveSyncInterval(frame)}");
+        AppendPresentDiagText(sb, frame);
         if (sys is not null)
         {
             sb.AppendLine($"Telemetry Freshness: {FormatSystemFreshness(diag)} (periodic Windows telemetry)");
@@ -505,6 +514,100 @@ internal static partial class StabilityDiagnosticReportBuilder
             }
             sb.AppendLine($"Windows Power Saver Active: {(sys.IsPowerSaverPlanActive ? "Yes" : "No")}");
         }
+    }
+
+    internal static string FormatActiveSyncInterval(FrameStabilitySnapshot frame, bool htmlSubLabel = false)
+    {
+        if (!frame.PresentDiagFlags.HasFlag(NativePresentDiagFlags.HasSample))
+        {
+            if (frame.ActiveSyncInterval == 0)
+            {
+                return "VRR (0)";
+            }
+
+            return htmlSubLabel ? $"Fixed ({frame.ActiveSyncInterval})" : frame.ActiveSyncInterval.ToString();
+        }
+
+        if (frame.ActiveSyncInterval == 0)
+        {
+            return frame.PresentDiagFlags.HasFlag(NativePresentDiagFlags.PresentAllowTearing)
+                ? "0 (VRR Tearing)"
+                : "0 (No Tearing Flag)";
+        }
+
+        return htmlSubLabel ? $"Fixed ({frame.ActiveSyncInterval})" : frame.ActiveSyncInterval.ToString();
+    }
+
+    private static string FormatAvgScanoutInterval(FrameStabilitySnapshot frame) =>
+        frame.AvgScanoutIntervalMs > 0.0 && double.IsFinite(frame.AvgScanoutIntervalMs)
+            ? $"{frame.AvgScanoutIntervalMs:0.00} ms"
+            : "n/a";
+
+    private static string FormatScanoutSource(FrameStabilitySnapshot frame) =>
+        frame.PresentDiagFlags.HasFlag(NativePresentDiagFlags.ScanoutHardwareStats)
+            ? "DXGI_FRAME_STATISTICS (Hardware)"
+            : "Post-Present QPC (Fallback)";
+
+    private static void AppendPresentDiagText(StringBuilder sb, FrameStabilitySnapshot frame)
+    {
+        if (!frame.PresentDiagFlags.HasFlag(NativePresentDiagFlags.HasSample))
+        {
+            return;
+        }
+
+        NativePresentDiagFlags flags = frame.PresentDiagFlags;
+        sb.AppendLine();
+        sb.AppendLine("Presentation & VRR Path");
+        sb.AppendLine($"- SwapChain Creation Intercepted: {(flags.HasFlag(NativePresentDiagFlags.SwapChainIntercepted) ? "Yes (CreateSwapChain)" : "No (Late Attach)")}");
+        sb.AppendLine($"- SwapChain ALLOW_TEARING: {FormatBool(flags.HasFlag(NativePresentDiagFlags.SwapChainAllowTearing))}");
+        sb.AppendLine($"- Present ALLOW_TEARING Injected: {FormatBool(flags.HasFlag(NativePresentDiagFlags.PresentAllowTearing))}");
+        sb.AppendLine($"- Presentation Mode: {(flags.HasFlag(NativePresentDiagFlags.ExclusiveFullscreen) ? "Exclusive Fullscreen" : "Windowed / Borderless")}");
+        sb.AppendLine($"- Present SyncInterval (Raw -> Effective): {frame.RawSyncInterval} -> {frame.ActiveSyncInterval}");
+        sb.AppendLine($"- Waitable SwapChain Active: {(flags.HasFlag(NativePresentDiagFlags.WaitableSwapChainActive) ? "Yes (MaxFrameLatency=1)" : "No")}");
+        sb.AppendLine($"- Flip Model Upgraded: {FormatBool(flags.HasFlag(NativePresentDiagFlags.FlipUpgraded))}");
+        sb.AppendLine($"- Scanout Timing: avg {FormatAvgScanoutInterval(frame)}, jitter {frame.ScanoutJitterMs:0.00} ms, judder {frame.ScanoutJudderCount}, source {FormatScanoutSource(frame)}");
+    }
+
+    private static void AppendPresentDiagMarkdown(StringBuilder sb, FrameStabilitySnapshot frame)
+    {
+        if (!frame.PresentDiagFlags.HasFlag(NativePresentDiagFlags.HasSample))
+        {
+            return;
+        }
+
+        NativePresentDiagFlags flags = frame.PresentDiagFlags;
+        sb.AppendLine();
+        sb.AppendLine("### Presentation & VRR Path");
+        sb.AppendLine($"- **SwapChain Creation Intercepted:** {(flags.HasFlag(NativePresentDiagFlags.SwapChainIntercepted) ? "Yes (CreateSwapChain)" : "No (Late Attach)")}");
+        sb.AppendLine($"- **SwapChain ALLOW_TEARING:** {FormatBool(flags.HasFlag(NativePresentDiagFlags.SwapChainAllowTearing))}");
+        sb.AppendLine($"- **Present ALLOW_TEARING Injected:** {FormatBool(flags.HasFlag(NativePresentDiagFlags.PresentAllowTearing))}");
+        sb.AppendLine($"- **Presentation Mode:** {(flags.HasFlag(NativePresentDiagFlags.ExclusiveFullscreen) ? "Exclusive Fullscreen" : "Windowed / Borderless")}");
+        sb.AppendLine($"- **Present SyncInterval (Raw -> Effective):** {frame.RawSyncInterval} -> {frame.ActiveSyncInterval}");
+        sb.AppendLine($"- **Waitable SwapChain Active:** {(flags.HasFlag(NativePresentDiagFlags.WaitableSwapChainActive) ? "Yes (MaxFrameLatency=1)" : "No")}");
+        sb.AppendLine($"- **Flip Model Upgraded:** {FormatBool(flags.HasFlag(NativePresentDiagFlags.FlipUpgraded))}");
+        sb.AppendLine($"- **Scanout Timing:** avg {FormatAvgScanoutInterval(frame)}, jitter {frame.ScanoutJitterMs:0.00} ms, judder {frame.ScanoutJudderCount}, source {FormatScanoutSource(frame)}");
+    }
+
+    private static void AppendPresentDiagHtmlRows(
+        StringBuilder sb,
+        FrameStabilitySnapshot frame,
+        Func<string?, string> E)
+    {
+        if (!frame.PresentDiagFlags.HasFlag(NativePresentDiagFlags.HasSample))
+        {
+            return;
+        }
+
+        NativePresentDiagFlags flags = frame.PresentDiagFlags;
+        sb.AppendLine($"<tr><th colspan=\"2\">Presentation &amp; VRR Path</th></tr>");
+        sb.AppendLine($"<tr><th>SwapChain Creation Intercepted</th><td>{E(flags.HasFlag(NativePresentDiagFlags.SwapChainIntercepted) ? "Yes (CreateSwapChain)" : "No (Late Attach)")}</td></tr>");
+        sb.AppendLine($"<tr><th>SwapChain ALLOW_TEARING</th><td>{FormatBool(flags.HasFlag(NativePresentDiagFlags.SwapChainAllowTearing))}</td></tr>");
+        sb.AppendLine($"<tr><th>Present ALLOW_TEARING Injected</th><td>{FormatBool(flags.HasFlag(NativePresentDiagFlags.PresentAllowTearing))}</td></tr>");
+        sb.AppendLine($"<tr><th>Presentation Mode</th><td>{E(flags.HasFlag(NativePresentDiagFlags.ExclusiveFullscreen) ? "Exclusive Fullscreen" : "Windowed / Borderless")}</td></tr>");
+        sb.AppendLine($"<tr><th>Present SyncInterval (Raw -&gt; Effective)</th><td>{frame.RawSyncInterval} -&gt; {frame.ActiveSyncInterval}</td></tr>");
+        sb.AppendLine($"<tr><th>Waitable SwapChain Active</th><td>{E(flags.HasFlag(NativePresentDiagFlags.WaitableSwapChainActive) ? "Yes (MaxFrameLatency=1)" : "No")}</td></tr>");
+        sb.AppendLine($"<tr><th>Flip Model Upgraded</th><td>{FormatBool(flags.HasFlag(NativePresentDiagFlags.FlipUpgraded))}</td></tr>");
+        sb.AppendLine($"<tr><th>Scanout Timing</th><td>{E($"avg {FormatAvgScanoutInterval(frame)}, jitter {frame.ScanoutJitterMs:0.00} ms, judder {frame.ScanoutJudderCount}, source {FormatScanoutSource(frame)}")}</td></tr>");
     }
 
     internal static string FormatGpuExecution(StabilityDiagnosis diag)
@@ -559,6 +662,8 @@ internal static partial class StabilityDiagnosticReportBuilder
     };
 
     private static string FormatBool(bool value) => value ? "Yes" : "No";
+
+    private static string FormatNullableBool(bool? value) => value.HasValue ? FormatBool(value.Value) : "n/a";
 
     private static string SanitizeReportText(
         string? text,

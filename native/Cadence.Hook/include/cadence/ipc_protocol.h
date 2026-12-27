@@ -87,6 +87,28 @@ enum class GpuExecStatusCode : uint32_t {
     DeviceRemoved = 6,
 };
 
+enum PresentDiagFlags : uint32_t {
+    PresentDiagNone = 0,
+    PresentDiagHasSample = 1u << 0,
+    PresentDiagSwapChainIntercepted = 1u << 1,
+    PresentDiagSwapChainAllowTearing = 1u << 2,
+    PresentDiagPresentAllowTearing = 1u << 3,
+    PresentDiagExclusiveFullscreen = 1u << 4,
+    PresentDiagWaitableSwapChainActive = 1u << 5,
+    PresentDiagScanoutHardwareStats = 1u << 6,
+    PresentDiagFlipUpgraded = 1u << 7,
+};
+
+inline constexpr uint32_t kKnownPresentDiagFlagsMask =
+    PresentDiagHasSample |
+    PresentDiagSwapChainIntercepted |
+    PresentDiagSwapChainAllowTearing |
+    PresentDiagPresentAllowTearing |
+    PresentDiagExclusiveFullscreen |
+    PresentDiagWaitableSwapChainActive |
+    PresentDiagScanoutHardwareStats |
+    PresentDiagFlipUpgraded;
+
 inline constexpr uint32_t kKnownFeatureFlagsMask =
     FlagForceFlipModel |
     FlagAllowTearing |
@@ -163,8 +185,13 @@ struct IpcBlock {
     uint32_t gpu_exec_time_us;         // Valid only when gpu_exec_status == Available
     uint32_t gpu_exec_status;          // GpuExecStatusCode
 
-    // Reserved for future milestones (bytes 224..255)
-    uint8_t reserved[32];
+    // Hook-written per-frame presentation & VRR path diagnostics (bytes 224..235)
+    uint32_t present_diag_flags;       // PresentDiagFlags bitmask
+    uint32_t raw_sync_interval;        // SyncInterval passed by the game before Cadence policy
+    uint32_t avg_scanout_interval_us;  // Rolling mean scanout interval in microseconds
+
+    // Reserved for future milestones (bytes 236..255)
+    uint8_t reserved[20];
 };
 #pragma pack(pop)
 
@@ -205,6 +232,9 @@ static_assert(offsetof(IpcBlock, overlay_keyboard_hotkey) == 208);
 static_assert(offsetof(IpcBlock, stability_sequence) == 212);
 static_assert(offsetof(IpcBlock, gpu_exec_time_us) == 216);
 static_assert(offsetof(IpcBlock, gpu_exec_status) == 220);
-static_assert(offsetof(IpcBlock, reserved) == 224);
+static_assert(offsetof(IpcBlock, present_diag_flags) == 224);
+static_assert(offsetof(IpcBlock, raw_sync_interval) == 228);
+static_assert(offsetof(IpcBlock, avg_scanout_interval_us) == 232);
+static_assert(offsetof(IpcBlock, reserved) == 236);
 
 } // namespace cadence::ipc

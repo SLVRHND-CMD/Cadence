@@ -33,6 +33,16 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags.FlagEnableResourceInspector |
         NativeFeatureFlags.FlagEnableGpuTimestamps;
 
+    private const NativePresentDiagFlags KnownPresentDiagFlagsMask =
+        NativePresentDiagFlags.HasSample |
+        NativePresentDiagFlags.SwapChainIntercepted |
+        NativePresentDiagFlags.SwapChainAllowTearing |
+        NativePresentDiagFlags.PresentAllowTearing |
+        NativePresentDiagFlags.ExclusiveFullscreen |
+        NativePresentDiagFlags.WaitableSwapChainActive |
+        NativePresentDiagFlags.ScanoutHardwareStats |
+        NativePresentDiagFlags.FlipUpgraded;
+
     private static readonly HashSet<string> ProtectedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
         "",
@@ -268,7 +278,10 @@ public sealed class NativeEngineService : INativeEngineService
                             ? InstrumentationStatus.Available
                             : InstrumentationStatus.Unavailable)
                         : InstrumentationStatus.Unsupported,
-                    SampledAtUtc: DateTimeOffset.UtcNow)
+                    SampledAtUtc: DateTimeOffset.UtcNow,
+                    PresentDiagFlags: (NativePresentDiagFlags)block.PresentDiagFlags & KnownPresentDiagFlagsMask,
+                    RawSyncInterval: block.RawSyncInterval,
+                    AvgScanoutIntervalMs: block.AvgScanoutIntervalUs / 1000.0)
                 : null;
 
             return new NativeEngineStatus(

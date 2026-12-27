@@ -492,6 +492,47 @@ public sealed class NativeEngineServiceTests
         Assert.Equal(3u, status.StabilityTelemetry.ActiveSyncInterval);
     }
 
+    [Fact]
+    public void GetStatus_MapsPresentationDiagnosticsAndMasksUnknownBits()
+    {
+        var ipcStore = new FakeNativeIpcStore();
+        using var service = new NativeEngineService(
+            logger: NullAppLogger.Instance,
+            hookDllPath: "hook.dll",
+            ipcStore: ipcStore,
+            fileExists: _ => true,
+            findProcessIdentity: _ => (7777u, 100L),
+            injectDll: (uint _, string _, out string err) => { err = string.Empty; return true; },
+            isProcessAlive: (_, _) => true,
+            isReparsePoint: _ => false,
+            computeFileSha256: _ => "TESTHASH");
+
+        Assert.True(service.AttachAndConfigure("game.exe", new RationalFps(40, 1), NativePacingMode.WaitableSwapChain, NativeFeatureFlags.FlagVrrMode | NativeFeatureFlags.AllowTearing).Succeeded);
+
+        NativePresentDiagFlags knownFlags =
+            NativePresentDiagFlags.HasSample |
+            NativePresentDiagFlags.SwapChainIntercepted |
+            NativePresentDiagFlags.SwapChainAllowTearing |
+            NativePresentDiagFlags.PresentAllowTearing |
+            NativePresentDiagFlags.WaitableSwapChainActive |
+            NativePresentDiagFlags.ScanoutHardwareStats;
+
+        NativeIpcBlock telemetry = ipcStore.Current;
+        telemetry.HookedPid = 7777u;
+        telemetry.HeartbeatMs = unchecked((ulong)Environment.TickCount64);
+        telemetry.PresentDiagFlags = (uint)knownFlags | (1u << 28) | (1u << 31);
+        telemetry.RawSyncInterval = 1u;
+        telemetry.AvgScanoutIntervalUs = 25040u;
+        ipcStore.Write(in telemetry);
+
+        NativeEngineStatus status = service.GetStatus();
+        Assert.True(status.IsReceivingTelemetry);
+        Assert.NotNull(status.StabilityTelemetry);
+        Assert.Equal(knownFlags, status.StabilityTelemetry!.PresentDiagFlags);
+        Assert.Equal(1u, status.StabilityTelemetry.RawSyncInterval);
+        Assert.Equal(25.04, status.StabilityTelemetry.AvgScanoutIntervalMs, 3);
+    }
+
     private sealed class ThrowingAfterDisposeIpcStore : INativeIpcStore
     {
         private bool _disposed;

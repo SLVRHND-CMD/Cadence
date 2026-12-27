@@ -84,7 +84,10 @@ public sealed record FrameStabilitySnapshot(
     InstrumentationStatus GpuExecutionStatus = InstrumentationStatus.NotInstrumented,
     InstrumentationStatus GpuWaitStatus = InstrumentationStatus.NotInstrumented,
     InstrumentationStatus ScanoutStatus = InstrumentationStatus.NotInstrumented,
-    DateTimeOffset? SampledAtUtc = null)
+    DateTimeOffset? SampledAtUtc = null,
+    NativePresentDiagFlags PresentDiagFlags = NativePresentDiagFlags.None,
+    uint RawSyncInterval = 0,
+    double AvgScanoutIntervalMs = 0.0)
 {
     public FrameInstrumentationReport BuildInstrumentationReport(
         NativeGraphicsApi graphicsApi,
@@ -312,7 +315,11 @@ public sealed record SessionDiagnosticMetadata(
     bool VrrRequested,
     bool VrrSupported,
     ProfileHdrMode HdrMode,
-    bool AudioSwitchRequested);
+    bool AudioSwitchRequested,
+    bool? VrrCurrentlyEnabled = null,
+    NativePacingMode PacingMode = NativePacingMode.HybridWait,
+    bool AllowTearingRequested = false,
+    bool GpuFencePacingRequested = false);
 
 public sealed record SessionHealthSummary(
     string GameDisplayName,

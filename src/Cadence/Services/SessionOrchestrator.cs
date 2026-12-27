@@ -138,6 +138,11 @@ public sealed partial class SessionOrchestrator : IDisposable
         get { return _vrrProvider.IsSupported; }
     }
 
+    public bool? IsVrrCurrentlyEnabled
+    {
+        get { return _vrrProvider.IsSupported ? _vrrProvider.IsVrrEnabled() : null; }
+    }
+
     public void SyncWatchedProcesses()
     {
         lock (_sync)

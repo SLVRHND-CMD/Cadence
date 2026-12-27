@@ -42,7 +42,20 @@ void VerifyBinaryLayout() {
     static_assert(offsetof(IpcBlock, stability_sequence) == 212);
     static_assert(offsetof(IpcBlock, gpu_exec_time_us) == 216);
     static_assert(offsetof(IpcBlock, gpu_exec_status) == 220);
-    static_assert(offsetof(IpcBlock, reserved) == 224);
+    static_assert(offsetof(IpcBlock, present_diag_flags) == 224);
+    static_assert(offsetof(IpcBlock, raw_sync_interval) == 228);
+    static_assert(offsetof(IpcBlock, avg_scanout_interval_us) == 232);
+    static_assert(offsetof(IpcBlock, reserved) == 236);
+    static_assert(PresentDiagNone == 0u);
+    static_assert(PresentDiagHasSample == (1u << 0));
+    static_assert(PresentDiagSwapChainIntercepted == (1u << 1));
+    static_assert(PresentDiagSwapChainAllowTearing == (1u << 2));
+    static_assert(PresentDiagPresentAllowTearing == (1u << 3));
+    static_assert(PresentDiagExclusiveFullscreen == (1u << 4));
+    static_assert(PresentDiagWaitableSwapChainActive == (1u << 5));
+    static_assert(PresentDiagScanoutHardwareStats == (1u << 6));
+    static_assert(PresentDiagFlipUpgraded == (1u << 7));
+    static_assert(kKnownPresentDiagFlagsMask == 0xFFu);
     static_assert(FlagGpuFencePacing == (1u << 3));
     static_assert(FlagVrrMode == (1u << 4));
     static_assert(FlagFrameGenAware == (1u << 7));
@@ -214,11 +227,22 @@ void TestHostHookMemoryOwnershipAndDisconnect() {
     tel.scanout_jitter_us = 1500;
     tel.gpu_wait_time_us = 6000;
     tel.active_sync_interval = 3;
+    tel.gpu_exec_time_us = 11500;
+    tel.gpu_exec_status = static_cast<uint32_t>(ipc::GpuExecStatusCode::Available);
+    tel.present_diag_flags = ipc::PresentDiagHasSample | ipc::PresentDiagSwapChainIntercepted | ipc::PresentDiagPresentAllowTearing;
+    tel.raw_sync_interval = 1;
+    tel.avg_scanout_interval_us = 25010;
 
     client.WriteTelemetry(ipc::GraphicsApi::DirectX12, tel, ipc::FlagEnableOverlay);
     Expect(block.hooked_pid == 777u, "Writes hooked_pid");
     Expect(block.graphics_api == static_cast<uint32_t>(ipc::GraphicsApi::DirectX12), "Writes graphics_api");
     Expect(block.frame_count == 420u && block.heartbeat_ms == 123456ULL, "Writes frame_count and deterministic heartbeat");
+    Expect(block.gpu_exec_time_us == 11500u && block.gpu_exec_status == static_cast<uint32_t>(ipc::GpuExecStatusCode::Available),
+           "Writes gpu_exec telemetry");
+    Expect(block.present_diag_flags == tel.present_diag_flags &&
+               block.raw_sync_interval == 1u &&
+               block.avg_scanout_interval_us == 25010u,
+           "Writes presentation diagnostic telemetry");
 
     client.WriteOverlayOverride(7, 30, 0, ipc::PacingMode::WaitableSwapChain, ipc::OverlayHudMode::Graph, true);
     Expect(block.overlay_command_sequence == 7u, "Writes overlay_command_sequence");
@@ -226,12 +250,13 @@ void TestHostHookMemoryOwnershipAndDisconnect() {
     Expect(block.overlay_pacing_mode == 1u && block.overlay_hud_mode == 1u && block.overlay_visible == 1u,
            "Writes overlay override fields");
 
-    // Verify all host-owned regions (0..31, 140..187, 204..255) remain completely untouched
+    // Verify all host-owned regions (0..31, 140..187, 204..215, 236..255) remain completely untouched
     const auto* orig_bytes = reinterpret_cast<const uint8_t*>(&host_snapshot);
     const auto* cur_bytes = reinterpret_cast<const uint8_t*>(&block);
     Expect(std::memcmp(orig_bytes, cur_bytes, 32) == 0, "Host bytes 0..31 untouched");
     Expect(std::memcmp(orig_bytes + 140, cur_bytes + 140, 48) == 0, "Host bytes 140..187 untouched");
-    Expect(std::memcmp(orig_bytes + 204, cur_bytes + 204, 52) == 0, "Host/reserved bytes 204..255 untouched");
+    Expect(std::memcmp(orig_bytes + 204, cur_bytes + 204, 12) == 0, "Host bytes 204..215 untouched");
+    Expect(std::memcmp(orig_bytes + 236, cur_bytes + 236, 20) == 0, "Reserved bytes 236..255 untouched");
 
     // Another client PID disconnecting must NOT clear PID 777's telemetry
     IpcClient other_client;
@@ -246,9 +271,14 @@ void TestHostHookMemoryOwnershipAndDisconnect() {
            "Owning disconnect clears basic telemetry");
     Expect(block.scanout_judder_count == 0u && block.gpu_wait_time_us == 0u && block.active_sync_interval == 0u,
            "Owning disconnect clears extended telemetry");
+    Expect(block.gpu_exec_time_us == 0u && block.gpu_exec_status == 0u,
+           "Owning disconnect clears gpu_exec telemetry");
+    Expect(block.present_diag_flags == 0u && block.raw_sync_interval == 0u && block.avg_scanout_interval_us == 0u,
+           "Owning disconnect clears presentation diagnostic telemetry");
     Expect(std::memcmp(orig_bytes, cur_bytes, 32) == 0, "Host bytes 0..31 still untouched after disconnect");
     Expect(std::memcmp(orig_bytes + 140, cur_bytes + 140, 48) == 0, "Host bytes 140..187 still untouched after disconnect");
-    Expect(std::memcmp(orig_bytes + 204, cur_bytes + 204, 52) == 0, "Host/reserved bytes 204..255 still untouched after disconnect");
+    Expect(std::memcmp(orig_bytes + 204, cur_bytes + 204, 12) == 0, "Host bytes 204..215 still untouched after disconnect");
+    Expect(std::memcmp(orig_bytes + 236, cur_bytes + 236, 20) == 0, "Reserved bytes 236..255 still untouched after disconnect");
 }
 
 void TestConcurrentSeqlockNoTearing() {

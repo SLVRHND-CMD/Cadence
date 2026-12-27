@@ -1242,4 +1242,109 @@ public sealed class StabilityGuardTests
             Assert.Contains("[Redacted]", report);
         }
     }
+
+    [Fact]
+    public void StabilityDiagnosticReportBuilder_IncludesPresentationAndVrrDiagnostics()
+    {
+        DateTimeOffset now = new(2026, 12, 27, 12, 10, 0, TimeSpan.Zero);
+
+        // Case 1: Active VRR tearing with intercepted swapchain and hardware scanout stats.
+        var tearingSnap = Frame(120, 10.0) with
+        {
+            ActiveSyncInterval = 0u,
+            RawSyncInterval = 1u,
+            ScanoutJitterMs = 0.65,
+            ScanoutJudderCount = 0u,
+            AvgScanoutIntervalMs = 25.02,
+            PresentDiagFlags =
+                NativePresentDiagFlags.HasSample |
+                NativePresentDiagFlags.SwapChainIntercepted |
+                NativePresentDiagFlags.SwapChainAllowTearing |
+                NativePresentDiagFlags.PresentAllowTearing |
+                NativePresentDiagFlags.WaitableSwapChainActive |
+                NativePresentDiagFlags.ScanoutHardwareStats
+        };
+        var tearingDiag = new StabilityDiagnosis(
+            StabilityVerdict.Stable,
+            "Smooth pacing",
+            "Detail",
+            "Tip",
+            null,
+            null,
+            StabilityOptimizationFlags.None,
+            100.0,
+            0,
+            tearingSnap,
+            null,
+            now,
+            Instrumentation: tearingSnap.BuildInstrumentationReport(NativeGraphicsApi.DirectX12, now));
+        var tearingCtx = new StabilityReportContext(
+            CadenceVersion: "v1.7.0",
+            Metadata: new SessionDiagnosticMetadata(
+                "v1.7.0",
+                DiagnosticAttachState.ActiveTelemetry,
+                "Receiving live telemetry via DirectX12.",
+                "40 FPS (Balanced40)",
+                SyncStrategy.Vrr,
+                "Primary Display",
+                VrrRequested: true,
+                VrrSupported: true,
+                HdrMode: ProfileHdrMode.Unchanged,
+                AudioSwitchRequested: false,
+                VrrCurrentlyEnabled: true,
+                PacingMode: NativePacingMode.WaitableSwapChain,
+                AllowTearingRequested: true,
+                GpuFencePacingRequested: false),
+            CurrentDiagnosis: tearingDiag,
+            LastSessionSummary: null,
+            SessionActive: true,
+            SessionGameDisplayName: "RDR2",
+            SessionExeName: "RDR2.exe",
+            LastApi: NativeGraphicsApi.DirectX12);
+
+        foreach (string report in new[]
+        {
+            StabilityDiagnosticReportBuilder.BuildTextReport(tearingCtx, false),
+            StabilityDiagnosticReportBuilder.BuildMarkdownReport(tearingCtx, false),
+            StabilityDiagnosticReportBuilder.BuildHtmlReport(tearingCtx, false)
+        })
+        {
+            Assert.Contains("0 (VRR Tearing)", report);
+            Assert.Contains("Yes (CreateSwapChain)", report);
+            Assert.Contains("WaitableSwapChain", report);
+            Assert.Contains("Yes (MaxFrameLatency=1)", report);
+            Assert.Contains("DXGI_FRAME_STATISTICS (Hardware)", report);
+            Assert.Contains("25.02 ms", report);
+        }
+
+        // Case 2: Late attach fallback with exclusive fullscreen and no tearing flag.
+        var fallbackSnap = tearingSnap with
+        {
+            ActiveSyncInterval = 0u,
+            RawSyncInterval = 0u,
+            AvgScanoutIntervalMs = 24.80,
+            PresentDiagFlags =
+                NativePresentDiagFlags.HasSample |
+                NativePresentDiagFlags.ExclusiveFullscreen
+        };
+        var fallbackCtx = tearingCtx with
+        {
+            Metadata = tearingCtx.Metadata with { VrrCurrentlyEnabled = null },
+            CurrentDiagnosis = tearingDiag with { LatestFrame = fallbackSnap }
+        };
+
+        foreach (string report in new[]
+        {
+            StabilityDiagnosticReportBuilder.BuildTextReport(fallbackCtx, false),
+            StabilityDiagnosticReportBuilder.BuildMarkdownReport(fallbackCtx, false),
+            StabilityDiagnosticReportBuilder.BuildHtmlReport(fallbackCtx, false)
+        })
+        {
+            Assert.Contains("0 (No Tearing Flag)", report);
+            Assert.Contains("No (Late Attach)", report);
+            Assert.Contains("Exclusive Fullscreen", report);
+            Assert.Contains("Post-Present QPC (Fallback)", report);
+            Assert.Contains("24.80 ms", report);
+        }
+    }
 }
