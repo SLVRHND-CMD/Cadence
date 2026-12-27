@@ -20,6 +20,8 @@ add_library(cadence_pacer STATIC
     native/Cadence.Hook/src/swapchain_policy.cpp
     native/Cadence.Hook/src/overlay_state.cpp
     native/Cadence.Hook/src/present_arbiter.cpp
+    native/Cadence.Hook/src/rri_graph.cpp
+    native/Cadence.Hook/src/rri_classifier.cpp
     native/Cadence.Drivers/src/vrr_controller.cpp
 )
 target_include_directories(cadence_pacer PUBLIC
@@ -174,6 +176,17 @@ if(WIN32)
     endif()
 endif()
 
+option(CADENCE_BUILD_RRI_SANDBOX "Build controlled D3D11 RRI sandbox test app" OFF)
+if(WIN32 AND CADENCE_BUILD_RRI_SANDBOX)
+    add_executable(RriSandboxD3D11
+        tools/RriSandboxD3D11/main.cpp
+    )
+    target_link_libraries(RriSandboxD3D11 PRIVATE d3d11 dxgi user32)
+    if(MSVC)
+        target_compile_options(RriSandboxD3D11 PRIVATE /W4 /sdl /guard:cf)
+    endif()
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     foreach(test_name
@@ -183,6 +196,7 @@ if(BUILD_TESTING)
         dx12_queue_registry_tests
         ipc_client_tests
         hook_init_policy_tests
+        rri_graph_tests
     )
         add_executable(${test_name}
             native/tests/${test_name}.cpp
