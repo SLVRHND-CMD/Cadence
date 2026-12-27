@@ -99,6 +99,7 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(1u << 7, (uint)NativeFeatureFlags.FlagFrameGenAware);
         Assert.Equal(1u << 8, (uint)NativeFeatureFlags.FlagPlayStationGlyphs);
         Assert.Equal(1u << 9, (uint)NativeFeatureFlags.FlagEnableResourceInspector);
+        Assert.Equal(1u << 10, (uint)NativeFeatureFlags.FlagEnableGpuTimestamps);
     }
 
     [Fact]

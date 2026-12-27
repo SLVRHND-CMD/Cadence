@@ -72,6 +72,8 @@ void FramePacer::Reset() {
     last_work_time_us_ = 0;
     hitch_count_ = 0;
     budget_overrun_count_ = 0;
+    gpu_exec_time_us_ = 0;
+    gpu_exec_status_ = 0;
 
     use_pipelined_gpu_sync_ = false;
     serial_over_budget_streak_ = 0;
@@ -339,6 +341,8 @@ PacerTelemetry FramePacer::Telemetry() const {
     t.budget_overrun_count = budget_overrun_count_;
     t.scanout_judder_count = scanout_judder_count_;
     t.active_sync_interval = active_sync_interval_;
+    t.gpu_exec_time_us = gpu_exec_time_us_;
+    t.gpu_exec_status = gpu_exec_status_;
 
     if (window_count_ > 0) {
         int64_t total_ns = 0;

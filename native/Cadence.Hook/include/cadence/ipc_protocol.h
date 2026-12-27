@@ -74,6 +74,17 @@ enum FeatureFlags : uint32_t {
     FlagFrameGenAware = 1u << 7,
     FlagPlayStationGlyphs = 1u << 8,
     FlagEnableResourceInspector = 1u << 9,
+    FlagEnableGpuTimestamps = 1u << 10,
+};
+
+enum class GpuExecStatusCode : uint32_t {
+    NotInstrumented = 0,
+    Available = 1,
+    Unsupported = 2,
+    Unavailable = 3,
+    InvalidSample = 4,
+    Disjoint = 5,
+    DeviceRemoved = 6,
 };
 
 inline constexpr uint32_t kKnownFeatureFlagsMask =
@@ -86,7 +97,8 @@ inline constexpr uint32_t kKnownFeatureFlagsMask =
     FlagOverlayGraphMode |
     FlagFrameGenAware |
     FlagPlayStationGlyphs |
-    FlagEnableResourceInspector;
+    FlagEnableResourceInspector |
+    FlagEnableGpuTimestamps;
 
 #pragma pack(push, 8)
 struct IpcBlock {
@@ -147,8 +159,12 @@ struct IpcBlock {
     // Host-written odd/even seqlock for bytes 140..183 (bytes 212..215)
     uint32_t stability_sequence;
 
-    // Reserved for future milestones (bytes 216..255)
-    uint8_t reserved[40];
+    // Hook-written per-frame GPU execution timestamp telemetry (bytes 216..223)
+    uint32_t gpu_exec_time_us;         // Valid only when gpu_exec_status == Available
+    uint32_t gpu_exec_status;          // GpuExecStatusCode
+
+    // Reserved for future milestones (bytes 224..255)
+    uint8_t reserved[32];
 };
 #pragma pack(pop)
 
@@ -187,6 +203,8 @@ static_assert(offsetof(IpcBlock, active_sync_interval) == 200);
 static_assert(offsetof(IpcBlock, overlay_chord_preset) == 204);
 static_assert(offsetof(IpcBlock, overlay_keyboard_hotkey) == 208);
 static_assert(offsetof(IpcBlock, stability_sequence) == 212);
-static_assert(offsetof(IpcBlock, reserved) == 216);
+static_assert(offsetof(IpcBlock, gpu_exec_time_us) == 216);
+static_assert(offsetof(IpcBlock, gpu_exec_status) == 220);
+static_assert(offsetof(IpcBlock, reserved) == 224);
 
 } // namespace cadence::ipc

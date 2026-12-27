@@ -38,6 +38,7 @@ std::atomic<uint32_t> g_overlay_chord_preset{0};
 std::atomic<uint32_t> g_overlay_keyboard_hotkey{0};
 std::atomic<bool> g_use_playstation_glyphs{false};
 std::atomic<bool> g_want_resource_inspector{false};
+std::atomic<bool> g_want_gpu_timestamps{false};
 
 void SyncConfigLocked(const HookConfigSnapshot& cfg) {
     if (cfg.config_sequence == 0 || cfg.config_sequence == g_last_config_seq) {
@@ -51,6 +52,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         const bool fg_aware = (cfg.flags & ipc::FlagFrameGenAware) != 0u;
         const bool ps_glyphs = (cfg.flags & ipc::FlagPlayStationGlyphs) != 0u;
         const bool rri_enabled = (cfg.flags & ipc::FlagEnableResourceInspector) != 0u;
+        const bool gpu_ts_enabled = (cfg.flags & ipc::FlagEnableGpuTimestamps) != 0u;
 
         g_pacer.Configure(cfg.target_fps_num, cfg.target_fps_den, cfg.pacing_mode);
         g_pacer.SetFrameGenAware(fg_aware);
@@ -66,6 +68,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_overlay_keyboard_hotkey.store(cfg.overlay_keyboard_hotkey, std::memory_order_relaxed);
         g_use_playstation_glyphs.store(ps_glyphs, std::memory_order_relaxed);
         g_want_resource_inspector.store(rri_enabled, std::memory_order_relaxed);
+        g_want_gpu_timestamps.store(gpu_ts_enabled, std::memory_order_relaxed);
 
         const bool overlay_enabled = (cfg.flags & ipc::FlagEnableOverlay) != 0u;
 
@@ -90,7 +93,8 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
             ipc::FlagVrrMode |
             ipc::FlagFrameGenAware |
             ipc::FlagPlayStationGlyphs |
-            ipc::FlagEnableResourceInspector;
+            ipc::FlagEnableResourceInspector |
+            ipc::FlagEnableGpuTimestamps;
         uint32_t set_bits = 0;
         if (overlay_enabled) set_bits |= ipc::FlagEnableOverlay;
         if (gpu_fence) set_bits |= ipc::FlagGpuFencePacing;
@@ -98,6 +102,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         if (fg_aware) set_bits |= ipc::FlagFrameGenAware;
         if (ps_glyphs) set_bits |= ipc::FlagPlayStationGlyphs;
         if (rri_enabled) set_bits |= ipc::FlagEnableResourceInspector;
+        if (gpu_ts_enabled) set_bits |= ipc::FlagEnableGpuTimestamps;
 
         g_active_flags.fetch_and(~flag_mask, std::memory_order_relaxed);
         if (set_bits != 0u) {
@@ -117,9 +122,10 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_overlay_keyboard_hotkey.store(0u, std::memory_order_relaxed);
         g_use_playstation_glyphs.store(false, std::memory_order_relaxed);
         g_want_resource_inspector.store(false, std::memory_order_relaxed);
+        g_want_gpu_timestamps.store(false, std::memory_order_relaxed);
         g_overlay_state.SyncFromHostConfig(cfg.config_sequence, 0, 1, ipc::PacingMode::HybridWait, false);
         g_active_flags.fetch_and(
-            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware | ipc::FlagPlayStationGlyphs | ipc::FlagEnableResourceInspector),
+            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware | ipc::FlagPlayStationGlyphs | ipc::FlagEnableResourceInspector | ipc::FlagEnableGpuTimestamps),
             std::memory_order_relaxed);
     }
 }
@@ -294,6 +300,10 @@ bool IsResourceInspectorEnabled() {
     return g_want_resource_inspector.load(std::memory_order_relaxed);
 }
 
+bool WantGpuTimestamps() {
+    return g_want_gpu_timestamps.load(std::memory_order_relaxed);
+}
+
 static int64_t QueryNowNs() {
     static const int64_t freq = []() {
         LARGE_INTEGER f{};
@@ -324,6 +334,11 @@ bool UsePipelinedGpuSync() {
 void RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_refresh_count, bool is_hardware_stats) {
     std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
     g_pacer.RecordScanoutSample(scanout_qpc_ns, present_refresh_count, is_hardware_stats);
+}
+
+void RecordGpuExecutionSample(uint32_t gpu_exec_us, ipc::GpuExecStatusCode status) {
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    g_pacer.SetGpuExecutionSample(gpu_exec_us, status);
 }
 
 void SetActiveSyncInterval(uint32_t interval) {

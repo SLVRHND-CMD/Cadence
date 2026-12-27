@@ -52,10 +52,12 @@ uint32_t OverlayChordPreset();
 uint32_t OverlayKeyboardHotkey();
 bool UsePlayStationGlyphs();
 bool IsResourceInspectorEnabled();
+bool WantGpuTimestamps();
 
 bool ShouldSkipPresentForFrameGen();
 bool UsePipelinedGpuSync();
 void RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_refresh_count, bool is_hardware_stats);
+void RecordGpuExecutionSample(uint32_t gpu_exec_us, ipc::GpuExecStatusCode status);
 void SetActiveSyncInterval(uint32_t interval);
 void MarkFrameWorkStart();
 

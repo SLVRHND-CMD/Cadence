@@ -198,6 +198,7 @@ if(BUILD_TESTING)
         ipc_client_tests
         hook_init_policy_tests
         rri_graph_tests
+        gpu_timestamp_tests
     )
         add_executable(${test_name}
             native/tests/${test_name}.cpp
