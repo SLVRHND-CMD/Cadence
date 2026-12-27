@@ -59,12 +59,17 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 - Added one-time atomic pre-migration backup ([`LegacyConfigBackupHelper.cs`](src/Cadence/Services/LegacyConfigBackupHelper.cs) → `config.legacy-upscaler-backup.json`) in `ConfigStore` without touching `%AppData%\ConsoleModePro\Upscalers` or existing `.cmpro.orig` / manifest files.
 - Added standalone optional CLI utility `tools/Cadence.LegacyUpscalerRestore` (+ xUnit tests) for dry-run inspection and hash-verified restoration of legacy v1.x deployments (excluded from `Cadence.sln` and release bundles).
 
+### Phase B Foundations *(Implemented — CI/Unit-Tested; Hardware Validation Pending)*
+- **M1 PR 1–2 (Stability Guard 2.0 Managed Core — PR #31):** Added `InstrumentationStatus`, `MeasurementFreshness`, `MetricMeasurement`, `FrameInstrumentationReport`, strict `GpuExecutionTime` vs. `GpuWaitTime` separation, stale system-telemetry gating (`StaleSystemSampleThreshold = 5 s`), `DiagnosisConfidence`, structured `DiagnosisEvidence`, `StabilityDiagnosisDetails`, and redaction-safe Text/Markdown/HTML report explainability (`StabilityGuardTests`).
+- **M2 PR 1–3 (Read-Only Render Resource Inspector — D3D11 Prototype — PR #32, #33, #34):** Added pre-code spike gate (`docs/research/RENDER_RESOURCE_INSPECTOR_SPIKE.md`), platform-independent C++20 `cadence::rri` core (`rri_{model,ring_buffer,graph,classifier}` + 7th CTest target `rri_graph_tests`), optional Windows `tools/RriSandboxD3D11/` (`-DCADENCE_BUILD_RRI_SANDBOX=ON`, OFF by default), and strictly opt-in read-only `d3d11_rri_hook.{h,cpp}` gated by `FlagEnableResourceInspector = 1u << 9` (zero hooks when off).
+- **M3 PR 1 (Game Integration Registry & Transactional Rollback — PR #35):** Added `IGameIntegrationAdapter`, conservative `IntegrationMatcher` (blocks protected executables and rejects generic shipping exe names without identity evidence or user confirmation), `ConfigBoundaryValidator` (path containment, reparse-point rejection, SHA-256 external edit conflict detection, atomic write), `NoOpGameIntegrationAdapter`, `GameIntegrationRegistry`, and `GameSettingsTransactionCoordinator` (`GameIntegrationTests`).
+- **M4 PR 1 (Adaptive Resolution Governor & Arbitration — PR #37):** Added `AdaptiveResolutionGovernor` (conservative hysteresis, valid GPU execution gating, ineffective-step halt, rate cap, manual override pause) and `AdaptiveOptimizationArbitrator` (`AdaptiveResolutionGovernorTests`).
+
 ### Future / Planned *(Not Yet Implemented)*
-- **Stability Guard 2.0:** measurement source/status/freshness model, separate GPU execution vs. wait timing, and evidence-backed diagnosis confidence.
-- **Read-Only Render Resource Inspector (RRI):** metadata-only graphics-resource lifecycle and attachment tracking (starting with a controlled D3D11 sandbox validated offline against RenderDoc).
-- **Game-Native Adaptive Quality & Console Motion Profiles:** capability-driven per-game adapters with transactional rollback.
-- **Intel IGCL** hardware VRR control.
-- **ETW (Event Tracing for Windows)** zero-delay process interception before first swapchain creation.
+- **M1 PR 3:** Opt-in native DX11/DX12 GPU execution timestamp queries (disjoint-safe, bounded overhead, off-switch).
+- **M2 PR 4+:** Hardware RenderDoc validation of D3D11 RRI on `tools/RriSandboxD3D11`, D3D12 RRI (descriptor heap + command-list recorders, PIX-validated), and Khronos Vulkan Loader Layer (`VK_LAYER_CADENCE_rri`).
+- **M4 PR 2+ & M5:** First real Unreal Engine DRS adapter (self-built UE test project → one confirmed title) and capability-driven **Console Motion Profiles** + Simple/Advanced UI wiring.
+- **Deferred:** **Intel IGCL** hardware VRR control, **ETW (Event Tracing for Windows)** zero-delay process interception before first swapchain creation, and OpenGL RRI.
 
 ---
 
@@ -73,12 +78,12 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 ```text
 Cadence/
 ├── Cadence.sln
-├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 6 C++ CTest targets
+├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 7 C++ CTest targets
 ├── TROUBLESHOOTING.md                   # User-facing troubleshooting & legacy recovery guide
 ├── docs/
 │   ├── COMPATIBILITY_MATRIX.md          # Automated CI vs. physical hardware validation matrix & log
 │   ├── media/                           # README visual mockups & architecture diagram
-│   ├── research/                        # Pre-expansion audit & future RRI spike documents
+│   ├── research/                        # Pre-expansion audit & RENDER_RESOURCE_INSPECTOR_SPIKE.md
 │   └── release-notes/                   # Historical GitHub release notes (v1.1.0 – v1.7.0)
 ├── native/
 │   ├── Cadence.Hook/
@@ -87,23 +92,28 @@ Cadence/
 │   │   │   ├── ipc_client.h             # Platform-independent IPC client & test seam
 │   │   │   ├── dx12_queue_registry.h    # Authoritative DX12 swapchain queue registry
 │   │   │   ├── hook_init_policy.h       # Loader-lock-safe attach/init state machine
+│   │   │   ├── rri_{model,ring_buffer,graph,classifier}.h # Platform-independent read-only RRI core
 │   │   │   └── frame_pacer.h            # Sub-ms rational frame pacer & telemetry tracker
 │   │   └── src/
 │   │       ├── frame_pacer.cpp          # Platform-independent pacing & hitch recovery
 │   │       ├── ipc_client.cpp           # Shared-memory IPC client (Windows MMF + external test seam)
+│   │       ├── rri_graph.cpp / rri_classifier.cpp # Generational RRI graph & anti-heuristic classifier
+│   │       ├── d3d11_rri_hook.h/.cpp    # Opt-in read-only D3D11 RRI hook (zero cost when off)
 │   │       ├── dxgi_hook.h/.cpp         # DX11 & DX12 IDXGISwapChain Present/Create/Execute hooks
 │   │       ├── vulkan_hook.h/.cpp       # Vulkan vkQueuePresentKHR hooks
 │   │       ├── opengl_hook.h/.cpp       # OpenGL wglSwapBuffers hooks
 │   │       ├── overlay_renderer.cpp     # Dear ImGui HUD & Quick Access Menu
 │   │       └── dllmain.cpp              # Hook bootstrap, module pinning, timer resolution
 │   ├── Cadence.Drivers/                 # Native NVAPI (G-Sync) & ADLX (FreeSync) VRR driver DLL
-│   └── tests/                           # 6 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy)
+│   └── tests/                           # 7 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy, rri_graph)
 ├── src/
 │   ├── Cadence/                         # .NET 10 WPF x64 App (UI, Tray, Orchestrator, Injector)
 │   │   ├── Assets/                      # Cadence.png & Cadence.ico
-│   │   ├── Models/                      # AppConfig, GameProfile, CouchPcModels, StabilityModels
+│   │   ├── Models/                      # AppConfig, GameProfile, CouchPcModels, StabilityModels, GameIntegrationModels
 │   │   ├── Services/
-│   │   │   ├── Interfaces/              # IDisplayService, INativeEngineService, IProcessWatcher, IVrrProvider, IConfigStore
+│   │   │   ├── Interfaces/              # IDisplayService, INativeEngineService, IProcessWatcher, IVrrProvider, IConfigStore, IGameIntegrationAdapter
+│   │   │   ├── GameIntegrations/        # Registry, conservative matcher, boundary validator, No-Op adapter, transaction coordinator
+│   │   │   ├── AdaptiveQuality/         # AdaptiveResolutionGovernor & AdaptiveOptimizationArbitrator
 │   │   │   ├── NativeIpcProtocol.cs     # StructLayout-matched C# mirror of ipc_protocol.h
 │   │   │   ├── NativeEngineService.cs   # Shared-memory host + x64 DLL injector + telemetry reader
 │   │   │   ├── DisplayService.cs        # Win32 EnumDisplaySettingsW + DisplayConfig (refresh, primary, HDR)
@@ -119,6 +129,7 @@ Cadence/
 │   │   └── UI/                          # Dark-mode WPF MainWindow, AddGameDialog, TrayManager, DarkTheme
 │   └── Cadence.Tests/                   # xUnit test suite (mocked hardware/injection interfaces)
 ├── tools/
+│   ├── RriSandboxD3D11/                 # Optional self-authored D3D11 RRI sandbox (-DCADENCE_BUILD_RRI_SANDBOX=ON, OFF by default)
 │   ├── Cadence.LegacyUpscalerRestore/   # Standalone optional CLI for legacy v1.x manifest restoration
 │   └── Cadence.LegacyUpscalerRestore.Tests/ # Cross-platform net10.0 xUnit tests (14 tests)
 └── .github/workflows/ci.yml             # Windows (MSVC + .NET 10) & Linux (C++ core + legacy restore tests) CI
@@ -127,7 +138,7 @@ Cadence/
 ---
 
 ## 4. Shared-Memory IPC Contract (`Local\Cadence_IPC_v1`)
-The C# host owns the memory-mapped file (`IpcBlock` / `NativeIpcBlock`, exactly 256 bytes, 8-byte aligned, magic `0x434D5031`, version `1`) and writes configuration updates under an odd/even `config_sequence` seqlock (with a separate `stability_sequence` seqlock at offset `212` for host-written Stability Guard overlay data, leaving `reserved[40]` at offset `216`). The injected C++ hook polls `config_sequence` and publishes live telemetry back (`hooked_pid`, `graphics_api`, `frame_count`, `last_frametime_us`, `avg_fps_x100`, `heartbeat_ms`, Stability Guard metrics, and scanout telemetry). `FlagFrameGenAware` (`1u << 7`) is driven solely by the user's per-game `EnableFrameGenCoordination` setting.
+The C# host owns the memory-mapped file (`IpcBlock` / `NativeIpcBlock`, exactly 256 bytes, 8-byte aligned, magic `0x434D5031`, version `1`) and writes configuration updates under an odd/even `config_sequence` seqlock (with a separate `stability_sequence` seqlock at offset `212` for host-written Stability Guard overlay data, leaving `reserved[40]` at offset `216`). The injected C++ hook polls `config_sequence` and publishes live telemetry back (`hooked_pid`, `graphics_api`, `frame_count`, `last_frametime_us`, `avg_fps_x100`, `heartbeat_ms`, Stability Guard metrics, and scanout telemetry). `FlagFrameGenAware` (`1u << 7`) is driven solely by the user's per-game `EnableFrameGenCoordination` setting. `FlagEnableResourceInspector` (`1u << 9`) is an additive opt-in flag enabling the read-only D3D11 RRI hook (RRI graphs are exported out-of-band as JSON and never packed into `IpcBlock`).
 
 ---
 
