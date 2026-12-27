@@ -27,8 +27,8 @@ Copy this block for each test rig:
 
 | Area | Automated CI Coverage | Physical Hardware Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **Native C++20 Core (`frame_pacer`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`, `hook_init_policy`)** | Deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
-| **.NET 10 Control Center, Diagnostics, Upscaler & Portability** | Mocked xUnit suite (`Cadence.Tests`) | N/A (mocked hardware) | Privacy, DLSS preview, rollback & schema validation covered |
+| **Native C++20 Core (`frame_pacer`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`, `hook_init_policy`, `rri_graph_tests`)** | 7 deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
+| **.NET 10 Control Center, Stability Guard 2.0, Portability & Legacy Restore** | Mocked xUnit suite (`Cadence.Tests` + `Cadence.LegacyUpscalerRestore.Tests`) | N/A (mocked hardware) | Privacy, freshness, confidence/evidence, rollback & schema validation covered |
 | **AMD Radeon (ADLX / FreeSync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Adrenalin driver, display & VRR range below |
 | **NVIDIA GeForce (NVAPI / G-Sync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Game Ready driver, display & VRR range below |
 | **Intel Graphics (Fixed-Hz Fallback)** | Safe no-op fallback verified | **Not Yet Validated** | Intel IGCL hardware VRR is **not implemented** |
@@ -36,6 +36,8 @@ Copy this block for each test rig:
 | **DirectX 12 (Hook & Queue Registry)** | `dx12_queue_registry_tests` | **Not Yet Validated** | Verify multi-queue games & no device-removed errors |
 | **Vulkan (`vkQueuePresentKHR`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify DXGI-interop suppression & Alt-Tab recovery |
 | **OpenGL (`wglSwapBuffers`)** | `present_arbiter_tests` | **Not Yet Validated** | Verify pacing stability & overlay coexistence |
+| **DirectX 11 Read-Only RRI (`d3d11_rri_hook` + `RriSandboxD3D11`)** | `rri_graph_tests` + MSVC DLL build | **Not Yet Validated** | RenderDoc capture & `< 0.15 ms` CPU / `0.00 ms` GPU budget pending Windows hardware run |
+| **Game Integration Registry & Adaptive Resolution Governor (M3–M4)** | `GameIntegrationTests` + `AdaptiveResolutionGovernorTests` | **Not Yet Validated** | Ships with no-op adapter only; live Unreal Engine DRS title validation pending |
 
 ---
 
