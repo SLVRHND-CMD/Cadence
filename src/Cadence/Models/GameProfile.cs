@@ -61,6 +61,12 @@ public sealed class GameProfile
     public ProfileHdrMode HdrMode { get; set; } = ProfileHdrMode.Unchanged;
     public string TargetAudioDeviceId { get; set; } = string.Empty;
 
+    // Phase B M3+ opt-in Game Integration / Adaptive Quality preferences (disabled by default)
+    public bool EnableAdaptiveQuality { get; set; } = false;
+    public int AdaptiveMinRenderScalePercent { get; set; } = 75;
+    public int AdaptiveMaxRenderScalePercent { get; set; } = 100;
+    public string ConfirmedIntegrationAdapterId { get; set; } = string.Empty;
+
     public GameProfile Clone() => new()
     {
         Id = Id,
@@ -85,6 +91,10 @@ public sealed class GameProfile
         TargetDisplayDeviceName = TargetDisplayDeviceName,
         MakeTargetDisplayPrimary = MakeTargetDisplayPrimary,
         HdrMode = HdrMode,
-        TargetAudioDeviceId = TargetAudioDeviceId
+        TargetAudioDeviceId = TargetAudioDeviceId,
+        EnableAdaptiveQuality = EnableAdaptiveQuality,
+        AdaptiveMinRenderScalePercent = AdaptiveMinRenderScalePercent,
+        AdaptiveMaxRenderScalePercent = AdaptiveMaxRenderScalePercent,
+        ConfirmedIntegrationAdapterId = ConfirmedIntegrationAdapterId
     };
 }

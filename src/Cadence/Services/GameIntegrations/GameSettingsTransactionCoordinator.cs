@@ -6,11 +6,15 @@ namespace Cadence.Services.GameIntegrations;
 public sealed class GameSettingsTransactionCoordinator
 {
     private readonly GameIntegrationRegistry _registry;
+    private readonly ISettingsRecoveryStore? _recoveryStore;
 
-    public GameSettingsTransactionCoordinator(GameIntegrationRegistry registry)
+    public GameSettingsTransactionCoordinator(
+        GameIntegrationRegistry registry,
+        ISettingsRecoveryStore? recoveryStore = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
+        _recoveryStore = recoveryStore;
     }
 
     public async Task<GameSettingsTransactionResult> ExecuteAsync(
@@ -57,6 +61,14 @@ public sealed class GameSettingsTransactionCoordinator
         }
 
         GameSettingsSnapshot snapshot = await adapter.CaptureAsync(game, cancellationToken).ConfigureAwait(false);
+        _recoveryStore?.SaveRecoveryRecord(new GameSettingsRecoveryRecord(
+            SnapshotId: snapshot.SnapshotId,
+            AdapterId: adapter.Id,
+            GameExeName: game.ExeName,
+            CreatedAtUtc: snapshot.CapturedAtUtc,
+            Status: RestoreStatus.NoOp,
+            Warning: "Active transaction snapshot pending restoration.",
+            Snapshot: snapshot));
 
         ApplySettingsResult applyResult;
         try
@@ -93,7 +105,26 @@ public sealed class GameSettingsTransactionCoordinator
                 Summary: $"Apply failed ({applyResult.Summary}); rollback status: {rollback.Status}.");
         }
 
-        VerificationResult verifyResult = await adapter.VerifyAsync(game, changes, cancellationToken).ConfigureAwait(false);
+        VerificationResult verifyResult;
+        try
+        {
+            verifyResult = await adapter.VerifyAsync(game, changes, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            RestoreSettingsResult rollback = await SafeRestoreAsync(adapter, game, snapshot, cancellationToken).ConfigureAwait(false);
+            TransactionOutcome outcome = rollback.Status == RestoreStatus.Failed
+                ? TransactionOutcome.FailedAndRollbackFailed
+                : TransactionOutcome.RolledBackAfterVerificationFailure;
+            return new GameSettingsTransactionResult(
+                Outcome: outcome,
+                Snapshot: snapshot,
+                ApplyResult: applyResult,
+                VerificationResult: new VerificationResult(false, $"Verify threw: {ex.Message}", changes.Select(c => c.SettingKey).ToArray()),
+                RollbackResult: rollback,
+                Summary: $"Verification failed ({ex.Message}); rollback status: {rollback.Status}.");
+        }
+
         if (!verifyResult.Verified)
         {
             RestoreSettingsResult rollback = await SafeRestoreAsync(adapter, game, snapshot, cancellationToken).ConfigureAwait(false);
@@ -169,24 +200,46 @@ public sealed class GameSettingsTransactionCoordinator
         return null;
     }
 
-    private static async Task<RestoreSettingsResult> SafeRestoreAsync(
+    private async Task<RestoreSettingsResult> SafeRestoreAsync(
         IGameIntegrationAdapter adapter,
         GameIdentity game,
         GameSettingsSnapshot snapshot,
         CancellationToken cancellationToken)
     {
+        RestoreSettingsResult result;
         try
         {
-            return await adapter.RestoreAsync(game, snapshot, cancellationToken).ConfigureAwait(false);
+            result = await adapter.RestoreAsync(game, snapshot, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            return new RestoreSettingsResult(
+            result = new RestoreSettingsResult(
                 Status: RestoreStatus.Failed,
                 Summary: $"Restore threw: {ex.Message}",
                 RestoredKeys: [],
                 ConflictedKeys: [],
                 RecoveryRecordPersisted: false);
         }
+
+        if (result.Status is RestoreStatus.Restored or RestoreStatus.NoOp)
+        {
+            _recoveryStore?.ClearRecoveryRecord(snapshot.SnapshotId);
+            return result with { RecoveryRecordPersisted = false };
+        }
+
+        if (_recoveryStore is not null)
+        {
+            _recoveryStore.SaveRecoveryRecord(new GameSettingsRecoveryRecord(
+                SnapshotId: snapshot.SnapshotId,
+                AdapterId: adapter.Id,
+                GameExeName: game.ExeName,
+                CreatedAtUtc: snapshot.CapturedAtUtc,
+                Status: result.Status,
+                Warning: result.Summary,
+                Snapshot: snapshot));
+            return result with { RecoveryRecordPersisted = true };
+        }
+
+        return result;
     }
 }

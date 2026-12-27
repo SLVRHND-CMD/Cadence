@@ -152,13 +152,21 @@ public static class ProfilePortabilityService
             ? Path.GetFileNameWithoutExtension(normalizedExe)
             : raw.DisplayName.Trim();
 
-        // Never trust local filesystem paths, machine-specific device IDs, or auto-injection triggers from imported files.
+        // Never trust local filesystem paths, machine-specific device IDs, or auto-injection/config-write triggers from imported files.
         clean.ExePath = string.Empty;
         clean.TargetDisplayDeviceName = string.Empty;
         clean.TargetAudioDeviceId = string.Empty;
         clean.AutoApply = false;
+        clean.EnableAdaptiveQuality = false;
 
         clean.CustomTargetFps = Math.Clamp(clean.CustomTargetFps, 15, 360);
+        clean.AdaptiveMinRenderScalePercent = Math.Clamp(clean.AdaptiveMinRenderScalePercent, 50, 100);
+        clean.AdaptiveMaxRenderScalePercent = Math.Clamp(
+            clean.AdaptiveMaxRenderScalePercent,
+            clean.AdaptiveMinRenderScalePercent,
+            100);
+        clean.ConfirmedIntegrationAdapterId = SanitizeAdapterId(clean.ConfirmedIntegrationAdapterId);
+
         if (!Enum.IsDefined(clean.TargetFpsMode)) clean.TargetFpsMode = TargetFpsMode.Balanced40;
         if (!Enum.IsDefined(clean.SyncStrategy)) clean.SyncStrategy = SyncStrategy.FixedIntegerRefresh;
         if (!Enum.IsDefined(clean.PacingMode)) clean.PacingMode = NativePacingMode.HybridWait;
@@ -166,6 +174,22 @@ public static class ProfilePortabilityService
         if (!Enum.IsDefined(clean.HdrMode)) clean.HdrMode = ProfileHdrMode.Unchanged;
 
         return clean;
+    }
+
+    private static string SanitizeAdapterId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(':'))
+        {
+            return string.Empty;
+        }
+
+        return trimmed;
     }
 
     private static void ApplyPortableSettings(GameProfile existing, GameProfile sanitized)
@@ -190,6 +214,9 @@ public static class ProfilePortabilityService
         existing.EnableFrameGenCoordination = sanitized.EnableFrameGenCoordination;
         existing.MakeTargetDisplayPrimary = sanitized.MakeTargetDisplayPrimary;
         existing.HdrMode = sanitized.HdrMode;
+        existing.AdaptiveMinRenderScalePercent = sanitized.AdaptiveMinRenderScalePercent;
+        existing.AdaptiveMaxRenderScalePercent = sanitized.AdaptiveMaxRenderScalePercent;
+        existing.ConfirmedIntegrationAdapterId = sanitized.ConfirmedIntegrationAdapterId;
     }
 
     private static List<GameProfile?> ParseIncomingProfiles(string json)
