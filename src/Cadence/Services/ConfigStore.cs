@@ -104,6 +104,20 @@ public sealed class ConfigStore : IConfigStore
                     {
                         p.DefaultOverlayHudMode = NativeOverlayHudMode.Mini;
                     }
+                    if (!Enum.IsDefined(p.ConsoleMotionPreset))
+                    {
+                        p.ConsoleMotionPreset = ConsoleMotionPreset.Balanced;
+                    }
+                    if (!Enum.IsDefined(p.MotionBlurPreference))
+                    {
+                        p.MotionBlurPreference = MotionBlurPreference.GameDefault;
+                    }
+                    p.AdaptiveMinScalePercent = double.IsFinite(p.AdaptiveMinScalePercent)
+                        ? Math.Clamp(p.AdaptiveMinScalePercent, 50.0, 100.0)
+                        : 67.0;
+                    p.AdaptiveMaxScalePercent = double.IsFinite(p.AdaptiveMaxScalePercent)
+                        ? Math.Clamp(p.AdaptiveMaxScalePercent, p.AdaptiveMinScalePercent, 100.0)
+                        : 100.0;
                 }
                 return config;
             }

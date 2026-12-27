@@ -293,9 +293,16 @@ public partial class MainWindow
         MakePrimaryDisplayCheck.IsChecked = profile.MakeTargetDisplayPrimary;
         SelectComboByTag(HdrModeCombo, profile.HdrMode.ToString());
 
+        AdaptiveQualityCheck.IsChecked = profile.EnableAdaptiveQuality;
+        SelectComboByTag(ConsoleMotionPresetCombo, profile.ConsoleMotionPreset.ToString());
+        SelectComboByTag(MotionBlurPreferenceCombo, profile.MotionBlurPreference.ToString());
+        AdaptiveMinScaleTextBox.Text = profile.AdaptiveMinScalePercent.ToString("0.#");
+        AdaptiveMaxScaleTextBox.Text = profile.AdaptiveMaxScalePercent.ToString("0.#");
+
         _suppressUiEvents = false;
         ApplyUiComplexityMode();
         RefreshStabilityGuardUi();
+        RefreshAdaptiveQualityUi(profile);
     }
 
     private void ApplyUiComplexityMode()
@@ -403,6 +410,10 @@ public partial class MainWindow
         => SaveEditorToSelectedProfile(reloadProfileList: false);
     private void CustomFpsTextBox_LostFocus(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
     private void SteamAppIdTextBox_LostFocus(object sender, RoutedEventArgs e) => SaveEditorToSelectedProfile();
+    private void AdaptiveQualityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => SaveEditorToSelectedProfile(reloadProfileList: false);
+    private void AdaptiveScaleTextBox_LostFocus(object sender, RoutedEventArgs e)
+        => SaveEditorToSelectedProfile(reloadProfileList: false);
 
     private void SaveEditorToSelectedProfile(bool reloadProfileList = true)
     {
@@ -464,14 +475,133 @@ public partial class MainWindow
         }
         profile.TargetAudioDeviceId = GetSelectedComboTag(TargetAudioCombo);
 
+        if (AdaptiveQualityCheck.IsEnabled)
+        {
+            profile.EnableAdaptiveQuality = AdaptiveQualityCheck.IsChecked == true;
+        }
+        if (Enum.TryParse<ConsoleMotionPreset>(GetSelectedComboTag(ConsoleMotionPresetCombo), out ConsoleMotionPreset motionPreset))
+        {
+            profile.ConsoleMotionPreset = motionPreset;
+        }
+        if (Enum.TryParse<MotionBlurPreference>(GetSelectedComboTag(MotionBlurPreferenceCombo), out MotionBlurPreference blurPref))
+        {
+            profile.MotionBlurPreference = blurPref;
+        }
+        if (double.TryParse(AdaptiveMinScaleTextBox.Text, out double minScale) && double.IsFinite(minScale))
+        {
+            profile.AdaptiveMinScalePercent = Math.Clamp(minScale, 50.0, 100.0);
+        }
+        if (double.TryParse(AdaptiveMaxScaleTextBox.Text, out double maxScale) && double.IsFinite(maxScale))
+        {
+            profile.AdaptiveMaxScalePercent = Math.Clamp(maxScale, profile.AdaptiveMinScalePercent, 100.0);
+        }
+        else
+        {
+            profile.AdaptiveMaxScalePercent = Math.Max(profile.AdaptiveMinScalePercent, profile.AdaptiveMaxScalePercent);
+        }
+
         _configStore.SaveConfig(_config);
         _orchestrator.SyncWatchedProcesses();
         _orchestrator.UpdateActiveProfileIfMatching(profile);
+        RefreshAdaptiveQualityUi(profile);
 
         if (reloadProfileList)
         {
             int selectedIdx = ProfilesListBox.SelectedIndex;
             ReloadProfilesList(selectedIdx);
+        }
+    }
+
+    private void RefreshAdaptiveQualityUi(GameProfile? profile)
+    {
+        if (AdaptiveQualityCheck is null || AdaptiveQualityStatusText is null)
+        {
+            return;
+        }
+
+        if (profile is null)
+        {
+            AdaptiveQualityCheck.IsEnabled = false;
+            AdaptiveQualityBadgeText.Text = "Off";
+            AdaptiveQualityStatusText.Text = "Select a game profile.";
+            if (MotionBlurPreferenceCombo is not null) MotionBlurPreferenceCombo.IsEnabled = false;
+            if (AdaptiveMinScaleTextBox is not null) AdaptiveMinScaleTextBox.IsEnabled = false;
+            if (AdaptiveMaxScaleTextBox is not null) AdaptiveMaxScaleTextBox.IsEnabled = false;
+            if (AdaptiveAdapterInfoText is not null) AdaptiveAdapterInfoText.Text = "Adapter: None";
+            if (AdaptivePreviewSummaryText is not null) AdaptivePreviewSummaryText.Text = string.Empty;
+            return;
+        }
+
+        var identity = new GameIdentity(
+            ExeName: profile.ExeName,
+            NormalizedExePath: string.IsNullOrWhiteSpace(profile.ExePath) ? null : profile.ExePath,
+            DisplayName: profile.DisplayName);
+
+        IntegrationCapabilityReport report = _integrationRegistry.Inspect(identity);
+        ConsoleMotionProfilePreview preview = _motionProfileService.BuildPreview(
+            profile,
+            profile.ConsoleMotionPreset,
+            report,
+            profile.MotionBlurPreference,
+            profile.AdaptiveMinScalePercent,
+            profile.AdaptiveMaxScalePercent);
+        AdaptiveQualityStatusPresentation status = _motionProfileService.ResolveStatus(
+            profile.EnableAdaptiveQuality,
+            report,
+            latestDiagnosis: _stabilityGuard?.CurrentDiagnosis);
+
+        bool prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        AdaptiveQualityCheck.IsEnabled = status.CanEnableAdaptiveQuality;
+        if (!status.CanEnableAdaptiveQuality && AdaptiveQualityCheck.IsChecked == true)
+        {
+            AdaptiveQualityCheck.IsChecked = false;
+        }
+        _suppressUiEvents = prevSuppress;
+
+        AdaptiveQualityBadgeText.Text = status.BadgeText;
+        AdaptiveQualityStatusText.Text = status.PlainLanguageMessage;
+        string badgeBrushKey = status.Status switch
+        {
+            AdaptiveQualityUiStatus.Active => "SuccessBrush",
+            AdaptiveQualityUiStatus.PausedManualSettingsChanged => "WarningBrush",
+            AdaptiveQualityUiStatus.RestorationNeeded => "DangerBrush",
+            _ => "TextSecondaryBrush"
+        };
+        AdaptiveQualityBadgeText.Foreground = (Brush)FindResource(badgeBrushKey);
+
+        if (MotionBlurPreferenceCombo is not null)
+        {
+            MotionBlurPreferenceCombo.IsEnabled = preview.NativeMotionBlurSupported;
+        }
+        if (AdaptiveMinScaleTextBox is not null)
+        {
+            AdaptiveMinScaleTextBox.IsEnabled = preview.IsAdaptiveQualitySupported;
+        }
+        if (AdaptiveMaxScaleTextBox is not null)
+        {
+            AdaptiveMaxScaleTextBox.IsEnabled = preview.IsAdaptiveQualitySupported;
+        }
+
+        if (AdaptiveAdapterInfoText is not null)
+        {
+            string supportedFlags = report.Capabilities.Count == 0
+                ? "None"
+                : string.Join(", ", report.Capabilities.Where(c => c.IsSupported).Select(c => $"{c.Kind} ({c.ApplicationMode})"));
+            AdaptiveAdapterInfoText.Text =
+                $"Adapter: {report.AdapterDisplayName} ({report.AdapterId} v{report.AdapterVersion}) • Match: {report.Match.Confidence} • Capabilities: {(string.IsNullOrEmpty(supportedFlags) ? "None" : supportedFlags)}";
+        }
+
+        if (AdaptivePreviewSummaryText is not null)
+        {
+            var lines = new List<string> { preview.PlainLanguageSummary };
+            if (preview.SkippedUnsupportedItems.Count > 0)
+            {
+                lines.Add($"Skipped: {string.Join(" | ", preview.SkippedUnsupportedItems)}");
+            }
+            lines.Add(preview.FrameGenCoordinationNote);
+            lines.Add(preview.ExternalUpscalerNote);
+            AdaptivePreviewSummaryText.Text = string.Join("\n", lines);
         }
     }
 

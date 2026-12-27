@@ -266,6 +266,8 @@ public partial class MainWindow
             StabilityRecommendationText.Visibility = Visibility.Collapsed;
             ApplyRecommendedTierButton.Visibility = Visibility.Collapsed;
         }
+
+        RefreshAdaptiveQualityUi(SelectedProfile);
     }
 
     private void ApplyRecommendedTierButton_Click(object sender, RoutedEventArgs e)

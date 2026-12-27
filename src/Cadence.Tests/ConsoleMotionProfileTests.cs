@@ -1,4 +1,6 @@
+using System.IO;
 using Cadence.Models;
+using Cadence.Services;
 using Cadence.Services.AdaptiveQuality;
 using Xunit;
 
@@ -308,5 +310,113 @@ public sealed class ConsoleMotionProfileTests
             capabilityReport: drsReport);
         Assert.Equal(AdaptiveQualityUiStatus.Monitoring, baseline.Status);
         Assert.Equal("Monitoring — collecting a baseline", baseline.PlainLanguageMessage);
+    }
+
+    [Fact]
+    public void GameProfile_Clone_CopiesAdaptiveQualityAndConsoleMotionFields()
+    {
+        var original = new GameProfile
+        {
+            DisplayName = "Clone Test",
+            ExeName = "clonetest.exe",
+            EnableAdaptiveQuality = true,
+            ConsoleMotionPreset = ConsoleMotionPreset.Adaptive,
+            MotionBlurPreference = MotionBlurPreference.Low,
+            AdaptiveMinScalePercent = 62.5,
+            AdaptiveMaxScalePercent = 95.0
+        };
+
+        GameProfile clone = original.Clone();
+
+        Assert.True(clone.EnableAdaptiveQuality);
+        Assert.Equal(ConsoleMotionPreset.Adaptive, clone.ConsoleMotionPreset);
+        Assert.Equal(MotionBlurPreference.Low, clone.MotionBlurPreference);
+        Assert.Equal(62.5, clone.AdaptiveMinScalePercent);
+        Assert.Equal(95.0, clone.AdaptiveMaxScalePercent);
+    }
+
+    [Fact]
+    public void ConfigStore_LoadConfig_SanitizesInvalidAdaptiveQualityFieldsAndDefaultsLegacyProfilesOff()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"cadence-m5-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string configPath = Path.Combine(tempDir, "config.json");
+            const string json = """
+                {
+                  "Profiles": [
+                    {
+                      "ExeName": "legacy.exe",
+                      "DisplayName": "Legacy Game"
+                    },
+                    {
+                      "ExeName": "invalid.exe",
+                      "DisplayName": "Invalid Bounds",
+                      "ConsoleMotionPreset": 999,
+                      "MotionBlurPreference": 999,
+                      "AdaptiveMinScalePercent": 10.0,
+                      "AdaptiveMaxScalePercent": 20.0
+                    }
+                  ]
+                }
+                """;
+            File.WriteAllText(configPath, json);
+
+            var store = new ConfigStore(tempDir);
+            AppConfig loaded = store.LoadConfig();
+
+            Assert.Equal(2, loaded.Profiles.Count);
+
+            GameProfile legacy = loaded.Profiles[0];
+            Assert.False(legacy.EnableAdaptiveQuality);
+            Assert.Equal(ConsoleMotionPreset.Balanced, legacy.ConsoleMotionPreset);
+            Assert.Equal(MotionBlurPreference.GameDefault, legacy.MotionBlurPreference);
+            Assert.Equal(67.0, legacy.AdaptiveMinScalePercent);
+            Assert.Equal(100.0, legacy.AdaptiveMaxScalePercent);
+
+            GameProfile invalid = loaded.Profiles[1];
+            Assert.False(invalid.EnableAdaptiveQuality);
+            Assert.Equal(ConsoleMotionPreset.Balanced, invalid.ConsoleMotionPreset);
+            Assert.Equal(MotionBlurPreference.GameDefault, invalid.MotionBlurPreference);
+            Assert.Equal(50.0, invalid.AdaptiveMinScalePercent);
+            Assert.Equal(50.0, invalid.AdaptiveMaxScalePercent);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ProfilePortabilityService_Import_SanitizesAdaptiveQualityBoundsAndDisablesAutoEnable()
+    {
+        const string json = """
+            {
+              "SchemaVersion": 1,
+              "Profiles": [
+                {
+                  "ExeName": "portable.exe",
+                  "DisplayName": "Portable Game",
+                  "EnableAdaptiveQuality": true,
+                  "ConsoleMotionPreset": "Cinematic",
+                  "MotionBlurPreference": "Cinematic",
+                  "AdaptiveMinScalePercent": 120.0,
+                  "AdaptiveMaxScalePercent": 30.0
+                }
+              ]
+            }
+            """;
+
+        var targets = new List<GameProfile>();
+        ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, targets);
+
+        Assert.Equal(1, result.ImportedCount);
+        GameProfile imported = Assert.Single(targets);
+        Assert.False(imported.EnableAdaptiveQuality);
+        Assert.Equal(ConsoleMotionPreset.Cinematic, imported.ConsoleMotionPreset);
+        Assert.Equal(MotionBlurPreference.Cinematic, imported.MotionBlurPreference);
+        Assert.Equal(100.0, imported.AdaptiveMinScalePercent);
+        Assert.Equal(100.0, imported.AdaptiveMaxScalePercent);
     }
 }

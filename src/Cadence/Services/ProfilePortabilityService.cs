@@ -157,6 +157,7 @@ public static class ProfilePortabilityService
         clean.TargetDisplayDeviceName = string.Empty;
         clean.TargetAudioDeviceId = string.Empty;
         clean.AutoApply = false;
+        clean.EnableAdaptiveQuality = false;
 
         clean.CustomTargetFps = Math.Clamp(clean.CustomTargetFps, 15, 360);
         if (!Enum.IsDefined(clean.TargetFpsMode)) clean.TargetFpsMode = TargetFpsMode.Balanced40;
@@ -164,6 +165,14 @@ public static class ProfilePortabilityService
         if (!Enum.IsDefined(clean.PacingMode)) clean.PacingMode = NativePacingMode.HybridWait;
         if (!Enum.IsDefined(clean.DefaultOverlayHudMode)) clean.DefaultOverlayHudMode = NativeOverlayHudMode.Mini;
         if (!Enum.IsDefined(clean.HdrMode)) clean.HdrMode = ProfileHdrMode.Unchanged;
+        if (!Enum.IsDefined(clean.ConsoleMotionPreset)) clean.ConsoleMotionPreset = ConsoleMotionPreset.Balanced;
+        if (!Enum.IsDefined(clean.MotionBlurPreference)) clean.MotionBlurPreference = MotionBlurPreference.GameDefault;
+        clean.AdaptiveMinScalePercent = double.IsFinite(clean.AdaptiveMinScalePercent)
+            ? Math.Clamp(clean.AdaptiveMinScalePercent, 50.0, 100.0)
+            : 67.0;
+        clean.AdaptiveMaxScalePercent = double.IsFinite(clean.AdaptiveMaxScalePercent)
+            ? Math.Clamp(clean.AdaptiveMaxScalePercent, clean.AdaptiveMinScalePercent, 100.0)
+            : 100.0;
 
         return clean;
     }
@@ -188,6 +197,10 @@ public static class ProfilePortabilityService
         existing.EnableGpuFencePacing = sanitized.EnableGpuFencePacing;
         existing.EnableVrrSafeCap = sanitized.EnableVrrSafeCap;
         existing.EnableFrameGenCoordination = sanitized.EnableFrameGenCoordination;
+        existing.ConsoleMotionPreset = sanitized.ConsoleMotionPreset;
+        existing.MotionBlurPreference = sanitized.MotionBlurPreference;
+        existing.AdaptiveMinScalePercent = sanitized.AdaptiveMinScalePercent;
+        existing.AdaptiveMaxScalePercent = sanitized.AdaptiveMaxScalePercent;
         existing.MakeTargetDisplayPrimary = sanitized.MakeTargetDisplayPrimary;
         existing.HdrMode = sanitized.HdrMode;
     }
