@@ -73,6 +73,7 @@ enum FeatureFlags : uint32_t {
     FlagOverlayGraphMode = 1u << 6,
     FlagFrameGenAware = 1u << 7,
     FlagPlayStationGlyphs = 1u << 8,
+    FlagEnableResourceInspector = 1u << 9,
 };
 
 inline constexpr uint32_t kKnownFeatureFlagsMask =
@@ -84,7 +85,8 @@ inline constexpr uint32_t kKnownFeatureFlagsMask =
     FlagOverlayStartHidden |
     FlagOverlayGraphMode |
     FlagFrameGenAware |
-    FlagPlayStationGlyphs;
+    FlagPlayStationGlyphs |
+    FlagEnableResourceInspector;
 
 #pragma pack(push, 8)
 struct IpcBlock {

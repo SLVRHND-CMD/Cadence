@@ -1,4 +1,5 @@
 #include "dxgi_hook.h"
+#include "d3d11_rri_hook.h"
 #include "hook_runtime.h"
 #include "overlay_renderer.h"
 #include "cadence/dx12_queue_registry.h"
@@ -90,6 +91,7 @@ std::atomic<bool> g_initialized{false};
 std::atomic<bool> g_in_internal_create{false};
 std::atomic<uint32_t> g_detected_api{static_cast<uint32_t>(ipc::GraphicsApi::Unknown)};
 std::atomic<uint64_t> g_dx12_registry_gen{1};
+std::atomic<uint64_t> g_rri_frame_counter{0};
 thread_local bool t_in_internal_dx12_execute = false;
 thread_local bool t_in_resize_buffers = false;
 thread_local ID3D12CommandQueue* t_last_observed_dx12_queue = nullptr;
@@ -884,13 +886,28 @@ HRESULT ExecuteDxgiPresentPipeline(
 
     // 4. Pace at the Present() boundary and render overlay.
     DxgiOverlayContext cb_ctx{ self, api };
-    hook_runtime::ProcessPresentBoundary(
-        api,
-        depth_before,
-        &DxgiOverlayCallback,
-        &cb_ctx,
-        gpu_wait_us,
-        is_fg_interpolated);
+    {
+        d3d11_rri::ScopedInternalGuard rri_overlay_guard;
+        hook_runtime::ProcessPresentBoundary(
+            api,
+            depth_before,
+            &DxgiOverlayCallback,
+            &cb_ctx,
+            gpu_wait_us,
+            is_fg_interpolated);
+    }
+
+    // 4b. Opt-in read-only D3D11 Render Resource Inspector notification (zero-cost when disabled).
+    if (api == ipc::GraphicsApi::DirectX11 && self != nullptr && hook_runtime::IsResourceInspectorEnabled()) {
+        d3d11_rri::ScopedInternalGuard rri_present_guard;
+        ID3D11Device* rri_dev = nullptr;
+        if (SUCCEEDED(self->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&rri_dev))) &&
+            rri_dev != nullptr) {
+            const uint64_t rri_frame = g_rri_frame_counter.fetch_add(1u, std::memory_order_relaxed) + 1u;
+            d3d11_rri::OnD3D11Present(self, rri_dev, rri_frame);
+            rri_dev->Release();
+        }
+    }
 
     // 5. Compute effective SyncInterval and tearing flag.
     const bool want_vrr_mode = hook_runtime::WantVrrMode();
@@ -929,7 +946,10 @@ HRESULT ExecuteDxgiPresentPipeline(
                 hr = call_original_present(effective_sync_interval, final_flags);
                 presented = true;
 
-                ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, saved_dsv);
+                {
+                    d3d11_rri::ScopedInternalGuard rri_restore_guard;
+                    ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, saved_rtvs, saved_dsv);
+                }
                 for (auto* rtv : saved_rtvs) {
                     if (rtv != nullptr) {
                         rtv->Release();
@@ -945,6 +965,11 @@ HRESULT ExecuteDxgiPresentPipeline(
     }
     if (!presented) {
         hr = call_original_present(effective_sync_interval, final_flags);
+    }
+
+    if ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) &&
+        hook_runtime::IsResourceInspectorEnabled()) {
+        d3d11_rri::OnDeviceLost(g_rri_frame_counter.load(std::memory_order_relaxed));
     }
 
     // 7. Record active SyncInterval.
@@ -1119,6 +1144,9 @@ HRESULT STDMETHODCALLTYPE HookedResizeBuffers(
     UINT effective_buffer_count = buffer_count;
     UINT merged_flags = swap_chain_flags;
     PrepareResizeBuffers(self, buffer_count, swap_chain_flags, effective_buffer_count, merged_flags);
+    if (hook_runtime::IsResourceInspectorEnabled()) {
+        d3d11_rri::OnSwapChainResize(g_rri_frame_counter.load(std::memory_order_relaxed));
+    }
     return g_orig_resize_buffers(self, effective_buffer_count, width, height, new_format, merged_flags);
 }
 
@@ -1147,6 +1175,9 @@ HRESULT STDMETHODCALLTYPE HookedResizeBuffers1(
     UINT effective_buffer_count = buffer_count;
     UINT merged_flags = swap_chain_flags;
     PrepareResizeBuffers(self, buffer_count, swap_chain_flags, effective_buffer_count, merged_flags);
+    if (hook_runtime::IsResourceInspectorEnabled()) {
+        d3d11_rri::OnSwapChainResize(g_rri_frame_counter.load(std::memory_order_relaxed));
+    }
     const HRESULT hr = g_orig_resize_buffers1(
         self,
         effective_buffer_count,
@@ -1370,6 +1401,7 @@ void ResolveD3D12ExecuteCommandLists(void*& out_addr) {
 
 bool ResolveDxgiVtable(DxgiVtableAddresses& out) {
     out = {};
+    d3d11_rri::ScopedInternalGuard rri_dummy_guard;
     g_in_internal_create.store(true, std::memory_order_relaxed);
 
     WNDCLASSEXW wc{};
@@ -1616,6 +1648,8 @@ void Shutdown() {
     if (!g_initialized.exchange(false)) {
         return;
     }
+
+    d3d11_rri::Shutdown();
 
     std::unordered_map<IDXGISwapChain*, std::shared_ptr<SwapChainTrackInfo>> to_release;
     {

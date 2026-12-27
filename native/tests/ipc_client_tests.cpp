@@ -45,6 +45,7 @@ void VerifyBinaryLayout() {
     static_assert(FlagVrrMode == (1u << 4));
     static_assert(FlagFrameGenAware == (1u << 7));
     static_assert(FlagPlayStationGlyphs == (1u << 8));
+    static_assert(FlagEnableResourceInspector == (1u << 9));
     static_assert(static_cast<uint32_t>(OverlayChordPreset::Default) == 0u);
     static_assert(static_cast<uint32_t>(OverlayChordPreset::BumperBack) == 1u);
     static_assert(static_cast<uint32_t>(OverlayChordPreset::BumperStart) == 2u);

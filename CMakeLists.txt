@@ -105,6 +105,7 @@ if(WIN32)
         native/Cadence.Hook/src/dllmain.cpp
         native/Cadence.Hook/src/hook_runtime.cpp
         native/Cadence.Hook/src/dxgi_hook.cpp
+        native/Cadence.Hook/src/d3d11_rri_hook.cpp
         native/Cadence.Hook/src/opengl_hook.cpp
         native/Cadence.Hook/src/vulkan_hook.cpp
         native/Cadence.Hook/src/xinput_hook.cpp
