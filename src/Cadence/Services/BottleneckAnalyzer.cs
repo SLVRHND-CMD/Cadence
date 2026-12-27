@@ -267,7 +267,7 @@ public sealed class BottleneckAnalyzer
                 ? $"Frame work ({workMs:0.0} ms) exceeds the {budgetMs:0.0} ms budget{gpuText} — {overrunRatio * 100.0:0}% overruns."
                 : $"GPU is saturated at {system?.GpuUtilizationPercent ?? 95:0.0}% with {workMs:0.0} ms average work.";
             recommendation = recommendedFps.HasValue
-                ? $"Step down to {recommendedFps.Value} FPS (or enable Smart Auto-Tier / FSR-DLSS upscaling) for flat frame pacing."
+                ? $"Step down to {recommendedFps.Value} FPS (or enable Smart Auto-Tier / in-game upscaling) for flat frame pacing."
                 : "Enable upscaling or lower GPU-heavy settings (volumetrics, shadows, reflection MSAA).";
         }
         else

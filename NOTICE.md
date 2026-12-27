@@ -4,20 +4,20 @@
 
 ---
 
-## Community FSR 4 & Upscaler Ecosystem (Supported, Not Bundled)
+## Historical Ecosystem Attribution (Not Bundled; No Longer Managed by Cadence)
 
-In **Milestone 3A**, **Cadence** includes an optional **FSR 4 & Upscaler Boost** file manager that helps users safely deploy, back up (`.cmpro.orig`), and one-click restore **user-supplied** upscaler files inside single-player game directories—especially helpful for AMD RDNA 2 GPUs such as the **Radeon RX 6600**.
+Earlier releases (`v1.3`–`v1.7.0`) included an optional **FSR 4 & Upscaler Boost** file manager that helped users deploy, back up (`.cmpro.orig`), and restore third-party upscaler files inside single-player game directories. As part of the **Pre-Expansion Core Simplification**, built-in upscaler downloading, deployment, swapping, and management were removed from the main Cadence application. Users now manage third-party upscalers independently, and a standalone optional utility (`tools/Cadence.LegacyUpscalerRestore`) is provided solely to inspect or restore legacy `.consolemode-upscaler-manifest.json` records.
 
-Because the upstream projects below use copyleft or vendor-shader licenses that cannot be relicensed under MIT, **Cadence never bundles or redistributes their binaries**. Users can either use the in-app one-click downloader (which fetches directly from upstream GitHub releases with SHA-256 verification) or point Cadence to their own local folders:
+Because the upstream projects below use copyleft or vendor-shader licenses that cannot be relicensed under MIT, **Cadence has never bundled or redistributed their binaries**:
 
 - **OptiScaler** (`https://github.com/optiscaler/OptiScaler`) & **OptiScaler-BC250** (`https://github.com/tuncer-scout24/OptiScaler-BC250`)  
-  Licensed under **GNU GPL-3.0**. Provides the universal `dxgi.dll` upscaler bridge so FSR 3.1 / XeSS / DLSS inputs can route to FSR 4.
+  Licensed under **GNU GPL-3.0**. Independent third-party `dxgi.dll` upscaler bridge referenced for compatibility notes and legacy v1.x history.
 
 - **FSR 4 Shader Performance Overrides** (`https://github.com/zgauthier2000/fsr4-shader-performance-overrides`)  
-  Licensed under **GNU GPL-2.0+** (modified AMD FidelityFX shaders). Provides optimized `r2` (`exact` / `lossy`) and `4.1.2l` (`exact` / `lossy`) `amd_fidelityfx_upscaler_dx12.dll` shader overrides for RDNA 2 / RX 6000 GPUs (alongside read-only Windows `System32\amdxcffx64.dll` driver detection).
+  Licensed under **GNU GPL-2.0+** (modified AMD FidelityFX shaders). Referenced in historical v1.x release records.
 
 - **Rayekkk/FSR4Injector** (`https://github.com/Rayekkk/FSR4Injector`)  
-  Inspiration for safe per-game FSR 4 DLL deployment, clean variant organization, and safe game-folder rollback patterns.
+  Inspiration for the legacy v1.x safe rollback pattern preserved in the standalone `tools/Cadence.LegacyUpscalerRestore` utility.
 
 ---
 
