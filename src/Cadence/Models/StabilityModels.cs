@@ -246,6 +246,28 @@ public sealed record SystemTelemetrySample(
     }
 }
 
+public enum DiagnosisConfidence
+{
+    Unknown = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3
+}
+
+public sealed record DiagnosisEvidence(
+    string Metric,
+    double? ObservedValue,
+    string Unit,
+    string Source,
+    string Interpretation);
+
+public sealed record StabilityDiagnosisDetails(
+    DiagnosisConfidence Confidence,
+    IReadOnlyList<DiagnosisEvidence> Evidence,
+    DateTimeOffset WindowStartedAtUtc,
+    DateTimeOffset WindowEndedAtUtc,
+    string? DataQualityNote);
+
 public sealed record StabilityDiagnosis(
     StabilityVerdict Verdict,
     string Headline,
@@ -261,7 +283,8 @@ public sealed record StabilityDiagnosis(
     DateTimeOffset EvaluatedAtUtc,
     FrameInstrumentationReport? Instrumentation = null,
     MeasurementFreshness SystemTelemetryFreshness = MeasurementFreshness.Unavailable,
-    double? SystemTelemetryAgeMs = null);
+    double? SystemTelemetryAgeMs = null,
+    StabilityDiagnosisDetails? Details = null);
 
 public sealed record ProcessOptimizationResult(
     bool AppliedAny,
