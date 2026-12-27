@@ -48,7 +48,7 @@ public sealed class GameProfile
     public bool AllowTearing { get; set; } = true;
     public bool EnableOverlay { get; set; } = true;
     public Services.NativeOverlayHudMode DefaultOverlayHudMode { get; set; } = Services.NativeOverlayHudMode.Mini;
-    public bool AutoApply { get; set; } = true;
+    public bool AutoApply { get; set; } = false;
     public bool EnableOptiScaler { get; set; } = false;
     public bool EnableDlssSwap { get; set; } = false;
     public Fsr4OverrideVariant Fsr4OverrideVariant { get; set; } = Fsr4OverrideVariant.None;
