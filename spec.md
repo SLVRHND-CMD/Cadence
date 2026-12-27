@@ -78,7 +78,7 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 ```text
 Cadence/
 ├── Cadence.sln
-├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 7 C++ CTest targets
+├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 8 C++ CTest targets
 ├── TROUBLESHOOTING.md                   # User-facing troubleshooting & legacy recovery guide
 ├── docs/
 │   ├── COMPATIBILITY_MATRIX.md          # Automated CI vs. physical hardware validation matrix & log
@@ -92,6 +92,7 @@ Cadence/
 │   │   │   ├── ipc_client.h             # Platform-independent IPC client & test seam
 │   │   │   ├── dx12_queue_registry.h    # Authoritative DX12 swapchain queue registry
 │   │   │   ├── hook_init_policy.h       # Loader-lock-safe attach/init state machine
+│   │   │   ├── gpu_timestamp_evaluator.h # Disjoint/overflow-safe GPU execution timestamp evaluator
 │   │   │   ├── rri_{model,ring_buffer,graph,classifier}.h # Platform-independent read-only RRI core
 │   │   │   └── frame_pacer.h            # Sub-ms rational frame pacer & telemetry tracker
 │   │   └── src/
@@ -105,15 +106,15 @@ Cadence/
 │   │       ├── overlay_renderer.cpp     # Dear ImGui HUD & Quick Access Menu
 │   │       └── dllmain.cpp              # Hook bootstrap, module pinning, timer resolution
 │   ├── Cadence.Drivers/                 # Native NVAPI (G-Sync) & ADLX (FreeSync) VRR driver DLL
-│   └── tests/                           # 7 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy, rri_graph)
+│   └── tests/                           # 8 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy, rri_graph, gpu_timestamp)
 ├── src/
 │   ├── Cadence/                         # .NET 10 WPF x64 App (UI, Tray, Orchestrator, Injector)
 │   │   ├── Assets/                      # Cadence.png & Cadence.ico
-│   │   ├── Models/                      # AppConfig, GameProfile, CouchPcModels, StabilityModels, GameIntegrationModels
+│   │   ├── Models/                      # AppConfig, GameProfile, CouchPcModels, StabilityModels, GameIntegrationModels, ConsoleMotionProfileModels
 │   │   ├── Services/
 │   │   │   ├── Interfaces/              # IDisplayService, INativeEngineService, IProcessWatcher, IVrrProvider, IConfigStore, IGameIntegrationAdapter
 │   │   │   ├── GameIntegrations/        # Registry, conservative matcher, boundary validator, No-Op adapter, transaction coordinator
-│   │   │   ├── AdaptiveQuality/         # AdaptiveResolutionGovernor & AdaptiveOptimizationArbitrator
+│   │   │   ├── AdaptiveQuality/         # AdaptiveResolutionGovernor, AdaptiveOptimizationArbitrator & ConsoleMotionProfileService
 │   │   │   ├── NativeIpcProtocol.cs     # StructLayout-matched C# mirror of ipc_protocol.h
 │   │   │   ├── NativeEngineService.cs   # Shared-memory host + x64 DLL injector + telemetry reader
 │   │   │   ├── DisplayService.cs        # Win32 EnumDisplaySettingsW + DisplayConfig (refresh, primary, HDR)
@@ -138,7 +139,7 @@ Cadence/
 ---
 
 ## 4. Shared-Memory IPC Contract (`Local\Cadence_IPC_v1`)
-The C# host owns the memory-mapped file (`IpcBlock` / `NativeIpcBlock`, exactly 256 bytes, 8-byte aligned, magic `0x434D5031`, version `1`) and writes configuration updates under an odd/even `config_sequence` seqlock (with a separate `stability_sequence` seqlock at offset `212` for host-written Stability Guard overlay data, leaving `reserved[40]` at offset `216`). The injected C++ hook polls `config_sequence` and publishes live telemetry back (`hooked_pid`, `graphics_api`, `frame_count`, `last_frametime_us`, `avg_fps_x100`, `heartbeat_ms`, Stability Guard metrics, and scanout telemetry). `FlagFrameGenAware` (`1u << 7`) is driven solely by the user's per-game `EnableFrameGenCoordination` setting. `FlagEnableResourceInspector` (`1u << 9`) is an additive opt-in flag enabling the read-only D3D11 RRI hook (RRI graphs are exported out-of-band as JSON and never packed into `IpcBlock`).
+The C# host owns the memory-mapped file (`IpcBlock` / `NativeIpcBlock`, exactly 256 bytes, 8-byte aligned, magic `0x434D5031`, version `1`) and writes configuration updates under an odd/even `config_sequence` seqlock (with a separate `stability_sequence` seqlock at offset `212` for host-written Stability Guard overlay data, with hook-written `gpu_exec_time_us` at offset `216` and `gpu_exec_status` at offset `220`, leaving `reserved[32]` at offset `224`). The injected C++ hook polls `config_sequence` and publishes live telemetry back (`hooked_pid`, `graphics_api`, `frame_count`, `last_frametime_us`, `avg_fps_x100`, `heartbeat_ms`, Stability Guard metrics, and scanout telemetry). `FlagFrameGenAware` (`1u << 7`) is driven solely by the user's per-game `EnableFrameGenCoordination` setting. `FlagEnableResourceInspector` (`1u << 9`) is an additive opt-in flag enabling the read-only D3D11 RRI hook (RRI graphs are exported out-of-band as JSON and never packed into `IpcBlock`). `FlagEnableGpuTimestamps` (`1u << 10`) is an opt-in flag enabling D3D11 non-blocking 3-slot timestamp disjoint/start/end queries (honestly reporting `NotInstrumented` for DX12 and `Unsupported` for Vulkan/OpenGL).
 
 ---
 
