@@ -74,6 +74,8 @@ void FramePacer::Reset() {
     budget_overrun_count_ = 0;
     gpu_exec_time_us_ = 0;
     gpu_exec_status_ = 0;
+    present_diag_flags_ = 0;
+    raw_sync_interval_ = 0;
 
     use_pipelined_gpu_sync_ = false;
     serial_over_budget_streak_ = 0;
@@ -343,6 +345,11 @@ PacerTelemetry FramePacer::Telemetry() const {
     t.active_sync_interval = active_sync_interval_;
     t.gpu_exec_time_us = gpu_exec_time_us_;
     t.gpu_exec_status = gpu_exec_status_;
+    t.present_diag_flags = present_diag_flags_ & ~ipc::PresentDiagScanoutHardwareStats;
+    if (has_last_scanout_ && last_scanout_is_hardware_) {
+        t.present_diag_flags |= ipc::PresentDiagScanoutHardwareStats;
+    }
+    t.raw_sync_interval = raw_sync_interval_;
 
     if (window_count_ > 0) {
         int64_t total_ns = 0;
@@ -367,17 +374,20 @@ PacerTelemetry FramePacer::Telemetry() const {
         }
     }
 
-    if (scanout_count_ > 1) {
+    if (scanout_count_ > 0) {
         int64_t total_scan_ns = 0;
         for (size_t i = 0; i < scanout_count_; ++i) {
             total_scan_ns += scanout_window_ns_[i];
         }
         const double mean_scan_ns = static_cast<double>(total_scan_ns) / static_cast<double>(scanout_count_);
-        double abs_dev_sum = 0.0;
-        for (size_t i = 0; i < scanout_count_; ++i) {
-            abs_dev_sum += std::abs(static_cast<double>(scanout_window_ns_[i]) - mean_scan_ns);
+        t.avg_scanout_interval_us = static_cast<uint32_t>(mean_scan_ns / 1000.0 + 0.5);
+        if (scanout_count_ > 1) {
+            double abs_dev_sum = 0.0;
+            for (size_t i = 0; i < scanout_count_; ++i) {
+                abs_dev_sum += std::abs(static_cast<double>(scanout_window_ns_[i]) - mean_scan_ns);
+            }
+            t.scanout_jitter_us = static_cast<uint32_t>((abs_dev_sum / static_cast<double>(scanout_count_)) / 1000.0 + 0.5);
         }
-        t.scanout_jitter_us = static_cast<uint32_t>((abs_dev_sum / static_cast<double>(scanout_count_)) / 1000.0 + 0.5);
     }
 
     if (gpu_wait_count_ > 0) {

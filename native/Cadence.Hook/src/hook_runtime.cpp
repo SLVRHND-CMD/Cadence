@@ -346,6 +346,11 @@ void SetActiveSyncInterval(uint32_t interval) {
     g_pacer.SetActiveSyncInterval(interval);
 }
 
+void SetPresentDiagnostics(uint32_t diag_flags, uint32_t raw_sync_interval) {
+    std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
+    g_pacer.SetPresentDiagnostics(diag_flags, raw_sync_interval);
+}
+
 void MarkFrameWorkStart() {
     std::lock_guard<std::mutex> pacer_lock(g_pacer_mutex);
     g_pacer.MarkFrameWorkStart();

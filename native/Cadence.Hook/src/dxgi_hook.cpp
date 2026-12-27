@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace cadence::dxgi_hook {
 
@@ -110,6 +111,7 @@ ExecuteCommandListsFn g_orig_execute_command_lists = nullptr;
 
 std::mutex g_track_mutex;
 std::unordered_map<IDXGISwapChain*, std::shared_ptr<SwapChainTrackInfo>> g_tracked_swapchains;
+std::unordered_set<IDXGISwapChain*> g_intercepted_swapchains;
 std::atomic<size_t> g_tracked_swapchain_count{0};
 
 std::atomic<bool> g_initialized{false};
@@ -656,6 +658,7 @@ void OnTrackedSwapChainDestroyed(uintptr_t swap_chain_ptr) {
     std::shared_ptr<SwapChainTrackInfo> to_release;
     {
         std::lock_guard<std::mutex> lock(g_track_mutex);
+        g_intercepted_swapchains.erase(swap_chain);
         auto it = g_tracked_swapchains.find(swap_chain);
         if (it != g_tracked_swapchains.end()) {
             to_release = std::move(it->second);
@@ -1321,8 +1324,10 @@ HRESULT ExecuteDxgiPresentPipeline(
     HANDLE owned_waitable = nullptr;
     bool has_allow_tearing = false;
     bool flip_upgraded = false;
+    bool swapchain_intercepted = false;
     if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
+        swapchain_intercepted = g_intercepted_swapchains.find(self) != g_intercepted_swapchains.end();
         auto it = g_tracked_swapchains.find(self);
         if (it != g_tracked_swapchains.end() && it->second) {
             track = it->second;
@@ -1455,8 +1460,30 @@ HRESULT ExecuteDxgiPresentPipeline(
         OpenDx12TimestampAfterPresent(self, *track);
     }
 
-    // 7. Record active SyncInterval.
+    // 7. Record active SyncInterval and read-only presentation diagnostics.
     hook_runtime::SetActiveSyncInterval(effective_sync_interval);
+    {
+        uint32_t diag_flags = ipc::PresentDiagHasSample;
+        if (swapchain_intercepted) {
+            diag_flags |= ipc::PresentDiagSwapChainIntercepted;
+        }
+        if (has_allow_tearing) {
+            diag_flags |= ipc::PresentDiagSwapChainAllowTearing;
+        }
+        if ((final_flags & policy::kDxgiPresentAllowTearing) != 0u) {
+            diag_flags |= ipc::PresentDiagPresentAllowTearing;
+        }
+        if (is_fullscreen) {
+            diag_flags |= ipc::PresentDiagExclusiveFullscreen;
+        }
+        if (owned_waitable != nullptr) {
+            diag_flags |= ipc::PresentDiagWaitableSwapChainActive;
+        }
+        if (flip_upgraded) {
+            diag_flags |= ipc::PresentDiagFlipUpgraded;
+        }
+        hook_runtime::SetPresentDiagnostics(diag_flags, sync_interval);
+    }
 
     // 8. Sample real hardware scanout statistics (fallback to post-Present QPC timestamp).
     if (!is_fg_interpolated && self != nullptr) {
@@ -1694,6 +1721,10 @@ HRESULT STDMETHODCALLTYPE HookedCreateSwapChain(
     auto call_and_register = [&](DXGI_SWAP_CHAIN_DESC* desc) -> HRESULT {
         const HRESULT hr = g_orig_create_swapchain(self, pDevice, desc, ppSwapChain);
         if (SUCCEEDED(hr) && ppSwapChain != nullptr && *ppSwapChain != nullptr) {
+            {
+                std::lock_guard<std::mutex> lock(g_track_mutex);
+                g_intercepted_swapchains.insert(*ppSwapChain);
+            }
             TryRegisterD3D12SwapChainQueue(*ppSwapChain, pDevice);
         }
         return hr;
@@ -1770,6 +1801,10 @@ HRESULT STDMETHODCALLTYPE HookedCreateSwapChainForHwnd(
         const HRESULT hr = g_orig_create_swapchain_for_hwnd(
             self, pDevice, hWnd, desc, pFullscreenDesc, pRestrictToOutput, ppSwapChain);
         if (SUCCEEDED(hr) && ppSwapChain != nullptr && *ppSwapChain != nullptr) {
+            {
+                std::lock_guard<std::mutex> lock(g_track_mutex);
+                g_intercepted_swapchains.insert(*ppSwapChain);
+            }
             TryRegisterD3D12SwapChainQueue(*ppSwapChain, pDevice);
         }
         return hr;
@@ -2144,6 +2179,7 @@ void Shutdown() {
     {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         to_release.swap(g_tracked_swapchains);
+        g_intercepted_swapchains.clear();
         g_tracked_swapchain_count.store(0, std::memory_order_release);
     }
     to_release.clear();

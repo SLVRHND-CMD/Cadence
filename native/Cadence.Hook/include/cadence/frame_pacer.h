@@ -32,6 +32,11 @@ struct PacerTelemetry {
     // Opt-in per-frame GPU execution timestamp telemetry (strictly separate from gpu_wait_time_us)
     uint32_t gpu_exec_time_us = 0;
     uint32_t gpu_exec_status = 0;
+
+    // Read-only presentation & VRR path diagnostics
+    uint32_t present_diag_flags = 0;
+    uint32_t raw_sync_interval = 0;
+    uint32_t avg_scanout_interval_us = 0;
 };
 
 class FramePacer {
@@ -48,6 +53,10 @@ public:
     void SetFrameGenAware(bool enabled) { frame_gen_aware_ = enabled; }
     void SetTargetSyncInterval(uint32_t interval) { target_sync_interval_ = interval; }
     void SetActiveSyncInterval(uint32_t interval) { active_sync_interval_ = interval; }
+    void SetPresentDiagnostics(uint32_t diag_flags, uint32_t raw_sync_interval) {
+        present_diag_flags_ = diag_flags & ipc::kKnownPresentDiagFlagsMask;
+        raw_sync_interval_ = raw_sync_interval;
+    }
     void SetGpuExecutionSample(uint32_t gpu_exec_us, ipc::GpuExecStatusCode status) {
         gpu_exec_time_us_ = status == ipc::GpuExecStatusCode::Available ? gpu_exec_us : 0u;
         gpu_exec_status_ = static_cast<uint32_t>(status);
@@ -92,6 +101,8 @@ private:
     uint32_t active_sync_interval_ = 0;
     uint32_t gpu_exec_time_us_ = 0;
     uint32_t gpu_exec_status_ = 0;
+    uint32_t present_diag_flags_ = 0;
+    uint32_t raw_sync_interval_ = 0;
 
     int64_t next_deadline_ns_ = 0;
     int64_t last_present_ns_ = 0;

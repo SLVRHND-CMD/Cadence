@@ -36,6 +36,20 @@ public enum NativeFeatureFlags : uint
     FlagEnableGpuTimestamps = 1u << 10
 }
 
+[Flags]
+public enum NativePresentDiagFlags : uint
+{
+    None = 0,
+    HasSample = 1u << 0,
+    SwapChainIntercepted = 1u << 1,
+    SwapChainAllowTearing = 1u << 2,
+    PresentAllowTearing = 1u << 3,
+    ExclusiveFullscreen = 1u << 4,
+    WaitableSwapChainActive = 1u << 5,
+    ScanoutHardwareStats = 1u << 6,
+    FlipUpgraded = 1u << 7
+}
+
 /// <summary>
 /// Host-written Stability Guard payload slice starting at byte offset 140 inside NativeIpcBlock.
 /// </summary>
@@ -166,7 +180,10 @@ public unsafe struct NativeIpcBlock
     [FieldOffset(212)] public uint StabilitySequence;
     [FieldOffset(216)] public uint GpuExecTimeUs;
     [FieldOffset(220)] public uint GpuExecStatus;
-    [FieldOffset(224)] public fixed byte Reserved[32];
+    [FieldOffset(224)] public uint PresentDiagFlags;
+    [FieldOffset(228)] public uint RawSyncInterval;
+    [FieldOffset(232)] public uint AvgScanoutIntervalUs;
+    [FieldOffset(236)] public fixed byte Reserved[20];
 
     public void ApplyHostConfigPayload(uint configSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
     {

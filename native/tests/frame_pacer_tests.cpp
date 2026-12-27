@@ -698,6 +698,49 @@ void TestExtremeIntervalClampAndWorkStart() {
     Expect(!work_pacer.UsePipelinedGpuSync(), "Pipelined GPU sync not prematurely triggered");
 }
 
+void TestPresentDiagnosticsAndAvgScanout() {
+    using namespace cadence;
+
+    int64_t now = 1'000'000'000LL;
+    FramePacer pacer([&]() { return now; }, [&](int64_t ns) { now += ns; });
+    pacer.Configure(40u, 1u, ipc::PacingMode::WaitableSwapChain);
+
+    const uint32_t diag_in =
+        ipc::PresentDiagHasSample |
+        ipc::PresentDiagSwapChainIntercepted |
+        ipc::PresentDiagSwapChainAllowTearing |
+        ipc::PresentDiagPresentAllowTearing |
+        ipc::PresentDiagWaitableSwapChainActive |
+        (1u << 29); // unknown bit should be masked out
+    pacer.SetPresentDiagnostics(diag_in, 1u);
+
+    // First sample anchors; second and third produce 25 ms and 27 ms -> mean 26.0 ms.
+    pacer.RecordScanoutSample(100'000'000LL, 1u, true);
+    pacer.RecordScanoutSample(125'000'000LL, 4u, true);
+    pacer.RecordScanoutSample(152'000'000LL, 7u, true);
+
+    auto t = pacer.Telemetry();
+    Expect((t.present_diag_flags & ipc::PresentDiagHasSample) != 0u, "PresentDiagHasSample preserved");
+    Expect((t.present_diag_flags & ipc::PresentDiagSwapChainIntercepted) != 0u, "SwapChainIntercepted preserved");
+    Expect((t.present_diag_flags & ipc::PresentDiagPresentAllowTearing) != 0u, "PresentAllowTearing preserved");
+    Expect((t.present_diag_flags & ipc::PresentDiagScanoutHardwareStats) != 0u, "Hardware scanout flag set");
+    Expect((t.present_diag_flags & (1u << 29)) == 0u, "Unknown present diag bit masked out");
+    Expect(t.raw_sync_interval == 1u, "Raw sync interval preserved");
+    Expect(t.avg_scanout_interval_us == 26'000u, "Average scanout interval computed accurately");
+
+    // Switching to fallback QPC clears hardware stats bit.
+    pacer.RecordScanoutSample(200'000'000LL, 0u, false);
+    t = pacer.Telemetry();
+    Expect((t.present_diag_flags & ipc::PresentDiagScanoutHardwareStats) == 0u,
+           "Fallback QPC clears PresentDiagScanoutHardwareStats");
+
+    pacer.Reset();
+    t = pacer.Telemetry();
+    Expect(t.present_diag_flags == 0u, "Reset clears present_diag_flags");
+    Expect(t.raw_sync_interval == 0u, "Reset clears raw_sync_interval");
+    Expect(t.avg_scanout_interval_us == 0u, "Reset clears avg_scanout_interval_us");
+}
+
 } // namespace
 
 int main() {
@@ -714,6 +757,7 @@ int main() {
     TestVrrController();
     TestOverlayHudToggleAndInitialMode();
     TestExtremeIntervalClampAndWorkStart();
+    TestPresentDiagnosticsAndAvgScanout();
 
     if (g_failures == 0) {
         std::cout << "All Cadence C++ native tests passed!\n";

@@ -48,12 +48,29 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(212, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.StabilitySequence)).ToInt32());
         Assert.Equal(216, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.GpuExecTimeUs)).ToInt32());
         Assert.Equal(220, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.GpuExecStatus)).ToInt32());
-        Assert.Equal(224, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
+        Assert.Equal(224, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.PresentDiagFlags)).ToInt32());
+        Assert.Equal(228, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.RawSyncInterval)).ToInt32());
+        Assert.Equal(232, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.AvgScanoutIntervalUs)).ToInt32());
+        Assert.Equal(236, Marshal.OffsetOf<NativeIpcBlock>(nameof(NativeIpcBlock.Reserved)).ToInt32());
 
         Assert.Equal(0, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.StatusCode)).ToInt32());
         Assert.Equal(4, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Flags)).ToInt32());
         Assert.Equal(8, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.RecommendedFps)).ToInt32());
         Assert.Equal(12, Marshal.OffsetOf<NativeStabilityIpcPayload>(nameof(NativeStabilityIpcPayload.Culprit)).ToInt32());
+    }
+
+    [Fact]
+    public void NativePresentDiagFlags_MatchCppBitmasks()
+    {
+        Assert.Equal(0u, (uint)NativePresentDiagFlags.None);
+        Assert.Equal(1u << 0, (uint)NativePresentDiagFlags.HasSample);
+        Assert.Equal(1u << 1, (uint)NativePresentDiagFlags.SwapChainIntercepted);
+        Assert.Equal(1u << 2, (uint)NativePresentDiagFlags.SwapChainAllowTearing);
+        Assert.Equal(1u << 3, (uint)NativePresentDiagFlags.PresentAllowTearing);
+        Assert.Equal(1u << 4, (uint)NativePresentDiagFlags.ExclusiveFullscreen);
+        Assert.Equal(1u << 5, (uint)NativePresentDiagFlags.WaitableSwapChainActive);
+        Assert.Equal(1u << 6, (uint)NativePresentDiagFlags.ScanoutHardwareStats);
+        Assert.Equal(1u << 7, (uint)NativePresentDiagFlags.FlipUpgraded);
     }
 
     [Theory]

@@ -142,6 +142,9 @@ void IpcClient::Disconnect() {
             block_->active_sync_interval = 0;
             block_->gpu_exec_time_us = 0;
             block_->gpu_exec_status = 0;
+            block_->present_diag_flags = 0;
+            block_->raw_sync_interval = 0;
+            block_->avg_scanout_interval_us = 0;
         }
 #ifdef _WIN32
         if (owns_mapping_) {
@@ -285,6 +288,9 @@ void IpcClient::WriteTelemetry(
     block_->active_sync_interval = telemetry.active_sync_interval;
     block_->gpu_exec_time_us = telemetry.gpu_exec_time_us;
     block_->gpu_exec_status = telemetry.gpu_exec_status;
+    block_->present_diag_flags = telemetry.present_diag_flags;
+    block_->raw_sync_interval = telemetry.raw_sync_interval;
+    block_->avg_scanout_interval_us = telemetry.avg_scanout_interval_us;
     std::atomic_thread_fence(std::memory_order_release);
     block_->heartbeat_ms = NowMs();
 }
