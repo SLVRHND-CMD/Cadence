@@ -2,6 +2,8 @@
 
 This document is the repeatable **manual validation protocol and results template** for testing **Cadence** on physical Windows x64 hardware.
 
+For step-by-step Phase B build, RenderDoc, GPU timestamp, and WPF UI verification commands, see [HARDWARE_VALIDATION_GUIDE.md](HARDWARE_VALIDATION_GUIDE.md).
+
 > **Testing Rule:** Automated unit tests in CI mock hardware and process boundaries (`IDisplayService`, `INativeEngineService`, `IProcessWatcher`, `IVrrProvider`, `IConfigStore`). Never rely solely on green CI builds as proof of smooth frame pacing or driver recovery on a real GPU/monitor combination — record physical observations below before major native changes.
 
 ---
