@@ -37,6 +37,7 @@ std::atomic<uint32_t> g_target_sync_interval{0};
 std::atomic<uint32_t> g_overlay_chord_preset{0};
 std::atomic<uint32_t> g_overlay_keyboard_hotkey{0};
 std::atomic<bool> g_use_playstation_glyphs{false};
+std::atomic<bool> g_want_resource_inspector{false};
 
 void SyncConfigLocked(const HookConfigSnapshot& cfg) {
     if (cfg.config_sequence == 0 || cfg.config_sequence == g_last_config_seq) {
@@ -49,6 +50,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         const bool vrr_mode = (cfg.flags & ipc::FlagVrrMode) != 0u;
         const bool fg_aware = (cfg.flags & ipc::FlagFrameGenAware) != 0u;
         const bool ps_glyphs = (cfg.flags & ipc::FlagPlayStationGlyphs) != 0u;
+        const bool rri_enabled = (cfg.flags & ipc::FlagEnableResourceInspector) != 0u;
 
         g_pacer.Configure(cfg.target_fps_num, cfg.target_fps_den, cfg.pacing_mode);
         g_pacer.SetFrameGenAware(fg_aware);
@@ -63,6 +65,7 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_overlay_chord_preset.store(cfg.overlay_chord_preset, std::memory_order_relaxed);
         g_overlay_keyboard_hotkey.store(cfg.overlay_keyboard_hotkey, std::memory_order_relaxed);
         g_use_playstation_glyphs.store(ps_glyphs, std::memory_order_relaxed);
+        g_want_resource_inspector.store(rri_enabled, std::memory_order_relaxed);
 
         const bool overlay_enabled = (cfg.flags & ipc::FlagEnableOverlay) != 0u;
 
@@ -86,13 +89,15 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
             ipc::FlagGpuFencePacing |
             ipc::FlagVrrMode |
             ipc::FlagFrameGenAware |
-            ipc::FlagPlayStationGlyphs;
+            ipc::FlagPlayStationGlyphs |
+            ipc::FlagEnableResourceInspector;
         uint32_t set_bits = 0;
         if (overlay_enabled) set_bits |= ipc::FlagEnableOverlay;
         if (gpu_fence) set_bits |= ipc::FlagGpuFencePacing;
         if (vrr_mode) set_bits |= ipc::FlagVrrMode;
         if (fg_aware) set_bits |= ipc::FlagFrameGenAware;
         if (ps_glyphs) set_bits |= ipc::FlagPlayStationGlyphs;
+        if (rri_enabled) set_bits |= ipc::FlagEnableResourceInspector;
 
         g_active_flags.fetch_and(~flag_mask, std::memory_order_relaxed);
         if (set_bits != 0u) {
@@ -111,9 +116,10 @@ void SyncConfigLocked(const HookConfigSnapshot& cfg) {
         g_overlay_chord_preset.store(0u, std::memory_order_relaxed);
         g_overlay_keyboard_hotkey.store(0u, std::memory_order_relaxed);
         g_use_playstation_glyphs.store(false, std::memory_order_relaxed);
+        g_want_resource_inspector.store(false, std::memory_order_relaxed);
         g_overlay_state.SyncFromHostConfig(cfg.config_sequence, 0, 1, ipc::PacingMode::HybridWait, false);
         g_active_flags.fetch_and(
-            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware | ipc::FlagPlayStationGlyphs),
+            ~(ipc::FlagEnableOverlay | ipc::FlagGpuFencePacing | ipc::FlagVrrMode | ipc::FlagFrameGenAware | ipc::FlagPlayStationGlyphs | ipc::FlagEnableResourceInspector),
             std::memory_order_relaxed);
     }
 }
@@ -282,6 +288,10 @@ uint32_t OverlayKeyboardHotkey() {
 
 bool UsePlayStationGlyphs() {
     return g_use_playstation_glyphs.load(std::memory_order_relaxed);
+}
+
+bool IsResourceInspectorEnabled() {
+    return g_want_resource_inspector.load(std::memory_order_relaxed);
 }
 
 static int64_t QueryNowNs() {

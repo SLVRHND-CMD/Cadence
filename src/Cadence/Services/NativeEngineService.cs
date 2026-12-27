@@ -29,7 +29,8 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags.OverlayStartHidden |
         NativeFeatureFlags.OverlayGraphMode |
         NativeFeatureFlags.FlagFrameGenAware |
-        NativeFeatureFlags.FlagPlayStationGlyphs;
+        NativeFeatureFlags.FlagPlayStationGlyphs |
+        NativeFeatureFlags.FlagEnableResourceInspector;
 
     private static readonly HashSet<string> ProtectedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {

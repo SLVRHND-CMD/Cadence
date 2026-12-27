@@ -31,7 +31,8 @@ public enum NativeFeatureFlags : uint
     OverlayStartHidden = 1u << 5,
     OverlayGraphMode = 1u << 6,
     FlagFrameGenAware = 1u << 7,
-    FlagPlayStationGlyphs = 1u << 8
+    FlagPlayStationGlyphs = 1u << 8,
+    FlagEnableResourceInspector = 1u << 9
 }
 
 /// <summary>
