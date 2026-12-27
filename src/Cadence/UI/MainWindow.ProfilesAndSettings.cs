@@ -29,10 +29,8 @@ public partial class MainWindow
         StartWithWindowsCheck.IsChecked = _startupService.IsStartWithWindowsEnabled();
         RestoreRefreshCheck.IsChecked = _config.Global.RestoreRefreshRateOnExit;
         GlobalOverlayEnableCheck.IsChecked = _config.Global.EnableInGameOverlay;
-        ShowAmdUpscalerToolsCheck.IsChecked = _config.Global.ShowAmdUpscalerTools;
         RedactReportProcessCheck.IsChecked = _config.Global.RedactBackgroundProcessInReports;
         CheckForUpdatesOnStartupCheck.IsChecked = _config.Global.CheckForUpdatesOnStartup;
-        Fsr4GpuTierCombo.SelectedIndex = Math.Clamp((int)_config.Global.PreferredFsr4GpuTier, 0, 3);
         SelectComboByTag(ControllerGlyphsCombo, _config.Global.ControllerGlyphs.ToString());
         SelectComboByTag(OverlayKeyboardHotkeyCombo, _config.Global.OverlayKeyboardHotkey.ToString());
         if (AdvancedModeToggle is not null)
@@ -42,7 +40,6 @@ public partial class MainWindow
         _suppressUiEvents = false;
         RefreshControllerHintAndChordOptions();
         ApplyUiComplexityMode();
-        LoadLibraryStatusUi();
     }
 
     private void RefreshCouchPcDeviceLists(GameProfile? profile)
@@ -259,8 +256,6 @@ public partial class MainWindow
         if (profile is null)
         {
             _suppressUiEvents = false;
-            UpdateUpscalerCardVisibility(null);
-            RefreshUpscalerInspection();
             return;
         }
 
@@ -294,22 +289,12 @@ public partial class MainWindow
             ? "Game file: Not set"
             : $"Game file: {profile.ExePath}";
 
-        EnableOptiScalerCheck.IsChecked = profile.EnableOptiScaler;
-        EnableDlssSwapCheck.IsChecked = profile.EnableDlssSwap;
-        Fsr4OverrideCombo.SelectedIndex = Math.Clamp((int)profile.Fsr4OverrideVariant, 0, 5);
-        CustomFsr4TextBox.Text = profile.CustomFsr4DllPath;
-        CustomFsr4Panel.Visibility = profile.Fsr4OverrideVariant == Fsr4OverrideVariant.CustomFile
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-
         RefreshCouchPcDeviceLists(profile);
         MakePrimaryDisplayCheck.IsChecked = profile.MakeTargetDisplayPrimary;
         SelectComboByTag(HdrModeCombo, profile.HdrMode.ToString());
 
         _suppressUiEvents = false;
-        UpdateUpscalerCardVisibility(profile);
         ApplyUiComplexityMode();
-        RefreshUpscalerInspection();
         RefreshStabilityGuardUi();
     }
 
@@ -471,14 +456,6 @@ public partial class MainWindow
         profile.OptimizeCpuScheduling = OptimizeCpuCheck.IsChecked == true;
         profile.EnableSmartAutoTier = SmartAutoTierCheck.IsChecked == true;
         profile.SteamAppId = SteamAppIdTextBox.Text?.Trim() ?? string.Empty;
-        profile.EnableOptiScaler = EnableOptiScalerCheck.IsChecked == true;
-        profile.EnableDlssSwap = EnableDlssSwapCheck.IsChecked == true;
-        if (Fsr4OverrideCombo.SelectedIndex >= 0)
-        {
-            profile.Fsr4OverrideVariant = (Fsr4OverrideVariant)Fsr4OverrideCombo.SelectedIndex;
-        }
-
-        profile.CustomFsr4DllPath = CustomFsr4TextBox.Text?.Trim() ?? string.Empty;
         profile.TargetDisplayDeviceName = GetSelectedComboTag(TargetDisplayCombo);
         profile.MakeTargetDisplayPrimary = MakePrimaryDisplayCheck.IsChecked == true;
         if (Enum.TryParse<ProfileHdrMode>(GetSelectedComboTag(HdrModeCombo), out ProfileHdrMode hdrMode))
@@ -508,12 +485,10 @@ public partial class MainWindow
         _startupService.SetStartWithWindows(StartWithWindowsCheck.IsChecked == true);
         _config.Global.RestoreRefreshRateOnExit = RestoreRefreshCheck.IsChecked == true;
         _config.Global.EnableInGameOverlay = GlobalOverlayEnableCheck.IsChecked == true;
-        _config.Global.ShowAmdUpscalerTools = ShowAmdUpscalerToolsCheck.IsChecked == true;
         _config.Global.RedactBackgroundProcessInReports = RedactReportProcessCheck.IsChecked == true;
         _config.Global.CheckForUpdatesOnStartup = CheckForUpdatesOnStartupCheck.IsChecked == true;
         _configStore.SaveConfig(_config);
         _orchestrator.RefreshActiveGlobalSettings();
-        UpdateUpscalerCardVisibility(SelectedProfile);
     }
 
     private void GlobalControllerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

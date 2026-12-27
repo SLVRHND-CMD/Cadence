@@ -81,14 +81,14 @@ Test representative combinations supported by your display:
 - [ ] **Unexpected Reboot:** Persistent **Audio**, **HDR**, and **VRR** restore; transient refresh-rate and primary-display switches are skipped safely.
 - [ ] **Display Disconnect:** Disconnected target display triggers Compatibility Check warning and safe fallback to primary display.
 
-### 6. Optional AMD FSR 4, NVIDIA DLSS & OptiScaler Management
-- [ ] **Download & SHA-256 Verify:** Downloads from upstream GitHub release into `%AppData%\ConsoleModePro\Upscalers\` and verifies checksums.
-- [ ] **Apply & Backup:** Creates `.cmpro.orig` backups; blocks install if anti-cheat files are present *(heuristic check only)*.
-- [ ] **NVIDIA DLSS Swap, Version Preview & Warnings:** Displays installed vs. replacement `nvngx_dlss*.dll` versions, flags downgrades, unknown versions, and incomplete sets, shows a pre-apply change preview, creates `.cmpro.orig` backups, and preserves existing backups across repeated applies.
-- [ ] **Verify & Repair Files:** Flags overwritten/missing DLLs after a game update and repairs while preserving user `OptiScaler.ini` edits.
-- [ ] **Manifest Recovery & Rollback:** Failed multi-file apply rolls back cleanly; damaged/corrupted `.consolemode-upscaler-manifest.json` leaves `.cmpro.orig` backups intact with clear recovery guidance.
-- [ ] **Filesystem-Boundary & Reparse-Point Guard:** Symlinks/junctions inside the game folder are skipped/rejected during scan, deploy, verify, and restore; unsafe manifest paths (`..`, rooted, `:`) are rejected without touching external files; symlinked library roots *above* the game folder keep working.
-- [ ] **Restore Original Files:** Cleanly returns the game folder to its exact pre-install state.
+### 6. Third-Party Upscaler Coexistence, Manual Frame Gen & Legacy Migration
+- [ ] **DX11 without third-party proxy:** Hook attaches, paces smoothly, resizes cleanly, and renders overlay.
+- [ ] **DX11 with user-installed `dxgi.dll` proxy:** Hook coexists cleanly with user-managed proxy DLL (including late-attach via **Apply Now**).
+- [ ] **User-managed DLSS / FSR / OptiScaler game:** Cadence leaves all game-folder upscaler DLLs untouched during startup, launch, and session activation.
+- [ ] **Manual Frame Gen Coordination (Enabled):** With supported Frame Generation active in-game or via third-party tool, enabling **Frame Gen Coordination** sets `FlagFrameGenAware` and avoids double-pacing interpolated `Present()` calls.
+- [ ] **Manual Frame Gen Coordination (Disabled):** Leaving **Frame Gen Coordination** unchecked keeps `FlagFrameGenAware` clear even if third-party upscaler/FG DLLs exist in the game folder.
+- [ ] **Upgrade from v1.7.0 `config.json`:** Loading a legacy config with old upscaler properties creates `%AppData%\ConsoleModePro\config.legacy-upscaler-backup.json` once, preserves all non-upscaler settings and `EnableFrameGenCoordination`, and leaves `%AppData%\ConsoleModePro\Upscalers` untouched.
+- [ ] **Standalone Legacy Restore Utility:** Running `tools/Cadence.LegacyUpscalerRestore --dry-run` and `--apply` on a test game folder containing a valid `.consolemode-upscaler-manifest.json` and `.cmpro.orig` backup verifies hashes, restores originals cleanly, and leaves modified files/backups intact on partial failure.
 
 ---
 

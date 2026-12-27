@@ -4,8 +4,7 @@ using Cadence.Services.Interfaces;
 namespace Cadence.Services;
 
 /// <summary>
-/// Detects the primary GPU vendor so GPU-specific panels (e.g. AMD FSR 4 / OptiScaler)
-/// are only surfaced automatically on matching hardware.
+/// Detects the primary GPU vendor from the active VRR provider or Windows display adapter enumeration.
 /// </summary>
 public static class GpuVendorDetector
 {
@@ -48,9 +47,7 @@ public static class GpuVendorDetector
         return GpuVrrVendor.None;
     }
 
-    public static GpuVrrVendor DetectPrimaryVendor(
-        IVrrProvider vrrProvider,
-        Func<bool>? amdFsr4DriverProbe = null)
+    public static GpuVrrVendor DetectPrimaryVendor(IVrrProvider vrrProvider)
     {
         if (vrrProvider.Vendor != GpuVrrVendor.None)
         {
@@ -104,11 +101,6 @@ public static class GpuVendorDetector
             {
                 return fallbackAny;
             }
-        }
-
-        if (amdFsr4DriverProbe?.Invoke() == true)
-        {
-            return GpuVrrVendor.Amd;
         }
 
         return GpuVrrVendor.None;

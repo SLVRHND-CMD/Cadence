@@ -20,7 +20,6 @@ public sealed partial class SessionOrchestrator : IDisposable
     private readonly IAppLogger _logger;
     private readonly Func<DateTime> _bootTimestampProvider;
     private readonly IProcessOptimizer? _processOptimizer;
-    private readonly IUpscalerManager? _upscalerManager;
     private readonly IAudioEndpointService? _audioService;
     private readonly object _sync = new();
     private readonly Queue<(SessionState State, string Message)> _pendingStateNotifications = new();
@@ -61,7 +60,6 @@ public sealed partial class SessionOrchestrator : IDisposable
         IAppLogger? logger = null,
         Func<DateTime>? bootTimestampProvider = null,
         IProcessOptimizer? processOptimizer = null,
-        IUpscalerManager? upscalerManager = null,
         IAudioEndpointService? audioService = null,
         int autoApplyRetryCount = 5,
         TimeSpan? autoApplyRetryDelay = null)
@@ -74,7 +72,6 @@ public sealed partial class SessionOrchestrator : IDisposable
         _logger = logger ?? NullAppLogger.Instance;
         _bootTimestampProvider = bootTimestampProvider ?? GetDefaultBootTimestampUtc;
         _processOptimizer = processOptimizer;
-        _upscalerManager = upscalerManager;
         _audioService = audioService;
         _autoApplyRetryCount = Math.Max(0, autoApplyRetryCount);
         _autoApplyRetryDelay = autoApplyRetryDelay ?? TimeSpan.FromMilliseconds(1500);
@@ -240,8 +237,7 @@ public sealed partial class SessionOrchestrator : IDisposable
             : 0u;
 
         AppConfig config = _configStore.LoadConfig();
-        bool managedFg = _upscalerManager?.InspectGame(profile).HasManagedFrameGenDll == true;
-        NativeFeatureFlags flags = BuildFeatureFlags(profile, config.Global, managedFg);
+        NativeFeatureFlags flags = BuildFeatureFlags(profile, config.Global);
 
         RecoveryState? recovery = _configStore.LoadRecoveryState();
         if (recovery is not null)

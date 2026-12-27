@@ -139,7 +139,6 @@ public static class ProfilePortabilityService
         GameProfile clone = source.Clone();
         clone.ExeName = NativeEngineService.NormalizeExeName(source.ExeName);
         clone.ExePath = string.Empty;
-        clone.CustomFsr4DllPath = string.Empty;
         clone.TargetDisplayDeviceName = string.Empty;
         clone.TargetAudioDeviceId = string.Empty;
         return clone;
@@ -155,7 +154,6 @@ public static class ProfilePortabilityService
 
         // Never trust local filesystem paths, machine-specific device IDs, or auto-injection triggers from imported files.
         clean.ExePath = string.Empty;
-        clean.CustomFsr4DllPath = string.Empty;
         clean.TargetDisplayDeviceName = string.Empty;
         clean.TargetAudioDeviceId = string.Empty;
         clean.AutoApply = false;
@@ -165,10 +163,6 @@ public static class ProfilePortabilityService
         if (!Enum.IsDefined(clean.SyncStrategy)) clean.SyncStrategy = SyncStrategy.FixedIntegerRefresh;
         if (!Enum.IsDefined(clean.PacingMode)) clean.PacingMode = NativePacingMode.HybridWait;
         if (!Enum.IsDefined(clean.DefaultOverlayHudMode)) clean.DefaultOverlayHudMode = NativeOverlayHudMode.Mini;
-        if (!Enum.IsDefined(clean.Fsr4OverrideVariant) || clean.Fsr4OverrideVariant == Fsr4OverrideVariant.CustomFile)
-        {
-            clean.Fsr4OverrideVariant = Fsr4OverrideVariant.None;
-        }
         if (!Enum.IsDefined(clean.HdrMode)) clean.HdrMode = ProfileHdrMode.Unchanged;
 
         return clean;
@@ -189,9 +183,6 @@ public static class ProfilePortabilityService
         existing.AllowTearing = sanitized.AllowTearing;
         existing.EnableOverlay = sanitized.EnableOverlay;
         existing.DefaultOverlayHudMode = sanitized.DefaultOverlayHudMode;
-        existing.EnableOptiScaler = sanitized.EnableOptiScaler;
-        existing.EnableDlssSwap = sanitized.EnableDlssSwap;
-        existing.Fsr4OverrideVariant = sanitized.Fsr4OverrideVariant;
         existing.OptimizeCpuScheduling = sanitized.OptimizeCpuScheduling;
         existing.EnableSmartAutoTier = sanitized.EnableSmartAutoTier;
         existing.EnableGpuFencePacing = sanitized.EnableGpuFencePacing;

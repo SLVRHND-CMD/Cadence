@@ -51,6 +51,19 @@ public sealed class ConfigStore : IConfigStore
             {
                 string json = ReadAllTextWithRetry(_configPath);
                 AppConfig config = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions) ?? new AppConfig();
+                if (LegacyConfigBackupHelper.TryCreatePreMigrationBackup(
+                        DataDirectory,
+                        _configPath,
+                        json,
+                        out string? backupPath,
+                        out string? backupError))
+                {
+                    _logger.Info("Config", $"Created pre-migration backup of legacy upscaler config at '{backupPath}'.");
+                }
+                else if (backupError is not null)
+                {
+                    _logger.Warn("Config", backupError);
+                }
                 config.Global ??= new GlobalSettings();
                 config.Profiles ??= [];
                 config.Profiles.RemoveAll(p =>
@@ -59,10 +72,6 @@ public sealed class ConfigStore : IConfigStore
                     (!string.IsNullOrWhiteSpace(p.ExePath) && NativeEngineService.CheckProtectedExecutable(p.ExePath)));
 
                 config.Global.QuickActivateDelaySeconds = Math.Clamp(config.Global.QuickActivateDelaySeconds, 0, 60);
-                if (!Enum.IsDefined(config.Global.PreferredFsr4GpuTier))
-                {
-                    config.Global.PreferredFsr4GpuTier = Fsr4GpuTier.Rx6000;
-                }
                 if (!Enum.IsDefined(config.Global.DefaultSyncStrategy))
                 {
                     config.Global.DefaultSyncStrategy = SyncStrategy.FixedIntegerRefresh;
@@ -95,10 +104,6 @@ public sealed class ConfigStore : IConfigStore
                     {
                         p.DefaultOverlayHudMode = NativeOverlayHudMode.Mini;
                     }
-                    if (!Enum.IsDefined(p.Fsr4OverrideVariant))
-                    {
-                        p.Fsr4OverrideVariant = Fsr4OverrideVariant.None;
-                    }
                 }
                 return config;
             }
@@ -120,6 +125,32 @@ public sealed class ConfigStore : IConfigStore
     {
         lock (_ioLock)
         {
+            string legacyBackupPath = Path.Combine(DataDirectory, LegacyConfigBackupHelper.LegacyUpscalerBackupFileName);
+            if (File.Exists(_configPath) && !File.Exists(legacyBackupPath))
+            {
+                try
+                {
+                    string existingJson = ReadAllTextWithRetry(_configPath);
+                    if (LegacyConfigBackupHelper.TryCreatePreMigrationBackup(
+                            DataDirectory,
+                            _configPath,
+                            existingJson,
+                            out string? backupPath,
+                            out string? backupError))
+                    {
+                        _logger.Info("Config", $"Created pre-migration backup of legacy upscaler config at '{backupPath}'.");
+                    }
+                    else if (backupError is not null)
+                    {
+                        _logger.Warn("Config", backupError);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Config", $"Could not check existing config for legacy backup before save: {ex.Message}");
+                }
+            }
+
             WriteAtomicJson(_configPath, config);
         }
     }

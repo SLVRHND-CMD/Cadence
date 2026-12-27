@@ -43,7 +43,7 @@ Because Cadence is a free open-source tool without a paid code-signing certifica
 1. Download **only** from official [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) along with `SHA256SUMS.txt`.
 2. Verify the ZIP checksum in PowerShell:
    ```powershell
-   Get-FileHash Cadence-v1.6.0-win-x64.zip -Algorithm SHA256
+   Get-FileHash Cadence-v1.7.0-win-x64.zip -Algorithm SHA256
    ```
    *(Replace the filename with the version you downloaded and compare against `SHA256SUMS.txt`.)*
 3. If the hash matches, click **More info → Run anyway** on the SmartScreen prompt and keep all extracted files together in a normal folder (avoid running directly from inside the `.zip`).
@@ -61,35 +61,51 @@ Cadence writes `%AppData%\ConsoleModePro\recovery.json` atomically before changi
 
 ---
 
-## 5. OptiScaler / AMD FSR 4 Stopped Working After a Game Update
+## 5. Third-Party Upscalers & Frame Generation Coexistence
 
-Updating `Cadence.exe` never deletes or modifies files inside your game folders. If OptiScaler or FSR 4 stops loading, a **game update** or **Steam "Verify integrity of game files"** likely overwrote `dxgi.dll` or `amd_fidelityfx_upscaler_dx12.dll`.
+Cadence does **not** download, install, swap, verify, or modify third-party upscaler DLLs (OptiScaler, FSR, DLSS, or XeSS). You manage those graphics tools independently, and Cadence focuses on frame pacing, display synchronization, and diagnostics.
 
-1. Open the game profile in Cadence and expand **AMD FSR 4 & Upscaler Boost**.
-2. Click **Verify Files** to compare installed files against their saved fingerprints.
-3. Click **Repair / Re-apply Files** — Cadence restores the missing/overwritten DLLs while preserving your personal tweaks inside `OptiScaler.ini`.
-4. To remove OptiScaler/FSR 4 completely from a game folder, click **Restore Original Files** (restores the `.cmpro.orig` backups).
-
-> **Note:** The OptiScaler **Likely Supported / Unlikely / Blocked** banner is based solely on files detected inside the game folder and does not guarantee compatibility with a specific game or driver. Likewise, anti-cheat scanning is heuristic — a clean scan does not prove a game is safe for injection or DLL modification.
+- **Hotkey coexistence:** The default overlay quick-menu key is **`Alt + C`** (avoiding OptiScaler's `Insert` key). You can switch it to **`Alt + End`** or **`Alt + F8`** under **Advanced Settings → App Settings**.
+- **Third-party `dxgi.dll` proxy / wrapper:** If a game uses a user-installed `dxgi.dll` proxy, start the game first and use **Apply Now** if late-attach works better for your setup, and check `%AppData%\ConsoleModePro\logs\` if attachment fails.
+- **Manual Frame Generation Coordination:** Open **Advanced Settings → Frame Pacing** and enable **Frame Gen Coordination** *only* when the game is actively using supported Frame Generation (in-game or third-party). Cadence no longer auto-detects frame generation from DLL filenames or manifests, and this option does not generate frames itself. Leave it unchecked for games without Frame Generation.
 
 ---
 
-## 6. NVIDIA DLSS Swapper & Filesystem-Boundary Blocks
+## 6. Restoring Legacy Cadence v1.x Upscaler Backups
 
-Cadence never bundles or downloads proprietary NVIDIA DLLs; swaps always come from a local folder you select.
+If you previously used Cadence's retired built-in upscaler manager (`v1.3`–`v1.7.0`), upgrading **never** automatically deletes or modifies:
 
-- **No matching NVIDIA DLSS DLLs found:** Confirm your selected local DLSS library folder directly contains matching filenames (`nvngx_dlss.dll`, `nvngx_dlssg.dll`, or `nvngx_dlssd.dll`) matching the DLLs detected inside the game folder.
-- **Downgrade, unknown-version, or incomplete-set warnings:** Starting in **v1.6.0**, Cadence previews every planned DLL swap (installed version → replacement version and `.cmpro.orig` backup action) before applying.
-  - A **downgrade warning** means the replacement DLL in your local folder is older than the game's installed file.
-  - An **unknown-version warning** means the PE file version could not be read or compared reliably.
-  - An **incomplete DLL set warning** means only some of the game's detected DLSS DLLs matched your local folder; mixing component versions can cause crashes or visual artifacts.
-- **Version mismatches or instability after swapping:** Matching filenames do not guarantee compatibility with every game build or paired DLSS component. If a game crashes or shows artifacts after a swap, click **Restore Original Files** (or verify game files in your launcher).
-- **Blocked: unsafe link, junction, traversal, or stream path:** Starting in **v1.5.1**, Cadence rejects reparse points, junctions, symbolic links, `..` traversal segments, rooted paths, and alternate data streams inside the game folder during scanning, applying, verifying, and restoring. This keeps all DLL operations strictly inside the target game directory.
-  - Legitimate symlinked Steam/Epic/GOG library roots *above* the game directory still work.
-  - If a mod manager linked individual DLL folders inside the game directory, manage those files directly or replace the link with a real directory before applying.
-- **Verify, Repair, and Damaged Manifest Recovery:**
-  - Use **Verify Files** and **Repair / Re-apply Files** after game updates overwrite swapped DLSS DLLs.
-  - If `.consolemode-upscaler-manifest.json` is unreadable or corrupted, existing `.cmpro.orig` backups remain untouched in the game folder. Remove the `.cmpro.orig` suffix manually or run **Verify integrity of game files** in your game launcher.
+- `%AppData%\ConsoleModePro\Upscalers`
+- `.consolemode-upscaler-manifest.json` in game folders
+- `.cmpro.orig` backup files in game folders
+
+When loading or saving a legacy `v1.7.0` `config.json` containing old upscaler keys, Cadence also creates a one-time backup at `%AppData%\ConsoleModePro\config.legacy-upscaler-backup.json` before rewriting config data (without overwriting any existing backup).
+
+### Option A — Standalone Legacy Restore Utility (Recommended)
+
+Run the standalone utility from `tools/Cadence.LegacyUpscalerRestore` (not bundled with the main Cadence app):
+
+```powershell
+# 1. Read-only dry-run inspection (default — modifies nothing)
+dotnet run --project tools/Cadence.LegacyUpscalerRestore -- "C:\Path\To\Game" --dry-run
+
+# 2. Apply verified restores from .cmpro.orig backups
+dotnet run --project tools/Cadence.LegacyUpscalerRestore -- "C:\Path\To\Game" --apply
+
+# 3. Also allow removal of verified HadOriginal=false deployed files (e.g., generated OptiScaler.ini)
+dotnet run --project tools/Cadence.LegacyUpscalerRestore -- "C:\Path\To\Game" --apply --confirm-remove
+```
+
+Additional flags: `--keep-backups` (retain `.cmpro.orig` files after a clean restore), `--yes` (skip interactive prompts; `--confirm-remove` is still required for deletions), and `--json` (machine-readable report).
+
+The utility enforces strict path containment inside the selected game directory, blocks symlinks/junctions/reparse points and traversal paths, verifies SHA-256 hashes of both backup and deployed files, skips any user-modified or missing files, and **preserves all `.cmpro.orig` backups and the manifest** whenever a restore is partial or fails.
+
+### Option B — Manual Recovery Fallback
+
+If `.consolemode-upscaler-manifest.json` is missing, malformed, or skipped due to a hash mismatch:
+1. Close the game.
+2. Restore any `.cmpro.orig` file manually by renaming it back over the corresponding DLL (removing the `.cmpro.orig` suffix), **or**
+3. Run **Verify integrity of game files** in your storefront launcher (Steam, Epic, GOG, or Xbox).
 
 ---
 

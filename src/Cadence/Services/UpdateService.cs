@@ -31,7 +31,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
     {
         _logger = logger ?? NullAppLogger.Instance;
         _ownsHttpClient = httpClient is null;
-        _httpClient = httpClient ?? UpscalerDownloader.CreateDefaultHttpClient(TimeSpan.FromMinutes(5));
+        _httpClient = httpClient ?? SecureDownloadHelper.CreateDefaultHttpClient(TimeSpan.FromMinutes(5));
         _currentVersion = currentVersion ?? ResolveCurrentVersion();
         _processLauncher = processLauncher ?? DefaultLaunchProcess;
         _tempRootDirectory = string.IsNullOrWhiteSpace(tempRootDirectory) ? Path.GetTempPath() : tempRootDirectory;
@@ -304,7 +304,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
 
             progress?.Report(new UpdateDownloadProgress(80, "Verifying SHA-256 checksum..."));
             string shaText = await FetchTextAsync(update.Sha256SumsUrl, acceptJson: false, cancellationToken).ConfigureAwait(false);
-            string? expectedHash = UpscalerDownloader.ParseChecksumForFile(shaText, update.AssetName);
+            string? expectedHash = SecureDownloadHelper.ParseChecksumForFile(shaText, update.AssetName);
             if (string.IsNullOrWhiteSpace(expectedHash))
             {
                 TryDeleteDirectory(workRoot);
@@ -318,7 +318,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
             }
 
             progress?.Report(new UpdateDownloadProgress(90, "Extracting update..."));
-            UpscalerDownloader.ExtractZipSafely(zipPath, payloadDir);
+            SecureDownloadHelper.ExtractZipSafely(zipPath, payloadDir);
 
             string? cadenceExe = FindNonEmptyFile(payloadDir, "Cadence.exe");
             string? legacyExe = FindNonEmptyFile(payloadDir, "ConsoleModePro.exe");
@@ -640,12 +640,12 @@ public sealed class UpdateService : IUpdateService, IDisposable
 
     private async Task<string> FetchTextAsync(string url, bool acceptJson, CancellationToken ct)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || !UpscalerDownloader.IsAllowedDownloadUri(uri))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || !SecureDownloadHelper.IsAllowedDownloadUri(uri))
         {
             throw new InvalidOperationException($"Blocked non-GitHub URL: '{url}'.");
         }
 
-        using HttpResponseMessage resp = await UpscalerDownloader.SendWithValidatedRedirectsAsync(
+        using HttpResponseMessage resp = await SecureDownloadHelper.SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
             $"Cadence/{FormatSemVer(_currentVersion)}",
@@ -663,12 +663,12 @@ public sealed class UpdateService : IUpdateService, IDisposable
         IProgress<UpdateDownloadProgress>? progress,
         CancellationToken ct)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || !UpscalerDownloader.IsAllowedDownloadUri(uri))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || !SecureDownloadHelper.IsAllowedDownloadUri(uri))
         {
             throw new InvalidOperationException($"Blocked download URL: '{url}'.");
         }
 
-        using HttpResponseMessage resp = await UpscalerDownloader.SendWithValidatedRedirectsAsync(
+        using HttpResponseMessage resp = await SecureDownloadHelper.SendWithValidatedRedirectsAsync(
             _httpClient,
             uri,
             $"Cadence/{FormatSemVer(_currentVersion)}",
