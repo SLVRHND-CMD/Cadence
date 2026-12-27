@@ -837,4 +837,221 @@ public sealed class StabilityGuardTests
         Assert.Equal(primaryBefore, display.PrimaryQueries);
         Assert.Contains(@"\\.\DISPLAY2", display.QueriedDevices);
     }
+
+    // ---------------- Stability Guard 2.0 (M1 PR 1) ----------------
+
+    [Theory]
+    [InlineData(InstrumentationStatus.NotInstrumented, null, InstrumentationStatus.NotInstrumented)]
+    [InlineData(InstrumentationStatus.Unsupported, null, InstrumentationStatus.Unsupported)]
+    [InlineData(InstrumentationStatus.Disjoint, 14.5, InstrumentationStatus.Disjoint)]
+    [InlineData(InstrumentationStatus.InvalidSample, 14.5, InstrumentationStatus.InvalidSample)]
+    [InlineData(InstrumentationStatus.DeviceRemoved, 14.5, InstrumentationStatus.DeviceRemoved)]
+    [InlineData(InstrumentationStatus.Available, 0.0, InstrumentationStatus.InvalidSample)]
+    [InlineData(InstrumentationStatus.Available, double.NaN, InstrumentationStatus.InvalidSample)]
+    [InlineData(InstrumentationStatus.Available, -2.0, InstrumentationStatus.InvalidSample)]
+    public void FrameStabilitySnapshot_GpuExecutionStatus_NeverFabricatesZeroOrSubstitutesWaitTime(
+        InstrumentationStatus inputStatus,
+        double? inputGpuExecMs,
+        InstrumentationStatus expectedStatus)
+    {
+        var snap = new FrameStabilitySnapshot(
+            FrameCount: 120,
+            LastWorkTimeMs: 16.0,
+            AvgWorkTimeMs: 16.0,
+            P99FrameTimeMs: 25.0,
+            OnePercentLowFps: 40.0,
+            HitchCount: 0,
+            BudgetOverrunCount: 0,
+            HeadroomPercent: 36.0,
+            JitterMs: 0.3,
+            GpuWaitTimeMs: 3.4,
+            GpuExecutionTimeMs: inputGpuExecMs,
+            GpuExecutionStatus: inputStatus);
+
+        FrameInstrumentationReport report = snap.BuildInstrumentationReport(NativeGraphicsApi.DirectX12);
+
+        Assert.Equal(expectedStatus, report.GpuExecutionTime.Status);
+        Assert.Null(report.GpuExecutionTime.Value);
+        Assert.False(report.GpuExecutionTime.HasValidValue);
+
+        Assert.Equal(InstrumentationStatus.Available, report.GpuWaitTime.Status);
+        Assert.Equal(3.4, report.GpuWaitTime.Value);
+        Assert.True(report.GpuWaitTime.HasValidValue);
+    }
+
+    [Fact]
+    public void FrameStabilitySnapshot_GpuExecutionAvailable_ReportsValidMeasurement()
+    {
+        DateTimeOffset now = new(2026, 12, 27, 12, 0, 0, TimeSpan.Zero);
+        var snap = new FrameStabilitySnapshot(
+            FrameCount: 240,
+            LastWorkTimeMs: 19.0,
+            AvgWorkTimeMs: 19.0,
+            P99FrameTimeMs: 26.0,
+            OnePercentLowFps: 38.5,
+            HitchCount: 0,
+            BudgetOverrunCount: 0,
+            HeadroomPercent: 24.0,
+            JitterMs: 0.4,
+            GpuWaitTimeMs: 2.1,
+            GpuExecutionTimeMs: 18.4,
+            GpuExecutionStatus: InstrumentationStatus.Available,
+            GpuWaitStatus: InstrumentationStatus.Available,
+            SampledAtUtc: now);
+
+        FrameInstrumentationReport report = snap.BuildInstrumentationReport(NativeGraphicsApi.DirectX12, now);
+
+        Assert.Equal(InstrumentationStatus.Available, report.GpuExecutionTime.Status);
+        Assert.Equal(18.4, report.GpuExecutionTime.Value);
+        Assert.True(report.GpuExecutionTime.HasValidValue);
+        Assert.Equal(InstrumentationStatus.Available, report.GpuWaitTime.Status);
+        Assert.Equal(2.1, report.GpuWaitTime.Value);
+    }
+
+    [Theory]
+    [InlineData(NativeGraphicsApi.Vulkan)]
+    [InlineData(NativeGraphicsApi.OpenGL)]
+    public void FrameStabilitySnapshot_UnsupportedApi_ReportsUnsupportedGpuExecutionAndScanout(NativeGraphicsApi api)
+    {
+        var snap = Frame(100, 15.0);
+
+        FrameInstrumentationReport report = snap.BuildInstrumentationReport(api);
+
+        Assert.Equal(api, report.GraphicsApi);
+        Assert.Equal(InstrumentationStatus.Unsupported, report.GpuExecutionTime.Status);
+        Assert.Null(report.GpuExecutionTime.Value);
+        Assert.Equal(InstrumentationStatus.Unsupported, report.ScanoutJitter.Status);
+        Assert.Null(report.ScanoutJitter.Value);
+    }
+
+    [Fact]
+    public void BottleneckAnalyzer_StaleSystemSample_MarkedStaleAndDoesNotTriggerFalseVerdict()
+    {
+        var analyzer = new BottleneckAnalyzer();
+        DateTimeOffset now = new(2026, 12, 27, 12, 0, 20, TimeSpan.Zero);
+
+        analyzer.Evaluate(Frame(10, 14.0), null, 40, StabilityOptimizationFlags.None, now.AddSeconds(-2), NativeGraphicsApi.DirectX12);
+        analyzer.Evaluate(Frame(25, 14.0), null, 40, StabilityOptimizationFlags.None, now.AddSeconds(-1), NativeGraphicsApi.DirectX12);
+
+        SystemTelemetrySample staleSample = Sys(topBg: "stale_hog.exe", topBgCpu: 35.0) with
+        {
+            SampledAtUtc = now.AddSeconds(-12)
+        };
+
+        StabilityDiagnosis diag = analyzer.Evaluate(
+            Frame(80, 18.0, 22.0, hitches: 2, overruns: 5, jitterMs: 5.0),
+            staleSample,
+            40,
+            StabilityOptimizationFlags.None,
+            now,
+            NativeGraphicsApi.DirectX12);
+
+        Assert.NotEqual(StabilityVerdict.BackgroundInterference, diag.Verdict);
+        Assert.Equal(MeasurementFreshness.Stale, diag.SystemTelemetryFreshness);
+        Assert.NotNull(diag.SystemTelemetryAgeMs);
+        Assert.True(diag.SystemTelemetryAgeMs >= 12000.0);
+        Assert.Equal(InstrumentationStatus.NotInstrumented, diag.Instrumentation?.GpuExecutionTime.Status);
+    }
+
+    [Fact]
+    public void BottleneckAnalyzer_FreshSystemSample_MarkedFreshAndClassifiesNormally()
+    {
+        var analyzer = new BottleneckAnalyzer();
+        DateTimeOffset now = new(2026, 12, 27, 12, 0, 20, TimeSpan.Zero);
+
+        analyzer.Evaluate(Frame(10, 14.0), null, 40, StabilityOptimizationFlags.None, now.AddSeconds(-2), NativeGraphicsApi.DirectX12);
+        analyzer.Evaluate(Frame(25, 14.0), null, 40, StabilityOptimizationFlags.None, now.AddSeconds(-1), NativeGraphicsApi.DirectX12);
+
+        SystemTelemetrySample freshSample = Sys(topBg: "fresh_hog.exe", topBgCpu: 28.0) with
+        {
+            SampledAtUtc = now.AddMilliseconds(-500)
+        };
+
+        StabilityDiagnosis diag = analyzer.Evaluate(
+            Frame(80, 18.0, 22.0, hitches: 2, overruns: 5, jitterMs: 5.0),
+            freshSample,
+            40,
+            StabilityOptimizationFlags.None,
+            now,
+            NativeGraphicsApi.DirectX12);
+
+        Assert.Equal(StabilityVerdict.BackgroundInterference, diag.Verdict);
+        Assert.Equal("fresh_hog.exe", diag.CulpritProcessName);
+        Assert.Equal(MeasurementFreshness.Fresh, diag.SystemTelemetryFreshness);
+        Assert.NotNull(diag.SystemTelemetryAgeMs);
+        Assert.InRange(diag.SystemTelemetryAgeMs.Value, 400.0, 600.0);
+    }
+
+    [Fact]
+    public void StabilityDiagnosticReportBuilder_SeparatesGpuExecutionStatusFromGpuWaitAndShowsFreshness()
+    {
+        DateTimeOffset now = new(2026, 12, 27, 12, 0, 20, TimeSpan.Zero);
+        var snap = new FrameStabilitySnapshot(
+            FrameCount: 120,
+            LastWorkTimeMs: 14.0,
+            AvgWorkTimeMs: 14.0,
+            P99FrameTimeMs: 25.0,
+            OnePercentLowFps: 39.2,
+            HitchCount: 0,
+            BudgetOverrunCount: 0,
+            HeadroomPercent: 44.0,
+            JitterMs: 0.3,
+            GpuWaitTimeMs: 2.5,
+            GpuExecutionTimeMs: null,
+            GpuExecutionStatus: InstrumentationStatus.Disjoint,
+            GpuWaitStatus: InstrumentationStatus.Available,
+            SampledAtUtc: now);
+
+        var sys = Sys() with { SampledAtUtc = now.AddSeconds(-12) };
+        var diag = new StabilityDiagnosis(
+            Verdict: StabilityVerdict.Stable,
+            Headline: "Stable frame pacing",
+            Detail: "Inside budget.",
+            Recommendation: "No changes needed.",
+            RecommendedTargetFps: null,
+            CulpritProcessName: null,
+            ActiveOptimizations: StabilityOptimizationFlags.None,
+            OnBudgetPercent: 100.0,
+            SessionHitchCount: 0,
+            LatestFrame: snap,
+            LatestSystem: sys,
+            EvaluatedAtUtc: now,
+            Instrumentation: snap.BuildInstrumentationReport(NativeGraphicsApi.DirectX12, now),
+            SystemTelemetryFreshness: MeasurementFreshness.Stale,
+            SystemTelemetryAgeMs: 12000.0);
+
+        var ctx = new StabilityReportContext(
+            CadenceVersion: "v1.7.0",
+            Metadata: new SessionDiagnosticMetadata(
+                "v1.7.0",
+                DiagnosticAttachState.ActiveTelemetry,
+                "Receiving live telemetry via DirectX12.",
+                "40 FPS (Balanced40)",
+                SyncStrategy.Vrr,
+                "Primary Display",
+                VrrRequested: true,
+                VrrSupported: true,
+                HdrMode: ProfileHdrMode.Unchanged,
+                AudioSwitchRequested: false),
+            CurrentDiagnosis: diag,
+            LastSessionSummary: null,
+            SessionActive: true,
+            SessionGameDisplayName: "Test Game",
+            SessionExeName: "test.exe",
+            LastApi: NativeGraphicsApi.DirectX12);
+
+        string text = StabilityDiagnosticReportBuilder.BuildTextReport(ctx, redactBackgroundProcess: false);
+        string md = StabilityDiagnosticReportBuilder.BuildMarkdownReport(ctx, redactBackgroundProcess: false);
+        string html = StabilityDiagnosticReportBuilder.BuildHtmlReport(ctx, redactBackgroundProcess: false);
+
+        foreach (string report in new[] { text, md, html })
+        {
+            Assert.Contains("GPU Execution", report);
+            Assert.Contains("Disjoint", report);
+            Assert.Contains("GPU Wait", report);
+            Assert.Contains("2.5 ms", report);
+            Assert.Contains("Stale (12.0 s old)", report);
+            Assert.Contains("periodic Windows telemetry", report);
+        }
+    }
 }

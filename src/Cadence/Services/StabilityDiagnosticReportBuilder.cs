@@ -97,7 +97,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine(TelemetryDisclaimer);
             sb.AppendLine();
             sb.AppendLine("Technical Details");
-            AppendTechnicalTextLines(sb, meta, diag.ActiveOptimizations, diag.LatestFrame, diag.LatestSystem, redactBackgroundProcess, bgName, culprit);
+            AppendTechnicalTextLines(sb, meta, diag.ActiveOptimizations, diag.LatestFrame, diag.LatestSystem, redactBackgroundProcess, bgName, culprit, diag);
         }
         else if (ctx.LastSessionSummary is { } sum && meta.AttachState == DiagnosticAttachState.SessionEnded)
         {
@@ -153,6 +153,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"- **Render Work:** avg {diag.LatestFrame.AvgWorkTimeMs:0.0} ms, last {diag.LatestFrame.LastWorkTimeMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0.0}% headroom)");
             sb.AppendLine($"- **Frame Consistency:** 1% low {diag.LatestFrame.OnePercentLowFps:0.0} FPS, P99 {diag.LatestFrame.P99FrameTimeMs:0.0} ms, jitter {diag.LatestFrame.JitterMs:0.0} ms");
             sb.AppendLine($"- **Scanout Jitter:** {diag.LatestFrame.ScanoutJitterMs:0.0} ms, **Scanout Judder:** {diag.LatestFrame.ScanoutJudderCount}");
+            sb.AppendLine($"- **GPU Execution:** {FormatGpuExecution(diag)}");
             sb.AppendLine($"- **GPU Wait:** {diag.LatestFrame.GpuWaitTimeMs:0.0} ms, **Active SyncInterval:** {(diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : diag.LatestFrame.ActiveSyncInterval.ToString())}");
             sb.AppendLine($"- **Active Boosts:** {FormatFlags(diag.ActiveOptimizations)}");
             sb.AppendLine();
@@ -170,6 +171,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             {
                 sb.AppendLine();
                 sb.AppendLine("### System Telemetry Snapshot");
+                sb.AppendLine($"- **Telemetry Freshness:** {FormatSystemFreshness(diag)} (periodic Windows telemetry)");
                 sb.AppendLine($"- **Target CPU:** {sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)");
                 sb.AppendLine($"- **System CPU:** {sys.SystemCpuPercent:0.0}%");
                 sb.AppendLine($"- **RAM:** {sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free), working set {sys.TargetWorkingSetMb:0.0} MB, page faults {sys.TargetPageFaultsPerSec:0}/s");
@@ -302,7 +304,8 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine(KpiCard("Avg Render Work", $"{diag.LatestFrame.AvgWorkTimeMs:0.0} ms", $"Last: {diag.LatestFrame.LastWorkTimeMs:0.0} ms"));
             sb.AppendLine(KpiCard("Scanout Jitter", $"{diag.LatestFrame.ScanoutJitterMs:0.00} ms", $"Judder: {diag.LatestFrame.ScanoutJudderCount}"));
             sb.AppendLine(KpiCard("Session Hitches", diag.SessionHitchCount.ToString(), $"Sync: {syncText}"));
-            sb.AppendLine(KpiCard("GPU Wait", $"{diag.LatestFrame.GpuWaitTimeMs:0.0} ms"));
+            sb.AppendLine(KpiCard("GPU Execution", FormatGpuExecution(diag), "Timestamp query"));
+            sb.AppendLine(KpiCard("GPU Wait", $"{diag.LatestFrame.GpuWaitTimeMs:0.0} ms", "Fence/query wait"));
             sb.AppendLine(KpiCard("Active Boosts", FormatFlags(diag.ActiveOptimizations)));
             sb.AppendLine("</div>");
             sb.AppendLine($"<p class=\"muted\" style=\"margin-top:12px\">{E(TelemetryDisclaimer)}</p></div>");
@@ -311,6 +314,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             AppendSessionMetadataHtmlRows(sb, meta, E, S);
             if (diag.LatestSystem is { } sys)
             {
+                sb.AppendLine($"<tr><th>Telemetry Freshness</th><td>{E(FormatSystemFreshness(diag))} (periodic Windows telemetry)</td></tr>");
                 sb.AppendLine($"<tr><th>Target CPU</th><td>{sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)</td></tr>");
                 sb.AppendLine($"<tr><th>System CPU</th><td>{sys.SystemCpuPercent:0.0}%</td></tr>");
                 sb.AppendLine($"<tr><th>RAM</th><td>{sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free) • Working set {sys.TargetWorkingSetMb:0.0} MB • Page faults {sys.TargetPageFaultsPerSec:0}/s</td></tr>");
@@ -419,14 +423,17 @@ internal static partial class StabilityDiagnosticReportBuilder
         SystemTelemetrySample? sys,
         bool redactBackgroundProcess,
         string? bgName,
-        string? culprit)
+        string? culprit,
+        StabilityDiagnosis diag)
     {
         string S(string? text) => SanitizeReportText(text, redactBackgroundProcess, bgName, culprit);
         AppendSessionConfigTextLines(sb, meta, flags, S);
         sb.AppendLine($"Scanout Jitter: {frame.ScanoutJitterMs:0.0} ms, Scanout Judder: {frame.ScanoutJudderCount}");
+        sb.AppendLine($"GPU Execution: {FormatGpuExecution(diag)}");
         sb.AppendLine($"GPU Wait: {frame.GpuWaitTimeMs:0.0} ms, Active SyncInterval: {(frame.ActiveSyncInterval == 0 ? "VRR (0)" : frame.ActiveSyncInterval.ToString())}");
         if (sys is not null)
         {
+            sb.AppendLine($"Telemetry Freshness: {FormatSystemFreshness(diag)} (periodic Windows telemetry)");
             sb.AppendLine($"Target CPU: {sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)");
             sb.AppendLine($"System CPU: {sys.SystemCpuPercent:0.0}%");
             sb.AppendLine($"RAM: {sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free), working set {sys.TargetWorkingSetMb:0.0} MB, page faults {sys.TargetPageFaultsPerSec:0}/s");
@@ -441,6 +448,28 @@ internal static partial class StabilityDiagnosticReportBuilder
             }
             sb.AppendLine($"Windows Power Saver Active: {(sys.IsPowerSaverPlanActive ? "Yes" : "No")}");
         }
+    }
+
+    internal static string FormatGpuExecution(StabilityDiagnosis diag)
+    {
+        MetricMeasurement? metric = diag.Instrumentation?.GpuExecutionTime;
+        if (metric is { HasValidValue: true, Value: double ms })
+        {
+            return $"{ms:0.0} ms";
+        }
+
+        InstrumentationStatus status = metric?.Status ?? diag.LatestFrame.GpuExecutionStatus;
+        return status.ToString();
+    }
+
+    internal static string FormatSystemFreshness(StabilityDiagnosis diag)
+    {
+        if (diag.SystemTelemetryAgeMs is double ageMs)
+        {
+            return $"{diag.SystemTelemetryFreshness} ({ageMs / 1000.0:0.0} s old)";
+        }
+
+        return diag.SystemTelemetryFreshness.ToString();
     }
 
     private static string FormatAttachState(DiagnosticAttachState state) => state switch

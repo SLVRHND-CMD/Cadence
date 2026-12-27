@@ -8,6 +8,7 @@ public sealed class BottleneckAnalyzer
     private const int WorkMedianWindowCapacity = 12;
     private const int WarmupMinSamples = 3;
     private const ulong WarmupMinFrames = 30;
+    public static readonly TimeSpan StaleSystemSampleThreshold = TimeSpan.FromSeconds(5);
 
     private readonly record struct TickSample(
         ulong DeltaFrames,
@@ -65,9 +66,20 @@ public sealed class BottleneckAnalyzer
         SystemTelemetrySample? system,
         int targetFps,
         StabilityOptimizationFlags activeOptimizations,
-        DateTimeOffset? evaluatedAtUtc = null)
+        DateTimeOffset? evaluatedAtUtc = null,
+        NativeGraphicsApi graphicsApi = NativeGraphicsApi.Unknown)
     {
         DateTimeOffset timestamp = evaluatedAtUtc ?? DateTimeOffset.UtcNow;
+        FrameInstrumentationReport instrumentation = frame.BuildInstrumentationReport(
+            graphicsApi,
+            timestamp,
+            StaleSystemSampleThreshold);
+        (MeasurementFreshness systemFreshness, double? systemAgeMs) = system is null
+            ? (MeasurementFreshness.Unavailable, (double?)null)
+            : system.EvaluateFreshness(timestamp, StaleSystemSampleThreshold);
+        SystemTelemetrySample? classificationSystem = systemFreshness == MeasurementFreshness.Stale
+            ? null
+            : system;
 
         ulong deltaFrames = 0;
         uint deltaHitches = 0;
@@ -162,7 +174,10 @@ public sealed class BottleneckAnalyzer
                 SessionHitchCount: _totalHitches,
                 LatestFrame: frame,
                 LatestSystem: system,
-                EvaluatedAtUtc: timestamp);
+                EvaluatedAtUtc: timestamp,
+                Instrumentation: instrumentation,
+                SystemTelemetryFreshness: systemFreshness,
+                SystemTelemetryAgeMs: systemAgeMs);
         }
 
         double budgetMs = targetFps > 0 ? 1000.0 / targetFps : 0.0;
@@ -184,31 +199,31 @@ public sealed class BottleneckAnalyzer
         int? recommendedFps = null;
         string? culprit = null;
 
-        if (system is { TopBackgroundProcessCpuPercent: >= 12.0 } &&
-            !string.IsNullOrWhiteSpace(system.TopBackgroundProcessName) &&
+        if (classificationSystem is { TopBackgroundProcessCpuPercent: >= 12.0 } &&
+            !string.IsNullOrWhiteSpace(classificationSystem.TopBackgroundProcessName) &&
             (recentHitches > 1 || overrunRatio >= 0.08 || frame.JitterMs >= jitterThresholdMs || !workWithinBudget || scanoutDrifting))
         {
             verdict = StabilityVerdict.BackgroundInterference;
-            culprit = system.TopBackgroundProcessName;
+            culprit = classificationSystem.TopBackgroundProcessName;
             headline = $"Background CPU hog: {culprit}";
-            detail = $"{culprit} is consuming {system.TopBackgroundProcessCpuPercent:0.0}% total CPU alongside {recentHitches} hitch(es).";
+            detail = $"{culprit} is consuming {classificationSystem.TopBackgroundProcessCpuPercent:0.0}% total CPU alongside {recentHitches} hitch(es).";
             recommendation = !activeOptimizations.HasFlag(StabilityOptimizationFlags.ProcessPriorityBoosted)
                 ? $"Enable 'Optimize CPU scheduling' or close/pause {culprit}."
                 : $"Close or pause {culprit} (e.g., Windows Defender scan, browser video, or launcher update) to stop stutters.";
         }
-        else if (system is not null &&
-                 ((system.VramUsagePercent >= 93.0) ||
-                  (system.RamUsagePercent >= 92.0) ||
-                  (system.AvailableRamMb > 0 && system.AvailableRamMb < 1024) ||
-                  (system.TargetPageFaultsPerSec >= 4000 && recentHitches >= 1)) &&
+        else if (classificationSystem is not null &&
+                 ((classificationSystem.VramUsagePercent >= 93.0) ||
+                  (classificationSystem.RamUsagePercent >= 92.0) ||
+                  (classificationSystem.AvailableRamMb > 0 && classificationSystem.AvailableRamMb < 1024) ||
+                  (classificationSystem.TargetPageFaultsPerSec >= 4000 && recentHitches >= 1)) &&
                  (recentHitches > 1 || overrunRatio >= 0.08 || frame.JitterMs >= jitterThresholdMs || !workWithinBudget || scanoutDrifting))
         {
             verdict = StabilityVerdict.MemoryOrPagingHitch;
-            headline = system.VramUsagePercent >= 93.0 ? "VRAM saturation hitch" : "RAM / paging hitch";
-            detail = system.VramUsagePercent >= 93.0
-                ? $"Dedicated VRAM is at {system.VramUsagePercent:0.0}% with {recentHitches} hitch(es)."
-                : $"System RAM is {system.RamUsagePercent:0.0}% ({system.AvailableRamMb} MB free, {system.TargetPageFaultsPerSec:0}/s page faults).";
-            recommendation = system.VramUsagePercent >= 93.0
+            headline = classificationSystem.VramUsagePercent >= 93.0 ? "VRAM saturation hitch" : "RAM / paging hitch";
+            detail = classificationSystem.VramUsagePercent >= 93.0
+                ? $"Dedicated VRAM is at {classificationSystem.VramUsagePercent:0.0}% with {recentHitches} hitch(es)."
+                : $"System RAM is {classificationSystem.RamUsagePercent:0.0}% ({classificationSystem.AvailableRamMb} MB free, {classificationSystem.TargetPageFaultsPerSec:0}/s page faults).";
+            recommendation = classificationSystem.VramUsagePercent >= 93.0
                 ? "Lower texture quality or disable high-VRAM features so assets stay resident on GPU."
                 : "Close memory-heavy background apps (browsers, launchers) to avoid disk paging stalls.";
         }
@@ -239,13 +254,13 @@ public sealed class BottleneckAnalyzer
                 : $"Uncapped work {workMs:0.0} ms with low jitter ({frame.JitterMs:0.0} ms MAD) and 1% low {frame.OnePercentLowFps:0.0} FPS.";
             recommendation = "No changes needed.";
         }
-        else if (system is not null &&
-                 (system.TargetPeakThreadCpuPercent >= 88.0 || system.SystemCpuPercent >= 90.0) &&
-                 (system.GpuUtilizationPercent is null || system.GpuUtilizationPercent < 92.0))
+        else if (classificationSystem is not null &&
+                 (classificationSystem.TargetPeakThreadCpuPercent >= 88.0 || classificationSystem.SystemCpuPercent >= 90.0) &&
+                 (classificationSystem.GpuUtilizationPercent is null || classificationSystem.GpuUtilizationPercent < 92.0))
         {
             verdict = StabilityVerdict.CpuBound;
             headline = "CPU thread bottleneck";
-            detail = $"Main game thread peaked at {system.TargetPeakThreadCpuPercent:0.0}% (system CPU {system.SystemCpuPercent:0.0}%) while missing frame deadlines.";
+            detail = $"Main game thread peaked at {classificationSystem.TargetPeakThreadCpuPercent:0.0}% (system CPU {classificationSystem.SystemCpuPercent:0.0}%) while missing frame deadlines.";
             recommendedFps = ComputeSustainableTargetFps(targetFps, workMs);
             recommendation = !activeOptimizations.HasFlag(StabilityOptimizationFlags.CpuAffinityOptimized) &&
                              !activeOptimizations.HasFlag(StabilityOptimizationFlags.ProcessPriorityBoosted)
@@ -254,18 +269,18 @@ public sealed class BottleneckAnalyzer
                     ? $"Try stepping target to {recommendedFps.Value} FPS or lowering CPU-heavy settings (geometry, physics, NPCs)."
                     : "Lower CPU-heavy settings (physics, NPC density, draw distance).");
         }
-        else if ((system?.GpuUtilizationPercent >= 92.0) ||
-                 (budgetMs > 0 && workMs > budgetMs * 0.96 && (system is null || system.TargetPeakThreadCpuPercent < 85.0)))
+        else if ((classificationSystem?.GpuUtilizationPercent >= 92.0) ||
+                 (budgetMs > 0 && workMs > budgetMs * 0.96 && (classificationSystem is null || classificationSystem.TargetPeakThreadCpuPercent < 85.0)))
         {
             verdict = StabilityVerdict.GpuBound;
             recommendedFps = ComputeSustainableTargetFps(targetFps, workMs);
             headline = "GPU budget overrun";
-            string gpuText = system?.GpuUtilizationPercent.HasValue == true
-                ? $" (GPU 3D load {system.GpuUtilizationPercent.Value:0.0}%)"
+            string gpuText = classificationSystem?.GpuUtilizationPercent.HasValue == true
+                ? $" (GPU 3D load {classificationSystem.GpuUtilizationPercent.Value:0.0}%)"
                 : string.Empty;
             detail = budgetMs > 0
                 ? $"Frame work ({workMs:0.0} ms) exceeds the {budgetMs:0.0} ms budget{gpuText} — {overrunRatio * 100.0:0}% overruns."
-                : $"GPU is saturated at {system?.GpuUtilizationPercent ?? 95:0.0}% with {workMs:0.0} ms average work.";
+                : $"GPU is saturated at {classificationSystem?.GpuUtilizationPercent ?? 95:0.0}% with {workMs:0.0} ms average work.";
             recommendation = recommendedFps.HasValue
                 ? $"Step down to {recommendedFps.Value} FPS (or enable Smart Auto-Tier / in-game upscaling) for flat frame pacing."
                 : "Enable upscaling or lower GPU-heavy settings (volumetrics, shadows, reflection MSAA).";
@@ -273,7 +288,7 @@ public sealed class BottleneckAnalyzer
         else
         {
             verdict = StabilityVerdict.PacingJitter;
-            if (system?.IsPowerSaverPlanActive == true)
+            if (classificationSystem?.IsPowerSaverPlanActive == true)
             {
                 headline = "Power Saver throttling jitter";
                 detail = $"Windows Power Saver plan is active; frame-time jitter is {frame.JitterMs:0.0} ms with {recentHitches} hitch(es).";
@@ -302,7 +317,10 @@ public sealed class BottleneckAnalyzer
             SessionHitchCount: _totalHitches,
             LatestFrame: frame,
             LatestSystem: system,
-            EvaluatedAtUtc: timestamp);
+            EvaluatedAtUtc: timestamp,
+            Instrumentation: instrumentation,
+            SystemTelemetryFreshness: systemFreshness,
+            SystemTelemetryAgeMs: systemAgeMs);
     }
 
     private double ComputeMedianWorkMs(double fallback)
