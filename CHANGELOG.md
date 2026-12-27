@@ -14,6 +14,7 @@ All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented h
 - **Cadence Codebase & DLL Rename:** Renamed the solution, C# projects/namespaces, and native DLLs to `Cadence.sln`, `Cadence`, `Cadence.Tests`, `Cadence.Hook.x64.dll`, and `Cadence.Drivers.x64.dll` (and split large service/UI classes into focused modules).
 - **Migration Safety:** Preserved `%AppData%\ConsoleModePro` and `.consolemode-upscaler-manifest.json` / `.cmpro.orig` backups; added cross-version single-instance mutex/event handling, legacy `ConsoleModePro` Run-key migration & stale versioned-folder Startup path refresh, legacy `consolemode-*.log` retention cleanup, and stale legacy DLL cleanup in the updater.
 - **Unified Version Metadata:** Consolidated application version, diagnostic report version, and HTTP `User-Agent` strings behind `AppVersionInfo` so metadata stays aligned with `v1.7.0`.
+- **Auto-Apply Defaults to Off:** Newly added game profiles now default **Turn on automatically when this game starts** (`AutoApply`) to **Off**; you can still opt in per game with the toggle.
 
 ---
 

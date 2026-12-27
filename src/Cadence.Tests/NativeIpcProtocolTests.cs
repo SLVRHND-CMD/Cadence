@@ -129,6 +129,7 @@ public sealed class NativeIpcProtocolTests
         Assert.Equal(4u, (uint)OverlayChordPreset.GuideConfirm);
 
         var profile = new GameProfile();
+        Assert.False(profile.AutoApply);
         Assert.Equal(string.Empty, profile.TargetDisplayDeviceName);
         Assert.False(profile.MakeTargetDisplayPrimary);
         Assert.Equal(ProfileHdrMode.Unchanged, profile.HdrMode);
