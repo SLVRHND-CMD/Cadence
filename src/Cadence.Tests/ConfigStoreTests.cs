@@ -127,7 +127,6 @@ public sealed class ConfigStoreTests : IDisposable
         AppConfig loaded = store.LoadConfig();
 
         Assert.Equal(60, loaded.Global.QuickActivateDelaySeconds);
-        Assert.Equal(Fsr4GpuTier.Rx6000, loaded.Global.PreferredFsr4GpuTier);
         Assert.Equal(SyncStrategy.FixedIntegerRefresh, loaded.Global.DefaultSyncStrategy);
 
         Assert.Single(loaded.Profiles);
@@ -138,7 +137,6 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(SyncStrategy.FixedIntegerRefresh, profile.SyncStrategy);
         Assert.Equal(NativePacingMode.HybridWait, profile.PacingMode);
         Assert.Equal(NativeOverlayHudMode.Mini, profile.DefaultOverlayHudMode);
-        Assert.Equal(Fsr4OverrideVariant.None, profile.Fsr4OverrideVariant);
     }
 
     [Fact]
@@ -149,20 +147,18 @@ public sealed class ConfigStoreTests : IDisposable
             ExeName = @"C:\Games\EldenRing\eldenring.exe",
             DisplayName = "Elden Ring",
             ExePath = @"C:\Games\EldenRing\eldenring.exe",
-            CustomFsr4DllPath = @"C:\Mods\custom_fsr4.dll",
             TargetDisplayDeviceName = @"\\.\DISPLAY2",
             TargetAudioDeviceId = "audio-tv-hdmi",
             TargetFpsMode = TargetFpsMode.Balanced40,
-            EnableDlssSwap = true
+            EnableFrameGenCoordination = true
         };
 
         string json = ProfilePortabilityService.ExportProfilesToJson([source]);
         Assert.DoesNotContain(@"C:\\Games\\EldenRing\\eldenring.exe", json);
-        Assert.DoesNotContain("custom_fsr4.dll", json);
         Assert.DoesNotContain("DISPLAY2", json);
         Assert.DoesNotContain("audio-tv-hdmi", json);
         Assert.Contains("eldenring.exe", json);
-        Assert.Contains("EnableDlssSwap", json);
+        Assert.Contains("EnableFrameGenCoordination", json);
     }
 
     [Fact]
@@ -230,8 +226,6 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(TargetFpsMode.Balanced40, updated.TargetFpsMode);
         Assert.Equal(SyncStrategy.FixedIntegerRefresh, updated.SyncStrategy);
         Assert.Equal(NativePacingMode.HybridWait, updated.PacingMode);
-        Assert.Equal(Fsr4OverrideVariant.None, updated.Fsr4OverrideVariant);
-        Assert.True(updated.EnableDlssSwap);
 
         GameProfile added = target.Single(p => p.ExeName == "newgame.exe");
         Assert.Equal(string.Empty, added.ExePath);
@@ -497,6 +491,5 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal(SyncStrategy.Vrr, imported.SyncStrategy);
         Assert.True(imported.EnableFrameGenCoordination);
         Assert.True(imported.EnableSmartAutoTier);
-        Assert.Equal(string.Empty, imported.CustomFsr4DllPath);
     }
 }

@@ -49,10 +49,6 @@ public sealed class GameProfile
     public bool EnableOverlay { get; set; } = true;
     public Services.NativeOverlayHudMode DefaultOverlayHudMode { get; set; } = Services.NativeOverlayHudMode.Mini;
     public bool AutoApply { get; set; } = false;
-    public bool EnableOptiScaler { get; set; } = false;
-    public bool EnableDlssSwap { get; set; } = false;
-    public Fsr4OverrideVariant Fsr4OverrideVariant { get; set; } = Fsr4OverrideVariant.None;
-    public string CustomFsr4DllPath { get; set; } = string.Empty;
     public bool OptimizeCpuScheduling { get; set; } = false;
     public bool EnableSmartAutoTier { get; set; } = false;
     public bool EnableGpuFencePacing { get; set; } = false;
@@ -81,10 +77,6 @@ public sealed class GameProfile
         EnableOverlay = EnableOverlay,
         DefaultOverlayHudMode = DefaultOverlayHudMode,
         AutoApply = AutoApply,
-        EnableOptiScaler = EnableOptiScaler,
-        EnableDlssSwap = EnableDlssSwap,
-        Fsr4OverrideVariant = Fsr4OverrideVariant,
-        CustomFsr4DllPath = CustomFsr4DllPath,
         OptimizeCpuScheduling = OptimizeCpuScheduling,
         EnableSmartAutoTier = EnableSmartAutoTier,
         EnableGpuFencePacing = EnableGpuFencePacing,

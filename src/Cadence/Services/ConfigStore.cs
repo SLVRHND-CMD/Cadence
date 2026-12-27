@@ -72,10 +72,6 @@ public sealed class ConfigStore : IConfigStore
                     (!string.IsNullOrWhiteSpace(p.ExePath) && NativeEngineService.CheckProtectedExecutable(p.ExePath)));
 
                 config.Global.QuickActivateDelaySeconds = Math.Clamp(config.Global.QuickActivateDelaySeconds, 0, 60);
-                if (!Enum.IsDefined(config.Global.PreferredFsr4GpuTier))
-                {
-                    config.Global.PreferredFsr4GpuTier = Fsr4GpuTier.Rx6000;
-                }
                 if (!Enum.IsDefined(config.Global.DefaultSyncStrategy))
                 {
                     config.Global.DefaultSyncStrategy = SyncStrategy.FixedIntegerRefresh;
@@ -107,10 +103,6 @@ public sealed class ConfigStore : IConfigStore
                     if (!Enum.IsDefined(p.DefaultOverlayHudMode))
                     {
                         p.DefaultOverlayHudMode = NativeOverlayHudMode.Mini;
-                    }
-                    if (!Enum.IsDefined(p.Fsr4OverrideVariant))
-                    {
-                        p.Fsr4OverrideVariant = Fsr4OverrideVariant.None;
                     }
                 }
                 return config;

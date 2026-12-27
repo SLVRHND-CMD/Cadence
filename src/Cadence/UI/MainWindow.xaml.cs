@@ -73,8 +73,6 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<ProfileItemViewModel> _profileItems = [];
     private readonly DispatcherTimer _telemetryTimer;
     private readonly IGameLauncher _gameLauncher;
-    private readonly IUpscalerManager _upscalerManager;
-    private readonly IUpscalerDownloader _upscalerDownloader;
     private readonly IGameLibraryScanner? _gameLibraryScanner;
     private readonly StabilityGuardService? _stabilityGuard;
     private readonly IUpdateService? _updateService;
@@ -87,8 +85,6 @@ public partial class MainWindow : Window
     private bool _lastTelemetryOnline;
     private bool _launchInProgress;
     private CancellationTokenSource? _launchCts;
-    private bool _downloadInProgress;
-    private CancellationTokenSource? _downloadCts;
     private UpdateCheckResult? _availableUpdate;
     private bool _updateBusy;
     private CancellationTokenSource? _updateCts;
@@ -107,8 +103,6 @@ public partial class MainWindow : Window
         SessionOrchestrator orchestrator,
         IAppLogger logger,
         IGameLauncher gameLauncher,
-        IUpscalerManager upscalerManager,
-        IUpscalerDownloader upscalerDownloader,
         Action openLogsAction,
         IGameLibraryScanner? gameLibraryScanner = null,
         StabilityGuardService? stabilityGuard = null,
@@ -131,8 +125,6 @@ public partial class MainWindow : Window
         _logger = logger;
         _openLogsAction = openLogsAction;
         _gameLauncher = gameLauncher;
-        _upscalerManager = upscalerManager;
-        _upscalerDownloader = upscalerDownloader;
         _gameLibraryScanner = gameLibraryScanner;
         _stabilityGuard = stabilityGuard;
         _updateService = updateService;
@@ -289,8 +281,6 @@ public partial class MainWindow : Window
         _resourcesCleanedUp = true;
 
         CancelDisposeCts(ref _launchCts);
-        CancelDisposeCts(ref _downloadCts);
-        CancelDisposeCts(ref _upscalerVerifyCts);
         CancelDisposeCts(ref _updateCts);
 
         _telemetryTimer.Stop();
@@ -358,7 +348,6 @@ public partial class MainWindow : Window
         RefreshDisplayCapabilities();
         RefreshEngineStatus();
         RefreshPreflight();
-        RefreshUpscalerInspection();
     }
 
     private void RefreshPreflight()
@@ -497,39 +486,6 @@ public partial class MainWindow : Window
         if (profile is null)
         {
             return;
-        }
-
-        if (profile.EnableOptiScaler || profile.Fsr4OverrideVariant != Fsr4OverrideVariant.None)
-        {
-            UpscalerVerificationReport verify = _upscalerManager.VerifyGame(profile, _config.Global);
-            if (verify.Health == UpscalerVerificationHealth.Broken)
-            {
-                MessageBoxResult choice = MessageBox.Show(
-                    this,
-                    $"{verify.Headline}\n\n{verify.Detail}\n\nRepair the upscaler files now before launching {profile.DisplayName}?",
-                    "Verify Upscaler Files",
-                    MessageBoxButton.YesNoCancel,
-                    MessageBoxImage.Warning);
-
-                if (choice == MessageBoxResult.Cancel)
-                {
-                    return;
-                }
-
-                if (choice == MessageBoxResult.Yes)
-                {
-                    UpscalerActionResult repair = _upscalerManager.ApplyToGame(profile, _config.Global);
-                    RefreshUpscalerInspection();
-                    if (!repair.Succeeded)
-                    {
-                        _logger.Warn("Upscaler", repair.Message);
-                        MessageBox.Show(this, repair.Message, "Verify Upscaler Files", MessageBoxButton.OK, MessageBoxImage.Warning);
-                        return;
-                    }
-
-                    _logger.Info("Upscaler", $"Pre-launch repair completed: {repair.Message}");
-                }
-            }
         }
 
         using var cts = new CancellationTokenSource();
