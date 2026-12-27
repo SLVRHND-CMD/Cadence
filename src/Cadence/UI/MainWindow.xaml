@@ -828,7 +828,8 @@
                                           Margin="0,0,0,6"
                                           Click="ProfileOptionChanged" />
                                 <CheckBox x:Name="FrameGenCoordCheck"
-                                          Content="Frame Gen Coordination (OptiScaler / native FG)"
+                                          Content="Frame Gen Coordination (manual — enable if game uses Frame Generation)"
+                                          ToolTip="Coordinates Cadence pacing with externally enabled Frame Generation (in-game or third-party). Cadence does not generate frames or auto-detect upscaler DLLs; enable only when this game actively uses Frame Generation."
                                           Foreground="{StaticResource TextPrimaryBrush}"
                                           Margin="0,0,0,10"
                                           Click="ProfileOptionChanged" />

@@ -1059,19 +1059,6 @@ public sealed class SessionOrchestratorTests
         Assert.Equal(4u, fixedEngine.LastAttachSyncInterval);
     }
 
-    private sealed class FakeUpscalerManager(bool hasManagedFg) : IUpscalerManager
-    {
-        public GameUpscalerInspection InspectGame(GameProfile profile) =>
-            new(true, "C:\\Game", false, string.Empty, false, false, true, [], true, "ok", hasManagedFg);
-        public DlssSwapPreview PreviewDlssSwap(GameProfile profile, GlobalSettings global) =>
-            new(true, false, false, false, 0, 0, "ok", string.Empty, [], []);
-        public UpscalerVerificationReport VerifyGame(GameProfile profile, GlobalSettings global) =>
-            new(UpscalerVerificationHealth.Healthy, true, false, "ok", "ok", []);
-        public string? ResolveOverrideDllPath(GameProfile profile, GlobalSettings global) => null;
-        public UpscalerActionResult ApplyToGame(GameProfile profile, GlobalSettings global) => new(true, "ok");
-        public UpscalerActionResult RestoreGame(GameProfile profile) => new(true, "ok");
-    }
-
     [Fact]
     public void ActivateProfile_Vrr30On144Hz_SwitchesTo120HzAndRestoresOnDeactivate()
     {
@@ -1157,15 +1144,15 @@ public sealed class SessionOrchestratorTests
             engine,
             new FakeProcessWatcher(),
             new NoOpVrrProvider(),
-            new InMemoryConfigStore(),
-            upscalerManager: new FakeUpscalerManager(hasManagedFg: true));
+            new InMemoryConfigStore());
 
         var profile = new GameProfile
         {
             ExeName = "game.exe",
             DisplayName = "Fixed 40 Game",
             TargetFpsMode = TargetFpsMode.Balanced40,
-            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            EnableFrameGenCoordination = true
         };
 
         Assert.True(orchestrator.ActivateProfile(profile, isManual: true));
@@ -1175,7 +1162,7 @@ public sealed class SessionOrchestratorTests
     }
 
     [Fact]
-    public void InstanceChanged_PreservesSyncIntervalManagedFgAndVrrSafeCap()
+    public void InstanceChanged_PreservesSyncIntervalManualFgAndVrrSafeCap()
     {
         var display = new FakeDisplayService
         {
@@ -1192,15 +1179,15 @@ public sealed class SessionOrchestratorTests
             engine,
             watcher,
             new NoOpVrrProvider(),
-            new InMemoryConfigStore(),
-            upscalerManager: new FakeUpscalerManager(hasManagedFg: true));
+            new InMemoryConfigStore());
 
         var fixedProfile = new GameProfile
         {
             ExeName = "game.exe",
             DisplayName = "Fixed 40 Handoff",
             TargetFpsMode = TargetFpsMode.Balanced40,
-            SyncStrategy = SyncStrategy.FixedIntegerRefresh
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            EnableFrameGenCoordination = true
         };
 
         Assert.True(fixedOrch.ActivateProfile(fixedProfile, isManual: true));
@@ -1998,5 +1985,130 @@ public sealed class SessionOrchestratorTests
                 "Audio:audio-tv"
             ],
             display.Events);
+    }
+
+    [Fact]
+    public void FrameGenCoordination_ManualOff_ClearsFlagFrameGenAware()
+    {
+        var profile = new GameProfile
+        {
+            ExeName = "game.exe",
+            DisplayName = "No FG Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            EnableFrameGenCoordination = false
+        };
+
+        NativeFeatureFlags flags = SessionOrchestrator.BuildFeatureFlags(profile, new GlobalSettings());
+        Assert.False(flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+    }
+
+    [Fact]
+    public void FrameGenCoordination_ManualOn_SetsFlagFrameGenAwareWithoutUpscalerManager()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var profile = new GameProfile
+        {
+            ExeName = "fg_game.exe",
+            DisplayName = "Manual FG Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.Vrr,
+            EnableFrameGenCoordination = true
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+    }
+
+    [Fact]
+    public void FrameGenCoordination_RuntimeProfileToggle_UpdatesFlagFrameGenAwareLive()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var profile = new GameProfile
+        {
+            ExeName = "live_fg.exe",
+            DisplayName = "Live FG Game",
+            TargetFpsMode = TargetFpsMode.Balanced40,
+            SyncStrategy = SyncStrategy.Vrr,
+            EnableFrameGenCoordination = false
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.False(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+
+        profile.EnableFrameGenCoordination = true;
+        Assert.True(orch.UpdateActiveProfileIfMatching(profile));
+        Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+
+        profile.EnableFrameGenCoordination = false;
+        Assert.True(orch.UpdateActiveProfileIfMatching(profile));
+        Assert.False(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+    }
+
+    [Fact]
+    public void FrameGenCoordination_AutoTierAndGlobalRefresh_PreserveManualFlag()
+    {
+        var display = new FakeDisplayService
+        {
+            Caps = new DisplayCapabilities
+            {
+                CurrentRefreshRateHz = 120,
+                SupportedRefreshRatesHz = [60, 120]
+            }
+        };
+        var engine = new FakeNativeEngine();
+        using var orch = new SessionOrchestrator(
+            display,
+            engine,
+            new FakeProcessWatcher(),
+            new NoOpVrrProvider(),
+            new InMemoryConfigStore());
+
+        var profile = new GameProfile
+        {
+            ExeName = "tier_fg.exe",
+            DisplayName = "Tier FG Game",
+            TargetFpsMode = TargetFpsMode.Performance60,
+            SyncStrategy = SyncStrategy.FixedIntegerRefresh,
+            EnableFrameGenCoordination = true
+        };
+
+        Assert.True(orch.ActivateProfile(profile, isManual: true));
+        Assert.True(engine.AttachCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+
+        Assert.True(orch.ApplyRuntimeAutoTier(TargetFpsMode.Balanced40, out _));
+        Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
+
+        Assert.True(orch.RefreshActiveGlobalSettings());
+        Assert.True(engine.UpdateCalls[^1].Flags.HasFlag(NativeFeatureFlags.FlagFrameGenAware));
     }
 }

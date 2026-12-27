@@ -18,16 +18,6 @@ public sealed partial class UpscalerDownloader : IUpscalerDownloader, IDisposabl
     private const string NvidiaDlssTagsUrl = "https://api.github.com/repos/NVIDIA/DLSS/tags?per_page=1";
     private const string NvidiaDlssRelContentsUrl = "https://api.github.com/repos/NVIDIA/DLSS/contents/lib/Windows_x86_64/rel";
 
-    private static readonly HashSet<string> AllowedHosts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "api.github.com",
-        "github.com",
-        "raw.githubusercontent.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
-        "github-releases.githubusercontent.com"
-    };
-
     private readonly IAppLogger _logger;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -62,71 +52,25 @@ public sealed partial class UpscalerDownloader : IUpscalerDownloader, IDisposabl
         }
     }
 
-    public static bool IsAllowedDownloadUri(Uri? uri)
-    {
-        return uri is not null &&
-               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-               !string.IsNullOrWhiteSpace(uri.Host) &&
-               AllowedHosts.Contains(uri.Host);
-    }
+    public static bool IsAllowedDownloadUri(Uri? uri) =>
+        SecureDownloadHelper.IsAllowedDownloadUri(uri);
 
-    internal static async Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(
+    internal static Task<HttpResponseMessage> SendWithValidatedRedirectsAsync(
         HttpClient httpClient,
         Uri initialUri,
         string userAgent,
         bool acceptJson,
         HttpCompletionOption completionOption,
         CancellationToken ct,
-        int maxRedirects = 5)
-    {
-        Uri currentUri = initialUri;
-        for (int hop = 0; hop <= maxRedirects; hop++)
-        {
-            if (!IsAllowedDownloadUri(currentUri))
-            {
-                throw new InvalidOperationException($"Blocked disallowed redirect host: '{currentUri}'.");
-            }
-
-            using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            req.Headers.UserAgent.ParseAdd(userAgent);
-            if (acceptJson)
-            {
-                req.Headers.Accept.ParseAdd("application/vnd.github+json");
-            }
-
-            HttpResponseMessage resp = await httpClient.SendAsync(req, completionOption, ct).ConfigureAwait(false);
-            if (resp.RequestMessage?.RequestUri is Uri finalUri && !IsAllowedDownloadUri(finalUri))
-            {
-                resp.Dispose();
-                throw new InvalidOperationException($"Redirected to untrusted host: '{finalUri}'.");
-            }
-
-            if (resp.StatusCode is System.Net.HttpStatusCode.MovedPermanently
-                or System.Net.HttpStatusCode.Found
-                or System.Net.HttpStatusCode.SeeOther
-                or System.Net.HttpStatusCode.TemporaryRedirect
-                or System.Net.HttpStatusCode.PermanentRedirect)
-            {
-                Uri? location = resp.Headers.Location;
-                resp.Dispose();
-                if (location is null)
-                {
-                    throw new InvalidOperationException($"Redirect response from '{currentUri}' was missing a Location header.");
-                }
-
-                currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-                if (!IsAllowedDownloadUri(currentUri))
-                {
-                    throw new InvalidOperationException($"Redirected to untrusted host: '{currentUri}'.");
-                }
-                continue;
-            }
-
-            return resp;
-        }
-
-        throw new InvalidOperationException($"Too many redirects while fetching '{initialUri}'.");
-    }
+        int maxRedirects = 5) =>
+        SecureDownloadHelper.SendWithValidatedRedirectsAsync(
+            httpClient,
+            initialUri,
+            userAgent,
+            acceptJson,
+            completionOption,
+            ct,
+            maxRedirects);
 
     private async Task<string> FetchTextAsync(string url, bool acceptJson, CancellationToken ct)
     {
@@ -236,8 +180,5 @@ public sealed partial class UpscalerDownloader : IUpscalerDownloader, IDisposabl
     }
 
     internal static HttpClient CreateDefaultHttpClient(TimeSpan? timeout = null) =>
-        new(new HttpClientHandler { AllowAutoRedirect = false })
-        {
-            Timeout = timeout ?? TimeSpan.FromMinutes(10)
-        };
+        SecureDownloadHelper.CreateDefaultHttpClient(timeout);
 }

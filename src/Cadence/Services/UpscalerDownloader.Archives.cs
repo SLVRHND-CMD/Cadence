@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Text;
 
 namespace Cadence.Services;
@@ -10,71 +9,8 @@ public sealed partial class UpscalerDownloader
     private const int MaxZipEntries = 512;
     private const long MaxZipUncompressedBytes = 512L * 1024 * 1024;
 
-    public static void ExtractZipSafely(string zipPath, string destinationDirectory)
-    {
-        Directory.CreateDirectory(destinationDirectory);
-        string destFull = Path.GetFullPath(destinationDirectory);
-        string destPrefix = destFull.EndsWith(Path.DirectorySeparatorChar)
-            ? destFull
-            : destFull + Path.DirectorySeparatorChar;
-
-        using ZipArchive archive = ZipFile.OpenRead(zipPath);
-        if (archive.Entries.Count > MaxZipEntries)
-        {
-            throw new InvalidDataException($"Zip archive contains {archive.Entries.Count} entries (limit is {MaxZipEntries}).");
-        }
-
-        long totalBytes = 0;
-        byte[] buffer = new byte[81920];
-
-        foreach (ZipArchiveEntry entry in archive.Entries)
-        {
-            if (string.IsNullOrEmpty(entry.FullName))
-            {
-                continue;
-            }
-
-            string normalizedRel = entry.FullName
-                .Replace('/', Path.DirectorySeparatorChar)
-                .Replace('\\', Path.DirectorySeparatorChar);
-            string targetFull = Path.GetFullPath(Path.Combine(destFull, normalizedRel));
-
-            if (!targetFull.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException($"Blocked unsafe zip entry path: '{entry.FullName}'.");
-            }
-
-            if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
-            {
-                Directory.CreateDirectory(targetFull);
-                continue;
-            }
-
-            if (entry.Length > MaxZipUncompressedBytes || totalBytes + entry.Length > MaxZipUncompressedBytes)
-            {
-                throw new InvalidDataException($"Zip archive exceeds maximum uncompressed size limit ({MaxZipUncompressedBytes / (1024 * 1024)} MB).");
-            }
-
-            string? parent = Path.GetDirectoryName(targetFull);
-            if (!string.IsNullOrEmpty(parent))
-            {
-                Directory.CreateDirectory(parent);
-            }
-
-            using Stream src = entry.Open();
-            using var dst = new FileStream(targetFull, FileMode.Create, FileAccess.Write, FileShare.None);
-            int read;
-            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
-            {
-                totalBytes += read;
-                if (totalBytes > MaxZipUncompressedBytes)
-                {
-                    throw new InvalidDataException($"Zip archive exceeds maximum uncompressed size limit ({MaxZipUncompressedBytes / (1024 * 1024)} MB).");
-                }
-                dst.Write(buffer, 0, read);
-            }
-        }
-    }
+    public static void ExtractZipSafely(string zipPath, string destinationDirectory) =>
+        SecureDownloadHelper.ExtractZipSafely(zipPath, destinationDirectory);
 
     private static bool CanExtractSevenZipOnSystem() => FindSevenZipOrTarTool() is not null;
 

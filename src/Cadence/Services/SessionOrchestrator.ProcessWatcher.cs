@@ -225,8 +225,7 @@ public sealed partial class SessionOrchestrator
                         ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz, _activeProfile.CustomTargetFps)
                         : 0u;
                     GlobalSettings global = _configStore.LoadConfig().Global;
-                    bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
-                    NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
+                    NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
 
                     NativeAttachResult attachResult = _nativeEngine.AttachAndConfigure(
                         activeExe,

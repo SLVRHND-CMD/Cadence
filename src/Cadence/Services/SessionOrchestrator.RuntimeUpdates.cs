@@ -93,8 +93,7 @@ public sealed partial class SessionOrchestrator
                 : 0u;
 
             GlobalSettings global = _configStore.LoadConfig().Global;
-            bool managedFg = _upscalerManager?.InspectGame(effectiveProfile).HasManagedFrameGenDll == true;
-            NativeFeatureFlags flags = BuildFeatureFlags(effectiveProfile, global, managedFg);
+            NativeFeatureFlags flags = BuildFeatureFlags(effectiveProfile, global);
 
             if (!_nativeEngine.UpdateActiveConfig(
                     rationalFps,
@@ -265,8 +264,7 @@ public sealed partial class SessionOrchestrator
                 ? DisplayCapabilities.ComputeFixedSyncInterval(newTier, resolvedHz, _activeProfile.CustomTargetFps)
                 : 0u;
             GlobalSettings global = _configStore.LoadConfig().Global;
-            bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
-            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
+            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
 
             if (!_nativeEngine.UpdateActiveConfig(
                     rationalFps,
@@ -321,8 +319,7 @@ public sealed partial class SessionOrchestrator
                 ? DisplayCapabilities.ComputeFixedSyncInterval(effectiveMode, activeHz, _activeProfile.CustomTargetFps)
                 : 0u;
 
-            bool managedFg = _upscalerManager?.InspectGame(_activeProfile).HasManagedFrameGenDll == true;
-            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global, managedFg);
+            NativeFeatureFlags flags = BuildFeatureFlags(_activeProfile, global);
             return _nativeEngine.UpdateActiveConfig(
                 rationalFps,
                 _activeProfile.PacingMode,
@@ -351,8 +348,7 @@ public sealed partial class SessionOrchestrator
 
     public static NativeFeatureFlags BuildFeatureFlags(
         GameProfile profile,
-        GlobalSettings global,
-        bool managedFrameGenDeployed = false)
+        GlobalSettings global)
     {
         NativeFeatureFlags flags = NativeFeatureFlags.None;
         if (profile.ForceFlipModel)
@@ -375,7 +371,7 @@ public sealed partial class SessionOrchestrator
             flags |= NativeFeatureFlags.FlagVrrMode;
         }
 
-        if (profile.EnableFrameGenCoordination || managedFrameGenDeployed)
+        if (profile.EnableFrameGenCoordination)
         {
             flags |= NativeFeatureFlags.FlagFrameGenAware;
         }

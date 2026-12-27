@@ -7,79 +7,8 @@ namespace Cadence.Services;
 
 public sealed partial class UpscalerDownloader
 {
-    public static string? ParseChecksumForFile(string checksumText, string assetFileName)
-    {
-        if (string.IsNullOrWhiteSpace(checksumText) || string.IsNullOrWhiteSpace(assetFileName))
-        {
-            return null;
-        }
-
-        string[] lines = checksumText
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        if (lines.Length == 0)
-        {
-            return null;
-        }
-
-        foreach (string line in lines)
-        {
-            if (TryParseHashAndName(line, out string hash, out string? entryName) &&
-                !string.IsNullOrWhiteSpace(entryName))
-            {
-                string cleaned = entryName.TrimStart('*').Trim();
-                string fileOnly = Path.GetFileName(cleaned.Replace('\\', '/'));
-                if (string.Equals(cleaned, assetFileName, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(fileOnly, assetFileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return hash;
-                }
-            }
-        }
-
-        if (lines.Length == 1 &&
-            TryParseHashAndName(lines[0], out string singleHash, out string? singleName) &&
-            string.IsNullOrWhiteSpace(singleName))
-        {
-            return singleHash;
-        }
-
-        return null;
-    }
-
-    private static bool TryParseHashAndName(string line, out string hash, out string? name)
-    {
-        hash = string.Empty;
-        name = null;
-
-        string trimmed = line.Trim();
-        if (trimmed.Length < 64)
-        {
-            return false;
-        }
-
-        string prefix = trimmed[..64];
-        if (!IsHex64(prefix))
-        {
-            return false;
-        }
-
-        if (trimmed.Length == 64)
-        {
-            hash = prefix.ToLowerInvariant();
-            return true;
-        }
-
-        if (!char.IsWhiteSpace(trimmed[64]))
-        {
-            return false;
-        }
-
-        hash = prefix.ToLowerInvariant();
-        string rest = trimmed[64..].Trim();
-        name = string.IsNullOrEmpty(rest) ? null : rest;
-        return true;
-    }
+    public static string? ParseChecksumForFile(string checksumText, string assetFileName) =>
+        SecureDownloadHelper.ParseChecksumForFile(checksumText, assetFileName);
 
     internal static string? TryParseSha256Digest(string? raw)
     {
