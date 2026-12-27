@@ -8,6 +8,7 @@ public sealed class BottleneckAnalyzer
     private const int WorkMedianWindowCapacity = 12;
     private const int WarmupMinSamples = 3;
     private const ulong WarmupMinFrames = 30;
+    public static readonly TimeSpan StaleSystemSampleThreshold = TimeSpan.FromSeconds(5);
 
     private readonly record struct TickSample(
         ulong DeltaFrames,
@@ -15,6 +16,7 @@ public sealed class BottleneckAnalyzer
         uint DeltaOverruns);
 
     private readonly Queue<TickSample> _recentWindow = new();
+    private readonly Queue<DateTimeOffset> _windowTimestamps = new();
     private readonly Queue<double> _recentWorkMs = new();
     private readonly Dictionary<StabilityVerdict, int> _verdictCounts = [];
 
@@ -40,6 +42,7 @@ public sealed class BottleneckAnalyzer
     public void Reset()
     {
         _recentWindow.Clear();
+        _windowTimestamps.Clear();
         _recentWorkMs.Clear();
         _verdictCounts.Clear();
         _lastFrameCount = 0;
@@ -65,9 +68,20 @@ public sealed class BottleneckAnalyzer
         SystemTelemetrySample? system,
         int targetFps,
         StabilityOptimizationFlags activeOptimizations,
-        DateTimeOffset? evaluatedAtUtc = null)
+        DateTimeOffset? evaluatedAtUtc = null,
+        NativeGraphicsApi graphicsApi = NativeGraphicsApi.Unknown)
     {
         DateTimeOffset timestamp = evaluatedAtUtc ?? DateTimeOffset.UtcNow;
+        FrameInstrumentationReport instrumentation = frame.BuildInstrumentationReport(
+            graphicsApi,
+            timestamp,
+            StaleSystemSampleThreshold);
+        (MeasurementFreshness systemFreshness, double? systemAgeMs) = system is null
+            ? (MeasurementFreshness.Unavailable, (double?)null)
+            : system.EvaluateFreshness(timestamp, StaleSystemSampleThreshold);
+        SystemTelemetrySample? classificationSystem = systemFreshness == MeasurementFreshness.Stale
+            ? null
+            : system;
 
         ulong deltaFrames = 0;
         uint deltaHitches = 0;
@@ -105,10 +119,16 @@ public sealed class BottleneckAnalyzer
         _totalHitches += deltaHitches;
 
         _recentWindow.Enqueue(new TickSample(deltaFrames, deltaHitches, deltaOverruns));
+        _windowTimestamps.Enqueue(timestamp);
         while (_recentWindow.Count > RollingWindowCapacity)
         {
             _recentWindow.Dequeue();
         }
+        while (_windowTimestamps.Count > RollingWindowCapacity)
+        {
+            _windowTimestamps.Dequeue();
+        }
+        DateTimeOffset windowStart = _windowTimestamps.Count > 0 ? _windowTimestamps.Peek() : timestamp;
 
         ulong recentFrames = 0;
         uint recentHitches = 0;
@@ -150,6 +170,21 @@ public sealed class BottleneckAnalyzer
         if (_sampleCount < WarmupMinSamples || frame.FrameCount < WarmupMinFrames)
         {
             _lastVerdict = StabilityVerdict.Unknown;
+            var warmupDetails = new StabilityDiagnosisDetails(
+                Confidence: DiagnosisConfidence.Unknown,
+                Evidence:
+                [
+                    new DiagnosisEvidence(
+                        "FrameCount",
+                        frame.FrameCount,
+                        "frames",
+                        "Native Present boundary",
+                        $"Collected {frame.FrameCount}/{WarmupMinFrames} baseline frames ({_sampleCount}/{WarmupMinSamples} samples).")
+                ],
+                WindowStartedAtUtc: windowStart,
+                WindowEndedAtUtc: timestamp,
+                DataQualityNote: "Warm-up: collecting baseline frames before classifying.");
+
             return new StabilityDiagnosis(
                 Verdict: StabilityVerdict.Unknown,
                 Headline: "Analyzing frame pacing...",
@@ -162,7 +197,11 @@ public sealed class BottleneckAnalyzer
                 SessionHitchCount: _totalHitches,
                 LatestFrame: frame,
                 LatestSystem: system,
-                EvaluatedAtUtc: timestamp);
+                EvaluatedAtUtc: timestamp,
+                Instrumentation: instrumentation,
+                SystemTelemetryFreshness: systemFreshness,
+                SystemTelemetryAgeMs: systemAgeMs,
+                Details: warmupDetails);
         }
 
         double budgetMs = targetFps > 0 ? 1000.0 / targetFps : 0.0;
@@ -183,34 +222,122 @@ public sealed class BottleneckAnalyzer
         string recommendation;
         int? recommendedFps = null;
         string? culprit = null;
+        DiagnosisConfidence confidence;
+        List<DiagnosisEvidence> evidence = [];
 
-        if (system is { TopBackgroundProcessCpuPercent: >= 12.0 } &&
-            !string.IsNullOrWhiteSpace(system.TopBackgroundProcessName) &&
+        if (instrumentation.CpuWorkTime.HasValidValue)
+        {
+            evidence.Add(new DiagnosisEvidence(
+                "CpuWorkTime",
+                Math.Round(instrumentation.CpuWorkTime.Value!.Value, 2),
+                "ms",
+                instrumentation.CpuWorkTime.Source,
+                budgetMs > 0
+                    ? $"Frame work vs {budgetMs:0.0} ms target budget."
+                    : "Observed CPU frame work time around Present boundary."));
+        }
+        if (instrumentation.GpuExecutionTime.HasValidValue)
+        {
+            evidence.Add(new DiagnosisEvidence(
+                "GpuExecutionTime",
+                Math.Round(instrumentation.GpuExecutionTime.Value!.Value, 2),
+                "ms",
+                instrumentation.GpuExecutionTime.Source,
+                "Measured per-frame GPU execution duration."));
+        }
+        if (instrumentation.GpuWaitTime.HasValidValue)
+        {
+            evidence.Add(new DiagnosisEvidence(
+                "GpuWaitTime",
+                Math.Round(instrumentation.GpuWaitTime.Value!.Value, 2),
+                "ms",
+                instrumentation.GpuWaitTime.Source,
+                "Fence/query wait time (includes queueing/sync; distinct from GPU execution time)."));
+        }
+
+        evidence.Add(new DiagnosisEvidence(
+            "OverrunRatio",
+            Math.Round(overrunRatio * 100.0, 1),
+            "%",
+            "Native Present boundary",
+            $"{recentOverruns} budget overrun(s) across {recentFrames} recent frame(s)."));
+        evidence.Add(new DiagnosisEvidence(
+            "HitchCount",
+            recentHitches,
+            "events",
+            "Native Present boundary",
+            $"{recentHitches} hitch(es) in the rolling window ({deltaHitches} in latest sample)."));
+        evidence.Add(new DiagnosisEvidence(
+            "JitterMs",
+            Math.Round(frame.JitterMs, 2),
+            "ms",
+            "Native Present boundary",
+            $"Frame-time jitter MAD vs {jitterThresholdMs:0.0} ms threshold."));
+
+        if (classificationSystem is { TopBackgroundProcessCpuPercent: >= 12.0 } &&
+            !string.IsNullOrWhiteSpace(classificationSystem.TopBackgroundProcessName) &&
             (recentHitches > 1 || overrunRatio >= 0.08 || frame.JitterMs >= jitterThresholdMs || !workWithinBudget || scanoutDrifting))
         {
             verdict = StabilityVerdict.BackgroundInterference;
-            culprit = system.TopBackgroundProcessName;
+            culprit = classificationSystem.TopBackgroundProcessName;
             headline = $"Background CPU hog: {culprit}";
-            detail = $"{culprit} is consuming {system.TopBackgroundProcessCpuPercent:0.0}% total CPU alongside {recentHitches} hitch(es).";
+            detail = $"{culprit} is consuming {classificationSystem.TopBackgroundProcessCpuPercent:0.0}% total CPU alongside {recentHitches} hitch(es).";
             recommendation = !activeOptimizations.HasFlag(StabilityOptimizationFlags.ProcessPriorityBoosted)
                 ? $"Enable 'Optimize CPU scheduling' or close/pause {culprit}."
                 : $"Close or pause {culprit} (e.g., Windows Defender scan, browser video, or launcher update) to stop stutters.";
+            confidence = (recentHitches > 1 || overrunRatio >= 0.08 || !workWithinBudget)
+                ? DiagnosisConfidence.High
+                : DiagnosisConfidence.Medium;
+            evidence.Add(new DiagnosisEvidence(
+                "TopBackgroundProcessCpuPercent",
+                Math.Round(classificationSystem.TopBackgroundProcessCpuPercent, 1),
+                "%",
+                "Windows process telemetry",
+                $"{culprit} exceeded the 12% background CPU threshold."));
         }
-        else if (system is not null &&
-                 ((system.VramUsagePercent >= 93.0) ||
-                  (system.RamUsagePercent >= 92.0) ||
-                  (system.AvailableRamMb > 0 && system.AvailableRamMb < 1024) ||
-                  (system.TargetPageFaultsPerSec >= 4000 && recentHitches >= 1)) &&
+        else if (classificationSystem is not null &&
+                 ((classificationSystem.VramUsagePercent >= 93.0) ||
+                  (classificationSystem.RamUsagePercent >= 92.0) ||
+                  (classificationSystem.AvailableRamMb > 0 && classificationSystem.AvailableRamMb < 1024) ||
+                  (classificationSystem.TargetPageFaultsPerSec >= 4000 && recentHitches >= 1)) &&
                  (recentHitches > 1 || overrunRatio >= 0.08 || frame.JitterMs >= jitterThresholdMs || !workWithinBudget || scanoutDrifting))
         {
             verdict = StabilityVerdict.MemoryOrPagingHitch;
-            headline = system.VramUsagePercent >= 93.0 ? "VRAM saturation hitch" : "RAM / paging hitch";
-            detail = system.VramUsagePercent >= 93.0
-                ? $"Dedicated VRAM is at {system.VramUsagePercent:0.0}% with {recentHitches} hitch(es)."
-                : $"System RAM is {system.RamUsagePercent:0.0}% ({system.AvailableRamMb} MB free, {system.TargetPageFaultsPerSec:0}/s page faults).";
-            recommendation = system.VramUsagePercent >= 93.0
+            bool vramHigh = classificationSystem.VramUsagePercent >= 93.0;
+            headline = vramHigh ? "VRAM saturation hitch" : "RAM / paging hitch";
+            detail = vramHigh
+                ? $"Dedicated VRAM is at {classificationSystem.VramUsagePercent:0.0}% with {recentHitches} hitch(es)."
+                : $"System RAM is {classificationSystem.RamUsagePercent:0.0}% ({classificationSystem.AvailableRamMb} MB free, {classificationSystem.TargetPageFaultsPerSec:0}/s page faults).";
+            recommendation = vramHigh
                 ? "Lower texture quality or disable high-VRAM features so assets stay resident on GPU."
                 : "Close memory-heavy background apps (browsers, launchers) to avoid disk paging stalls.";
+            bool severeMemory = classificationSystem.VramUsagePercent >= 93.0 ||
+                                classificationSystem.RamUsagePercent >= 92.0 ||
+                                (classificationSystem.AvailableRamMb > 0 && classificationSystem.AvailableRamMb < 1024);
+            confidence = severeMemory && (recentHitches > 1 || overrunRatio >= 0.08 || !workWithinBudget)
+                ? DiagnosisConfidence.High
+                : DiagnosisConfidence.Medium;
+            if (classificationSystem.VramUsagePercent.HasValue)
+            {
+                evidence.Add(new DiagnosisEvidence(
+                    "VramUsagePercent",
+                    Math.Round(classificationSystem.VramUsagePercent.Value, 1),
+                    "%",
+                    "Windows PDH GPU telemetry",
+                    "Periodic dedicated VRAM usage snapshot."));
+            }
+            evidence.Add(new DiagnosisEvidence(
+                "RamUsagePercent",
+                Math.Round(classificationSystem.RamUsagePercent, 1),
+                "%",
+                "Windows memory telemetry",
+                $"{classificationSystem.AvailableRamMb} MB available RAM."));
+            evidence.Add(new DiagnosisEvidence(
+                "TargetPageFaultsPerSec",
+                Math.Round(classificationSystem.TargetPageFaultsPerSec, 0),
+                "/s",
+                "Windows process telemetry",
+                "Target process page-fault rate."));
         }
         else if (scanoutDrifting)
         {
@@ -218,6 +345,21 @@ public sealed class BottleneckAnalyzer
             headline = "Physical scanout cadence drift";
             detail = $"CPU frame work fits budget ({workMs:0.0} ms), but display scanout jitter is {frame.ScanoutJitterMs:0.0} ms ({deltaScanoutJudder} judder event(s), SyncInterval {frame.ActiveSyncInterval}).";
             recommendation = "Enable GPU-Synced Pacing, turn off in-game V-Sync in VRR mode, launch through Cadence so swapchain flags attach, or try Fixed 120 Hz lock.";
+            confidence = (frame.ScanoutJitterMs >= scanoutJitterThresholdMs && deltaScanoutJudder >= 2)
+                ? DiagnosisConfidence.High
+                : DiagnosisConfidence.Medium;
+            evidence.Add(new DiagnosisEvidence(
+                "ScanoutJitterMs",
+                Math.Round(frame.ScanoutJitterMs, 2),
+                "ms",
+                instrumentation.ScanoutJitter.Source,
+                $"Display scanout jitter vs {scanoutJitterThresholdMs:0.0} ms threshold."));
+            evidence.Add(new DiagnosisEvidence(
+                "ScanoutJudderDelta",
+                deltaScanoutJudder,
+                "events",
+                instrumentation.ScanoutJitter.Source,
+                $"Observed {deltaScanoutJudder} scanout judder event(s) in latest sample."));
         }
         else if (isTransientShaderSpike)
         {
@@ -226,6 +368,13 @@ public sealed class BottleneckAnalyzer
             headline = "Stable frame pacing";
             detail = $"Transient shader/traversal spike filtered ({deltaHitches} hitch(es), median work {medianWorkMs:0.0} ms inside {budgetMs:0.0} ms budget).";
             recommendation = "No tier change needed.";
+            confidence = DiagnosisConfidence.Medium;
+            evidence.Add(new DiagnosisEvidence(
+                "MedianWorkTimeMs",
+                Math.Round(medianWorkMs, 2),
+                "ms",
+                "Native Present boundary",
+                $"Filtered {deltaHitches} isolated hitch(es); median work remains inside {budgetMs:0.0} ms budget."));
         }
         else if (recentHitches <= 1 &&
                  overrunRatio < 0.08 &&
@@ -238,14 +387,17 @@ public sealed class BottleneckAnalyzer
                 ? $"Render work {workMs:0.0} ms fits cleanly inside the {budgetMs:0.0} ms target ({frame.HeadroomPercent:0}% headroom)."
                 : $"Uncapped work {workMs:0.0} ms with low jitter ({frame.JitterMs:0.0} ms MAD) and 1% low {frame.OnePercentLowFps:0.0} FPS.";
             recommendation = "No changes needed.";
+            confidence = (_recentWindow.Count >= 5 && recentFrames >= 120 && systemFreshness != MeasurementFreshness.Stale)
+                ? DiagnosisConfidence.High
+                : (_recentWindow.Count >= 3 ? DiagnosisConfidence.Medium : DiagnosisConfidence.Low);
         }
-        else if (system is not null &&
-                 (system.TargetPeakThreadCpuPercent >= 88.0 || system.SystemCpuPercent >= 90.0) &&
-                 (system.GpuUtilizationPercent is null || system.GpuUtilizationPercent < 92.0))
+        else if (classificationSystem is not null &&
+                 (classificationSystem.TargetPeakThreadCpuPercent >= 88.0 || classificationSystem.SystemCpuPercent >= 90.0) &&
+                 (classificationSystem.GpuUtilizationPercent is null || classificationSystem.GpuUtilizationPercent < 92.0))
         {
             verdict = StabilityVerdict.CpuBound;
             headline = "CPU thread bottleneck";
-            detail = $"Main game thread peaked at {system.TargetPeakThreadCpuPercent:0.0}% (system CPU {system.SystemCpuPercent:0.0}%) while missing frame deadlines.";
+            detail = $"Main game thread peaked at {classificationSystem.TargetPeakThreadCpuPercent:0.0}% (system CPU {classificationSystem.SystemCpuPercent:0.0}%) while missing frame deadlines.";
             recommendedFps = ComputeSustainableTargetFps(targetFps, workMs);
             recommendation = !activeOptimizations.HasFlag(StabilityOptimizationFlags.CpuAffinityOptimized) &&
                              !activeOptimizations.HasFlag(StabilityOptimizationFlags.ProcessPriorityBoosted)
@@ -253,39 +405,112 @@ public sealed class BottleneckAnalyzer
                 : (recommendedFps.HasValue
                     ? $"Try stepping target to {recommendedFps.Value} FPS or lowering CPU-heavy settings (geometry, physics, NPCs)."
                     : "Lower CPU-heavy settings (physics, NPC density, draw distance).");
+            confidence = (classificationSystem.GpuUtilizationPercent.HasValue && (overrunRatio >= 0.08 || !workWithinBudget))
+                ? DiagnosisConfidence.High
+                : DiagnosisConfidence.Medium;
+            evidence.Add(new DiagnosisEvidence(
+                "TargetPeakThreadCpuPercent",
+                Math.Round(classificationSystem.TargetPeakThreadCpuPercent, 1),
+                "%",
+                "Windows process telemetry",
+                "Peak game-thread CPU saturation proxy."));
+            evidence.Add(new DiagnosisEvidence(
+                "SystemCpuPercent",
+                Math.Round(classificationSystem.SystemCpuPercent, 1),
+                "%",
+                "Windows system telemetry",
+                "Overall system CPU utilization."));
+            if (classificationSystem.GpuUtilizationPercent.HasValue)
+            {
+                evidence.Add(new DiagnosisEvidence(
+                    "GpuUtilizationPercent",
+                    Math.Round(classificationSystem.GpuUtilizationPercent.Value, 1),
+                    "%",
+                    "Windows PDH GPU telemetry",
+                    "Periodic GPU 3D load remained below saturation threshold."));
+            }
         }
-        else if ((system?.GpuUtilizationPercent >= 92.0) ||
-                 (budgetMs > 0 && workMs > budgetMs * 0.96 && (system is null || system.TargetPeakThreadCpuPercent < 85.0)))
+        else if ((classificationSystem?.GpuUtilizationPercent >= 92.0) ||
+                 (budgetMs > 0 && workMs > budgetMs * 0.96 && (classificationSystem is null || classificationSystem.TargetPeakThreadCpuPercent < 85.0)))
         {
             verdict = StabilityVerdict.GpuBound;
             recommendedFps = ComputeSustainableTargetFps(targetFps, workMs);
             headline = "GPU budget overrun";
-            string gpuText = system?.GpuUtilizationPercent.HasValue == true
-                ? $" (GPU 3D load {system.GpuUtilizationPercent.Value:0.0}%)"
+            string gpuText = classificationSystem?.GpuUtilizationPercent.HasValue == true
+                ? $" (GPU 3D load {classificationSystem.GpuUtilizationPercent.Value:0.0}%)"
                 : string.Empty;
             detail = budgetMs > 0
                 ? $"Frame work ({workMs:0.0} ms) exceeds the {budgetMs:0.0} ms budget{gpuText} — {overrunRatio * 100.0:0}% overruns."
-                : $"GPU is saturated at {system?.GpuUtilizationPercent ?? 95:0.0}% with {workMs:0.0} ms average work.";
+                : $"GPU is saturated at {classificationSystem?.GpuUtilizationPercent ?? 95:0.0}% with {workMs:0.0} ms average work.";
             recommendation = recommendedFps.HasValue
                 ? $"Step down to {recommendedFps.Value} FPS (or enable Smart Auto-Tier / in-game upscaling) for flat frame pacing."
                 : "Enable upscaling or lower GPU-heavy settings (volumetrics, shadows, reflection MSAA).";
+            bool hasValidGpuExecOverBudget = instrumentation.GpuExecutionTime.HasValidValue &&
+                                             budgetMs > 0 &&
+                                             instrumentation.GpuExecutionTime.Value!.Value >= budgetMs * 0.90;
+            bool hasFreshGpuLoad = classificationSystem?.GpuUtilizationPercent is >= 92.0;
+            confidence = (hasValidGpuExecOverBudget ||
+                          (!workWithinBudget && hasFreshGpuLoad && (classificationSystem?.TargetPeakThreadCpuPercent ?? 0.0) < 85.0))
+                ? DiagnosisConfidence.High
+                : ((hasFreshGpuLoad || (!workWithinBudget && classificationSystem is not null))
+                    ? DiagnosisConfidence.Medium
+                    : DiagnosisConfidence.Low);
+            if (classificationSystem?.GpuUtilizationPercent is double gpuLoad)
+            {
+                evidence.Add(new DiagnosisEvidence(
+                    "GpuUtilizationPercent",
+                    Math.Round(gpuLoad, 1),
+                    "%",
+                    "Windows PDH GPU telemetry",
+                    "Periodic GPU 3D engine activity (coarse trend, not per-frame timing)."));
+            }
         }
         else
         {
             verdict = StabilityVerdict.PacingJitter;
-            if (system?.IsPowerSaverPlanActive == true)
+            if (classificationSystem?.IsPowerSaverPlanActive == true)
             {
                 headline = "Power Saver throttling jitter";
                 detail = $"Windows Power Saver plan is active; frame-time jitter is {frame.JitterMs:0.0} ms with {recentHitches} hitch(es).";
                 recommendation = "Switch Windows Power Plan to Balanced or High Performance.";
+                confidence = DiagnosisConfidence.High;
+                evidence.Add(new DiagnosisEvidence(
+                    "PowerSaverPlanActive",
+                    1,
+                    "flag",
+                    "Windows power plan",
+                    "Windows Power Saver plan is currently active."));
             }
             else
             {
                 headline = "Frame-pacing / engine jitter";
                 detail = $"Jitter {frame.JitterMs:0.0} ms (1% low {frame.OnePercentLowFps:0.0} FPS, {recentHitches} hitch(es)) despite average headroom.";
                 recommendation = "Try 'Max Smoothness (BusyWait)' pacing or disable overlapping overlays/background capture tools.";
+                confidence = classificationSystem is not null ? DiagnosisConfidence.Medium : DiagnosisConfidence.Low;
             }
         }
+
+        List<string> notes = [];
+        if (systemFreshness == MeasurementFreshness.Stale)
+        {
+            notes.Add("System telemetry sample is stale and was excluded from bottleneck classification.");
+        }
+        else if (system is null)
+        {
+            notes.Add("System telemetry unavailable; classification relies on native frame timing only.");
+        }
+        if (verdict == StabilityVerdict.GpuBound && !instrumentation.GpuExecutionTime.HasValidValue)
+        {
+            notes.Add("Per-frame GPU execution timing is not instrumented; GPU-bound verdict is inferred from frame work time and/or periodic GPU utilization.");
+        }
+        string? dataQualityNote = notes.Count > 0 ? string.Join(" ", notes) : null;
+
+        var details = new StabilityDiagnosisDetails(
+            Confidence: confidence,
+            Evidence: evidence,
+            WindowStartedAtUtc: windowStart,
+            WindowEndedAtUtc: timestamp,
+            DataQualityNote: dataQualityNote);
 
         _verdictCounts[verdict] = _verdictCounts.GetValueOrDefault(verdict) + 1;
         _lastVerdict = verdict;
@@ -302,7 +527,11 @@ public sealed class BottleneckAnalyzer
             SessionHitchCount: _totalHitches,
             LatestFrame: frame,
             LatestSystem: system,
-            EvaluatedAtUtc: timestamp);
+            EvaluatedAtUtc: timestamp,
+            Instrumentation: instrumentation,
+            SystemTelemetryFreshness: systemFreshness,
+            SystemTelemetryAgeMs: systemAgeMs,
+            Details: details);
     }
 
     private double ComputeMedianWorkMs(double fallback)

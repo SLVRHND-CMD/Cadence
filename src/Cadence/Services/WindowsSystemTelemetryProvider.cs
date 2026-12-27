@@ -280,7 +280,10 @@ public sealed class WindowsSystemTelemetryProvider : ISystemTelemetryProvider
                 TopBackgroundProcessName: topBgName,
                 TopBackgroundProcessCpuPercent: Math.Clamp(Math.Round(topBgCpuPct, 1), 0.0, 100.0),
                 IsPowerSaverPlanActive: powerSaverActive,
-                SampledAtUtc: now);
+                SampledAtUtc: now,
+                SamplingIntervalMs: Math.Round(elapsedSec * 1000.0, 0),
+                GpuUtilizationStatus: gpuPct.HasValue ? InstrumentationStatus.Available : InstrumentationStatus.Unavailable,
+                VramUsageStatus: vramPct.HasValue ? InstrumentationStatus.Available : InstrumentationStatus.Unavailable);
         }
     }
 

@@ -39,6 +39,10 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"Config: {meta.TargetFpsLabel} | Sync: {FormatSyncStrategy(meta.SyncStrategy)} | Display: {S(meta.TargetDisplayLabel)}");
             sb.AppendLine($"Automation: VRR {FormatBool(meta.VrrRequested)} (supported: {FormatBool(meta.VrrSupported)}) | HDR: {meta.HdrMode} | Audio Switch: {FormatBool(meta.AudioSwitchRequested)}");
             sb.AppendLine($"Verdict: {diag.Verdict} — {S(diag.Headline)}");
+            if (diag.Details is { } summaryDetails)
+            {
+                sb.AppendLine($"Confidence: {summaryDetails.Confidence}");
+            }
             sb.AppendLine($"Metrics: On-Budget {diag.OnBudgetPercent:0.0}% | 1% Low {diag.LatestFrame.OnePercentLowFps:0.0} FPS | P99 {diag.LatestFrame.P99FrameTimeMs:0.0} ms | Hitches {diag.SessionHitchCount}");
             if (!string.IsNullOrWhiteSpace(diag.LatestSystem?.TopBackgroundProcessName))
             {
@@ -88,6 +92,14 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"Active Session: {S(ctx.SessionGameDisplayName)} ({S(ctx.SessionExeName)})");
             sb.AppendLine($"Graphics API: {ctx.LastApi}");
             sb.AppendLine($"Verdict: {diag.Verdict} — {S(diag.Headline)}");
+            if (diag.Details is { } textDetails)
+            {
+                sb.AppendLine($"Confidence: {textDetails.Confidence}");
+                if (!string.IsNullOrWhiteSpace(textDetails.DataQualityNote))
+                {
+                    sb.AppendLine($"Data Quality Note: {S(textDetails.DataQualityNote)}");
+                }
+            }
             sb.AppendLine($"Detail: {S(diag.Detail)}");
             sb.AppendLine($"Recommendation: {S(diag.Recommendation)}");
             sb.AppendLine($"On-Budget Frames: {diag.OnBudgetPercent:0.0}%");
@@ -96,8 +108,17 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"Frame Consistency: 1% low {diag.LatestFrame.OnePercentLowFps:0.0} FPS, P99 {diag.LatestFrame.P99FrameTimeMs:0.0} ms, jitter {diag.LatestFrame.JitterMs:0.0} ms");
             sb.AppendLine(TelemetryDisclaimer);
             sb.AppendLine();
+            if (diag.Details is { Evidence.Count: > 0 } evidenceDetails)
+            {
+                sb.AppendLine("Supporting Evidence");
+                foreach (DiagnosisEvidence item in evidenceDetails.Evidence)
+                {
+                    sb.AppendLine($"- {item.Metric}: {FormatEvidenceValue(item)} [{item.Source}] — {S(item.Interpretation)}");
+                }
+                sb.AppendLine();
+            }
             sb.AppendLine("Technical Details");
-            AppendTechnicalTextLines(sb, meta, diag.ActiveOptimizations, diag.LatestFrame, diag.LatestSystem, redactBackgroundProcess, bgName, culprit);
+            AppendTechnicalTextLines(sb, meta, diag.ActiveOptimizations, diag.LatestFrame, diag.LatestSystem, redactBackgroundProcess, bgName, culprit, diag);
         }
         else if (ctx.LastSessionSummary is { } sum && meta.AttachState == DiagnosticAttachState.SessionEnded)
         {
@@ -146,6 +167,14 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"## Active Session — {S(ctx.SessionGameDisplayName)} (`{S(ctx.SessionExeName)}`)");
             sb.AppendLine($"- **Graphics API:** {ctx.LastApi}");
             sb.AppendLine($"- **Verdict:** {diag.Verdict} — {S(diag.Headline)}");
+            if (diag.Details is { } mdDetails)
+            {
+                sb.AppendLine($"- **Confidence:** {mdDetails.Confidence}");
+                if (!string.IsNullOrWhiteSpace(mdDetails.DataQualityNote))
+                {
+                    sb.AppendLine($"- **Data Quality Note:** {S(mdDetails.DataQualityNote)}");
+                }
+            }
             sb.AppendLine($"- **Detail:** {S(diag.Detail)}");
             sb.AppendLine($"- **Recommendation:** {S(diag.Recommendation)}");
             sb.AppendLine($"- **On-Budget Frames:** {diag.OnBudgetPercent:0.0}%");
@@ -153,10 +182,20 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"- **Render Work:** avg {diag.LatestFrame.AvgWorkTimeMs:0.0} ms, last {diag.LatestFrame.LastWorkTimeMs:0.0} ms ({diag.LatestFrame.HeadroomPercent:0.0}% headroom)");
             sb.AppendLine($"- **Frame Consistency:** 1% low {diag.LatestFrame.OnePercentLowFps:0.0} FPS, P99 {diag.LatestFrame.P99FrameTimeMs:0.0} ms, jitter {diag.LatestFrame.JitterMs:0.0} ms");
             sb.AppendLine($"- **Scanout Jitter:** {diag.LatestFrame.ScanoutJitterMs:0.0} ms, **Scanout Judder:** {diag.LatestFrame.ScanoutJudderCount}");
+            sb.AppendLine($"- **GPU Execution:** {FormatGpuExecution(diag)}");
             sb.AppendLine($"- **GPU Wait:** {diag.LatestFrame.GpuWaitTimeMs:0.0} ms, **Active SyncInterval:** {(diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : diag.LatestFrame.ActiveSyncInterval.ToString())}");
             sb.AppendLine($"- **Active Boosts:** {FormatFlags(diag.ActiveOptimizations)}");
             sb.AppendLine();
             sb.AppendLine($"> {TelemetryDisclaimer}");
+            if (diag.Details is { Evidence.Count: > 0 } mdEvidence)
+            {
+                sb.AppendLine();
+                sb.AppendLine("### Supporting Evidence");
+                foreach (DiagnosisEvidence item in mdEvidence.Evidence)
+                {
+                    sb.AppendLine($"- **{item.Metric}:** {FormatEvidenceValue(item)} *({item.Source})* — {S(item.Interpretation)}");
+                }
+            }
             sb.AppendLine();
             sb.AppendLine("### Technical Details");
             sb.AppendLine($"- **Target FPS Mode:** {meta.TargetFpsLabel}");
@@ -170,6 +209,7 @@ internal static partial class StabilityDiagnosticReportBuilder
             {
                 sb.AppendLine();
                 sb.AppendLine("### System Telemetry Snapshot");
+                sb.AppendLine($"- **Telemetry Freshness:** {FormatSystemFreshness(diag)} (periodic Windows telemetry)");
                 sb.AppendLine($"- **Target CPU:** {sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)");
                 sb.AppendLine($"- **System CPU:** {sys.SystemCpuPercent:0.0}%");
                 sb.AppendLine($"- **RAM:** {sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free), working set {sys.TargetWorkingSetMb:0.0} MB, page faults {sys.TargetPageFaultsPerSec:0}/s");
@@ -289,9 +329,17 @@ internal static partial class StabilityDiagnosticReportBuilder
             string syncText = diag.LatestFrame.ActiveSyncInterval == 0 ? "VRR (0)" : $"Fixed ({diag.LatestFrame.ActiveSyncInterval})";
             sb.AppendLine("<div class=\"card\">");
             sb.AppendLine($"<span class=\"badge\" style=\"background:{color}\">{E(diag.Verdict.ToString())}</span>");
+            if (diag.Details is { } htmlDetails)
+            {
+                sb.AppendLine($" <span class=\"muted\"><strong>Confidence:</strong> {E(htmlDetails.Confidence.ToString())}</span>");
+            }
             sb.AppendLine($"<h2>{E(S(ctx.SessionGameDisplayName))} <span class=\"muted\">({E(S(ctx.SessionExeName))} • {E(ctx.LastApi.ToString())})</span></h2>");
             sb.AppendLine($"<p><strong>{E(S(diag.Headline))}</strong></p>");
             sb.AppendLine($"<p class=\"muted\">{E(S(diag.Detail))}</p>");
+            if (diag.Details is { DataQualityNote: { Length: > 0 } dqNote })
+            {
+                sb.AppendLine($"<p class=\"muted\"><strong>Data Quality Note:</strong> {E(S(dqNote))}</p>");
+            }
             sb.AppendLine($"<p><strong>Recommendation:</strong> {E(S(diag.Recommendation))}</p>");
             sb.AppendLine(SvgBar("On-Budget Frames", diag.OnBudgetPercent, color));
             sb.AppendLine(SvgBar("Render Frame Headroom", diag.LatestFrame.HeadroomPercent, "#38bdf8"));
@@ -302,15 +350,28 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine(KpiCard("Avg Render Work", $"{diag.LatestFrame.AvgWorkTimeMs:0.0} ms", $"Last: {diag.LatestFrame.LastWorkTimeMs:0.0} ms"));
             sb.AppendLine(KpiCard("Scanout Jitter", $"{diag.LatestFrame.ScanoutJitterMs:0.00} ms", $"Judder: {diag.LatestFrame.ScanoutJudderCount}"));
             sb.AppendLine(KpiCard("Session Hitches", diag.SessionHitchCount.ToString(), $"Sync: {syncText}"));
-            sb.AppendLine(KpiCard("GPU Wait", $"{diag.LatestFrame.GpuWaitTimeMs:0.0} ms"));
+            sb.AppendLine(KpiCard("GPU Execution", FormatGpuExecution(diag), "Timestamp query"));
+            sb.AppendLine(KpiCard("GPU Wait", $"{diag.LatestFrame.GpuWaitTimeMs:0.0} ms", "Fence/query wait"));
             sb.AppendLine(KpiCard("Active Boosts", FormatFlags(diag.ActiveOptimizations)));
             sb.AppendLine("</div>");
             sb.AppendLine($"<p class=\"muted\" style=\"margin-top:12px\">{E(TelemetryDisclaimer)}</p></div>");
 
-            sb.AppendLine("<div class=\"card\"><details><summary>Technical Details</summary><table>");
+            sb.AppendLine("<div class=\"card\"><details><summary>Technical Details</summary>");
+            if (diag.Details is { Evidence.Count: > 0 } htmlEvidence)
+            {
+                sb.AppendLine("<h3 style=\"margin-top:12px;font-size:14px\">Supporting Evidence</h3><table>");
+                sb.AppendLine("<tr><th>Metric</th><th>Value</th><th>Source</th><th>Interpretation</th></tr>");
+                foreach (DiagnosisEvidence item in htmlEvidence.Evidence)
+                {
+                    sb.AppendLine($"<tr><td>{E(item.Metric)}</td><td>{E(FormatEvidenceValue(item))}</td><td>{E(item.Source)}</td><td>{E(S(item.Interpretation))}</td></tr>");
+                }
+                sb.AppendLine("</table>");
+            }
+            sb.AppendLine("<table>");
             AppendSessionMetadataHtmlRows(sb, meta, E, S);
             if (diag.LatestSystem is { } sys)
             {
+                sb.AppendLine($"<tr><th>Telemetry Freshness</th><td>{E(FormatSystemFreshness(diag))} (periodic Windows telemetry)</td></tr>");
                 sb.AppendLine($"<tr><th>Target CPU</th><td>{sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)</td></tr>");
                 sb.AppendLine($"<tr><th>System CPU</th><td>{sys.SystemCpuPercent:0.0}%</td></tr>");
                 sb.AppendLine($"<tr><th>RAM</th><td>{sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free) • Working set {sys.TargetWorkingSetMb:0.0} MB • Page faults {sys.TargetPageFaultsPerSec:0}/s</td></tr>");
@@ -419,14 +480,17 @@ internal static partial class StabilityDiagnosticReportBuilder
         SystemTelemetrySample? sys,
         bool redactBackgroundProcess,
         string? bgName,
-        string? culprit)
+        string? culprit,
+        StabilityDiagnosis diag)
     {
         string S(string? text) => SanitizeReportText(text, redactBackgroundProcess, bgName, culprit);
         AppendSessionConfigTextLines(sb, meta, flags, S);
         sb.AppendLine($"Scanout Jitter: {frame.ScanoutJitterMs:0.0} ms, Scanout Judder: {frame.ScanoutJudderCount}");
+        sb.AppendLine($"GPU Execution: {FormatGpuExecution(diag)}");
         sb.AppendLine($"GPU Wait: {frame.GpuWaitTimeMs:0.0} ms, Active SyncInterval: {(frame.ActiveSyncInterval == 0 ? "VRR (0)" : frame.ActiveSyncInterval.ToString())}");
         if (sys is not null)
         {
+            sb.AppendLine($"Telemetry Freshness: {FormatSystemFreshness(diag)} (periodic Windows telemetry)");
             sb.AppendLine($"Target CPU: {sys.TargetProcessCpuPercent:0.0}% (peak thread {sys.TargetPeakThreadCpuPercent:0.0}%)");
             sb.AppendLine($"System CPU: {sys.SystemCpuPercent:0.0}%");
             sb.AppendLine($"RAM: {sys.RamUsagePercent:0.0}% ({sys.AvailableRamMb} MB free), working set {sys.TargetWorkingSetMb:0.0} MB, page faults {sys.TargetPageFaultsPerSec:0}/s");
@@ -441,6 +505,40 @@ internal static partial class StabilityDiagnosticReportBuilder
             }
             sb.AppendLine($"Windows Power Saver Active: {(sys.IsPowerSaverPlanActive ? "Yes" : "No")}");
         }
+    }
+
+    internal static string FormatGpuExecution(StabilityDiagnosis diag)
+    {
+        MetricMeasurement? metric = diag.Instrumentation?.GpuExecutionTime;
+        if (metric is { HasValidValue: true, Value: double ms })
+        {
+            return $"{ms:0.0} ms";
+        }
+
+        InstrumentationStatus status = metric?.Status ?? diag.LatestFrame.GpuExecutionStatus;
+        return status.ToString();
+    }
+
+    internal static string FormatSystemFreshness(StabilityDiagnosis diag)
+    {
+        if (diag.SystemTelemetryAgeMs is double ageMs)
+        {
+            return $"{diag.SystemTelemetryFreshness} ({ageMs / 1000.0:0.0} s old)";
+        }
+
+        return diag.SystemTelemetryFreshness.ToString();
+    }
+
+    internal static string FormatEvidenceValue(DiagnosisEvidence evidence)
+    {
+        if (evidence.ObservedValue is not double value || !double.IsFinite(value))
+        {
+            return "n/a";
+        }
+
+        return string.IsNullOrWhiteSpace(evidence.Unit)
+            ? value.ToString("0.##", CultureInfo.InvariantCulture)
+            : $"{value.ToString("0.##", CultureInfo.InvariantCulture)} {evidence.Unit}";
     }
 
     private static string FormatAttachState(DiagnosticAttachState state) => state switch

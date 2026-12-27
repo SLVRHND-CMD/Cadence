@@ -163,7 +163,8 @@ public sealed class StabilityGuardService : IDisposable
             systemSample,
             effectiveTargetFps,
             currentFlags,
-            now);
+            now,
+            _lastApi);
 
         if (diagnosis.Verdict != StabilityVerdict.Unknown)
         {

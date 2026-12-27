@@ -239,7 +239,20 @@ public sealed class NativeEngineService : INativeEngineService
                     block.ScanoutJudderCount,
                     block.ScanoutJitterUs / 1000.0,
                     block.GpuWaitTimeUs / 1000.0,
-                    block.ActiveSyncInterval)
+                    block.ActiveSyncInterval,
+                    GpuExecutionTimeMs: null,
+                    GpuExecutionStatus: graphicsApi is NativeGraphicsApi.DirectX11 or NativeGraphicsApi.DirectX12
+                        ? InstrumentationStatus.NotInstrumented
+                        : InstrumentationStatus.Unsupported,
+                    GpuWaitStatus: activeFlags.HasFlag(NativeFeatureFlags.FlagGpuFencePacing) || block.GpuWaitTimeUs > 0
+                        ? InstrumentationStatus.Available
+                        : InstrumentationStatus.NotInstrumented,
+                    ScanoutStatus: graphicsApi is NativeGraphicsApi.DirectX11 or NativeGraphicsApi.DirectX12
+                        ? (block.ScanoutJitterUs > 0 || block.ScanoutJudderCount > 0
+                            ? InstrumentationStatus.Available
+                            : InstrumentationStatus.Unavailable)
+                        : InstrumentationStatus.Unsupported,
+                    SampledAtUtc: DateTimeOffset.UtcNow)
                 : null;
 
             return new NativeEngineStatus(
