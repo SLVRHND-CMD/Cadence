@@ -352,4 +352,151 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Single(target);
         Assert.Equal("keep.exe", target[0].ExeName);
     }
+
+    [Fact]
+    public void LoadConfig_WhenLegacyUpscalerKeysPresent_CreatesOneTimeBackupAndPreservesSettings()
+    {
+        string configPath = Path.Combine(_tempDir, "config.json");
+        string backupPath = Path.Combine(_tempDir, LegacyConfigBackupHelper.LegacyUpscalerBackupFileName);
+        const string originalJson = """
+        {
+          "Global": {
+            "RestoreRefreshRateOnExit": true,
+            "ShowAmdUpscalerTools": true,
+            "OptiScalerLibraryDirectory": "C:\\Tools\\OptiScaler",
+            "Fsr4OverrideLibraryDirectory": "C:\\Tools\\Fsr4",
+            "DlssLibraryDirectory": "C:\\Tools\\Dlss",
+            "PreferredFsr4GpuTier": "Rx6000"
+          },
+          "Profiles": [
+            {
+              "ExeName": "alanwake2.exe",
+              "DisplayName": "Alan Wake 2",
+              "TargetFpsMode": "Balanced40",
+              "EnableFrameGenCoordination": true,
+              "EnableOptiScaler": true,
+              "EnableDlssSwap": false,
+              "Fsr4OverrideVariant": "R2Exact",
+              "CustomFsr4DllPath": "C:\\Mods\\custom.dll"
+            }
+          ]
+        }
+        """;
+        File.WriteAllText(configPath, originalJson);
+
+        var store = new ConfigStore(_tempDir);
+        AppConfig loaded = store.LoadConfig();
+
+        Assert.True(File.Exists(backupPath));
+        Assert.Equal(originalJson, File.ReadAllText(backupPath));
+        Assert.Single(loaded.Profiles);
+        Assert.Equal("alanwake2.exe", loaded.Profiles[0].ExeName);
+        Assert.Equal(TargetFpsMode.Balanced40, loaded.Profiles[0].TargetFpsMode);
+        Assert.True(loaded.Profiles[0].EnableFrameGenCoordination);
+
+        // Subsequent loads and saves must never overwrite the original one-time backup.
+        loaded.Profiles[0].DisplayName = "Alan Wake 2 (Updated)";
+        store.SaveConfig(loaded);
+        _ = store.LoadConfig();
+        Assert.Equal(originalJson, File.ReadAllText(backupPath));
+    }
+
+    [Fact]
+    public void LoadConfig_WhenNoLegacyUpscalerKeysPresent_DoesNotCreateBackup()
+    {
+        string configPath = Path.Combine(_tempDir, "config.json");
+        string backupPath = Path.Combine(_tempDir, LegacyConfigBackupHelper.LegacyUpscalerBackupFileName);
+        File.WriteAllText(configPath, """
+        {
+          "Global": {
+            "RestoreRefreshRateOnExit": true
+          },
+          "Profiles": [
+            {
+              "ExeName": "hades2.exe",
+              "DisplayName": "Hades II",
+              "EnableFrameGenCoordination": true
+            }
+          ]
+        }
+        """);
+
+        var store = new ConfigStore(_tempDir);
+        AppConfig loaded = store.LoadConfig();
+
+        Assert.False(File.Exists(backupPath));
+        Assert.Single(loaded.Profiles);
+        Assert.True(loaded.Profiles[0].EnableFrameGenCoordination);
+    }
+
+    [Fact]
+    public void LoadConfig_WithUnknownObsoleteUpscalerProperties_IgnoresUnknownKeysAndPreservesEnableFrameGenCoordination()
+    {
+        string configPath = Path.Combine(_tempDir, "config.json");
+        File.WriteAllText(configPath, """
+        {
+          "Global": {
+            "RestoreRefreshRateOnExit": true,
+            "ObsoleteLegacyUpscalerFlag": true,
+            "ObsoleteUpscalerCachePath": "C:\\Legacy\\Cache"
+          },
+          "Profiles": [
+            {
+              "ExeName": "returnal.exe",
+              "DisplayName": "Returnal",
+              "TargetFpsMode": "Balanced40",
+              "EnableFrameGenCoordination": true,
+              "ObsoleteRemovedOptiScalerSetting": "Enabled",
+              "ObsoleteRemovedDlssVersion": "3.8.1"
+            }
+          ]
+        }
+        """);
+
+        var store = new ConfigStore(_tempDir);
+        AppConfig loaded = store.LoadConfig();
+
+        Assert.Single(loaded.Profiles);
+        Assert.Equal("returnal.exe", loaded.Profiles[0].ExeName);
+        Assert.Equal(TargetFpsMode.Balanced40, loaded.Profiles[0].TargetFpsMode);
+        Assert.True(loaded.Profiles[0].EnableFrameGenCoordination);
+    }
+
+    [Fact]
+    public void ProfilePortability_ImportLegacyV170JsonWithObsoleteUpscalerProperties_PreservesEnableFrameGenCoordinationAndUnrelatedSettings()
+    {
+        List<GameProfile> target = [];
+        const string json = """
+        {
+          "SchemaVersion": 1,
+          "Profiles": [
+            {
+              "ExeName": "starfield.exe",
+              "DisplayName": "Starfield",
+              "TargetFpsMode": "Cinematic30",
+              "SyncStrategy": "Vrr",
+              "EnableFrameGenCoordination": true,
+              "EnableSmartAutoTier": true,
+              "EnableOptiScaler": true,
+              "EnableDlssSwap": true,
+              "Fsr4OverrideVariant": "R2Lossy",
+              "CustomFsr4DllPath": "C:\\Legacy\\fsr4.dll",
+              "FutureRemovedProperty": 42
+            }
+          ]
+        }
+        """;
+
+        ProfileImportResult result = ProfilePortabilityService.ImportProfilesFromJson(json, target);
+
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Single(target);
+        GameProfile imported = target[0];
+        Assert.Equal("starfield.exe", imported.ExeName);
+        Assert.Equal(TargetFpsMode.Cinematic30, imported.TargetFpsMode);
+        Assert.Equal(SyncStrategy.Vrr, imported.SyncStrategy);
+        Assert.True(imported.EnableFrameGenCoordination);
+        Assert.True(imported.EnableSmartAutoTier);
+        Assert.Equal(string.Empty, imported.CustomFsr4DllPath);
+    }
 }

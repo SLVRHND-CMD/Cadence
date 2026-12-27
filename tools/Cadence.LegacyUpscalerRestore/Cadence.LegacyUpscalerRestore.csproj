@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Cadence.LegacyUpscalerRestore</AssemblyName>
+    <RootNamespace>Cadence.LegacyUpscalerRestore</RootNamespace>
+    <Description>Standalone optional CLI utility to inspect and safely restore legacy Cadence v1.x upscaler deployments from .consolemode-upscaler-manifest.json.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cadence.LegacyUpscalerRestore.Tests" />
+  </ItemGroup>
+
+</Project>
