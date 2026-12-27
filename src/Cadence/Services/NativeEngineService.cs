@@ -30,7 +30,8 @@ public sealed class NativeEngineService : INativeEngineService
         NativeFeatureFlags.OverlayGraphMode |
         NativeFeatureFlags.FlagFrameGenAware |
         NativeFeatureFlags.FlagPlayStationGlyphs |
-        NativeFeatureFlags.FlagEnableResourceInspector;
+        NativeFeatureFlags.FlagEnableResourceInspector |
+        NativeFeatureFlags.FlagEnableGpuTimestamps;
 
     private static readonly HashSet<string> ProtectedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -226,6 +227,22 @@ public sealed class NativeEngineService : INativeEngineService
                     block.OverlayVisible != 0)
                 : null;
 
+            InstrumentationStatus gpuExecStatus = Enum.IsDefined(typeof(InstrumentationStatus), (int)block.GpuExecStatus)
+                ? (InstrumentationStatus)block.GpuExecStatus
+                : InstrumentationStatus.InvalidSample;
+            if (gpuExecStatus == InstrumentationStatus.NotInstrumented &&
+                graphicsApi is not (NativeGraphicsApi.DirectX11 or NativeGraphicsApi.DirectX12))
+            {
+                gpuExecStatus = InstrumentationStatus.Unsupported;
+            }
+            double? gpuExecMs = gpuExecStatus == InstrumentationStatus.Available && block.GpuExecTimeUs > 0
+                ? block.GpuExecTimeUs / 1000.0
+                : null;
+            if (gpuExecStatus == InstrumentationStatus.Available && !gpuExecMs.HasValue)
+            {
+                gpuExecStatus = InstrumentationStatus.InvalidSample;
+            }
+
             FrameStabilitySnapshot? stabilityTelemetry = receiving
                 ? new FrameStabilitySnapshot(
                     block.FrameCount,
@@ -241,10 +258,8 @@ public sealed class NativeEngineService : INativeEngineService
                     block.ScanoutJitterUs / 1000.0,
                     block.GpuWaitTimeUs / 1000.0,
                     block.ActiveSyncInterval,
-                    GpuExecutionTimeMs: null,
-                    GpuExecutionStatus: graphicsApi is NativeGraphicsApi.DirectX11 or NativeGraphicsApi.DirectX12
-                        ? InstrumentationStatus.NotInstrumented
-                        : InstrumentationStatus.Unsupported,
+                    GpuExecutionTimeMs: gpuExecMs,
+                    GpuExecutionStatus: gpuExecStatus,
                     GpuWaitStatus: activeFlags.HasFlag(NativeFeatureFlags.FlagGpuFencePacing) || block.GpuWaitTimeUs > 0
                         ? InstrumentationStatus.Available
                         : InstrumentationStatus.NotInstrumented,

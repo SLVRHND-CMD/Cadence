@@ -3,6 +3,7 @@
 #include "hook_runtime.h"
 #include "overlay_renderer.h"
 #include "cadence/dx12_queue_registry.h"
+#include "cadence/gpu_timestamp_evaluator.h"
 #include "cadence/swapchain_policy.h"
 
 #include <windows.h>
@@ -68,6 +69,15 @@ struct SwapChainTrackInfo {
     ID3D11Query* dx11_queries[2]{ nullptr, nullptr };
     bool dx11_query_pending[2]{ false, false };
     size_t dx11_query_slot = 0;
+
+    // Opt-in 3-slot D3D11 disjoint+timestamp query ring (allocated only when FlagEnableGpuTimestamps is set)
+    std::mutex dx11_ts_mutex;
+    ID3D11Query* dx11_ts_disjoint[3]{ nullptr, nullptr, nullptr };
+    ID3D11Query* dx11_ts_start[3]{ nullptr, nullptr, nullptr };
+    ID3D11Query* dx11_ts_end[3]{ nullptr, nullptr, nullptr };
+    bool dx11_ts_pending[3]{ false, false, false };
+    size_t dx11_ts_slot = 0;
+    int dx11_ts_active_slot = -1;
 
     SwapChainTrackInfo() = default;
     SwapChainTrackInfo(const SwapChainTrackInfo&) = delete;
@@ -166,6 +176,140 @@ int64_t QueryNowQpcNs() {
     return QpcToNs(counter.QuadPart);
 }
 
+void ReleaseDx11TimestampQueries(SwapChainTrackInfo& info) {
+    std::lock_guard<std::mutex> lock(info.dx11_ts_mutex);
+    for (int i = 0; i < 3; ++i) {
+        if (info.dx11_ts_disjoint[i] != nullptr) {
+            info.dx11_ts_disjoint[i]->Release();
+            info.dx11_ts_disjoint[i] = nullptr;
+        }
+        if (info.dx11_ts_start[i] != nullptr) {
+            info.dx11_ts_start[i]->Release();
+            info.dx11_ts_start[i] = nullptr;
+        }
+        if (info.dx11_ts_end[i] != nullptr) {
+            info.dx11_ts_end[i]->Release();
+            info.dx11_ts_end[i] = nullptr;
+        }
+        info.dx11_ts_pending[i] = false;
+    }
+    info.dx11_ts_slot = 0;
+    info.dx11_ts_active_slot = -1;
+}
+
+bool EnsureDx11TimestampQueriesLocked(ID3D11Device* device, SwapChainTrackInfo& info) {
+    if (info.dx11_ts_disjoint[0] != nullptr) {
+        return true;
+    }
+    D3D11_QUERY_DESC disjoint_desc{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0u };
+    D3D11_QUERY_DESC ts_desc{ D3D11_QUERY_TIMESTAMP, 0u };
+    for (int i = 0; i < 3; ++i) {
+        if (FAILED(device->CreateQuery(&disjoint_desc, &info.dx11_ts_disjoint[i])) ||
+            FAILED(device->CreateQuery(&ts_desc, &info.dx11_ts_start[i])) ||
+            FAILED(device->CreateQuery(&ts_desc, &info.dx11_ts_end[i]))) {
+            for (int j = 0; j < 3; ++j) {
+                if (info.dx11_ts_disjoint[j] != nullptr) { info.dx11_ts_disjoint[j]->Release(); info.dx11_ts_disjoint[j] = nullptr; }
+                if (info.dx11_ts_start[j] != nullptr) { info.dx11_ts_start[j]->Release(); info.dx11_ts_start[j] = nullptr; }
+                if (info.dx11_ts_end[j] != nullptr) { info.dx11_ts_end[j]->Release(); info.dx11_ts_end[j] = nullptr; }
+                info.dx11_ts_pending[j] = false;
+            }
+            return false;
+        }
+    }
+    return true;
+}
+
+void CloseAndPollDx11TimestampBeforePresent(IDXGISwapChain* swap_chain, SwapChainTrackInfo& info) {
+    if (swap_chain == nullptr) {
+        return;
+    }
+    d3d11_rri::ScopedInternalGuard guard;
+    ID3D11Device* dev = nullptr;
+    if (FAILED(swap_chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
+        return;
+    }
+    ID3D11DeviceContext* ctx = nullptr;
+    dev->GetImmediateContext(&ctx);
+    if (ctx != nullptr) {
+        std::lock_guard<std::mutex> lock(info.dx11_ts_mutex);
+        if (EnsureDx11TimestampQueriesLocked(dev, info)) {
+            if (info.dx11_ts_active_slot >= 0 && info.dx11_ts_active_slot < 3) {
+                const int active = info.dx11_ts_active_slot;
+                ctx->End(info.dx11_ts_end[active]);
+                ctx->End(info.dx11_ts_disjoint[active]);
+                info.dx11_ts_pending[active] = true;
+                info.dx11_ts_active_slot = -1;
+            }
+
+            const size_t poll_slot = (info.dx11_ts_slot + 1u) % 3u;
+            if (info.dx11_ts_pending[poll_slot]) {
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint_data{};
+                UINT64 start_tick = 0;
+                UINT64 end_tick = 0;
+                const HRESULT hr_dis = ctx->GetData(
+                    info.dx11_ts_disjoint[poll_slot],
+                    &disjoint_data,
+                    sizeof(disjoint_data),
+                    D3D11_ASYNC_GETDATA_DONOTFLUSH);
+                const HRESULT hr_start = ctx->GetData(
+                    info.dx11_ts_start[poll_slot],
+                    &start_tick,
+                    sizeof(start_tick),
+                    D3D11_ASYNC_GETDATA_DONOTFLUSH);
+                const HRESULT hr_end = ctx->GetData(
+                    info.dx11_ts_end[poll_slot],
+                    &end_tick,
+                    sizeof(end_tick),
+                    D3D11_ASYNC_GETDATA_DONOTFLUSH);
+
+                if (hr_dis == S_OK && hr_start == S_OK && hr_end == S_OK) {
+                    info.dx11_ts_pending[poll_slot] = false;
+                    const gpu_timing::TimestampEvalResult eval = gpu_timing::EvaluateTimestampTicks(
+                        start_tick,
+                        end_tick,
+                        disjoint_data.Frequency,
+                        disjoint_data.Disjoint != FALSE);
+                    hook_runtime::RecordGpuExecutionSample(eval.duration_us, eval.status);
+                } else if (FAILED(hr_dis) || FAILED(hr_start) || FAILED(hr_end)) {
+                    info.dx11_ts_pending[poll_slot] = false;
+                    hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::Unavailable);
+                }
+            }
+        } else {
+            hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::Unavailable);
+        }
+        ctx->Release();
+    }
+    dev->Release();
+}
+
+void OpenDx11TimestampAfterPresent(IDXGISwapChain* swap_chain, SwapChainTrackInfo& info) {
+    if (swap_chain == nullptr) {
+        return;
+    }
+    d3d11_rri::ScopedInternalGuard guard;
+    ID3D11Device* dev = nullptr;
+    if (FAILED(swap_chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
+        return;
+    }
+    ID3D11DeviceContext* ctx = nullptr;
+    dev->GetImmediateContext(&ctx);
+    if (ctx != nullptr) {
+        std::lock_guard<std::mutex> lock(info.dx11_ts_mutex);
+        if (EnsureDx11TimestampQueriesLocked(dev, info)) {
+            const size_t slot = info.dx11_ts_slot;
+            if (!info.dx11_ts_pending[slot]) {
+                ctx->Begin(info.dx11_ts_disjoint[slot]);
+                ctx->End(info.dx11_ts_start[slot]);
+                info.dx11_ts_active_slot = static_cast<int>(slot);
+                info.dx11_ts_slot = (slot + 1u) % 3u;
+            }
+        }
+        ctx->Release();
+    }
+    dev->Release();
+}
+
 void ReleaseTrackResources(SwapChainTrackInfo& info) {
     if (info.waitable_handle != nullptr) {
         CloseHandle(info.waitable_handle);
@@ -190,6 +334,7 @@ void ReleaseTrackResources(SwapChainTrackInfo& info) {
         }
         info.dx11_query_pending[i] = false;
     }
+    ReleaseDx11TimestampQueries(info);
 }
 
 void OnTrackedSwapChainDestroyed(uintptr_t swap_chain_ptr) {
@@ -884,6 +1029,20 @@ HRESULT ExecuteDxgiPresentPipeline(
         gpu_wait_us = RunBoundedGpuCompletionWait(self, api, pipelined);
     }
 
+    // 3b. Opt-in non-blocking D3D11 GPU execution timestamp queries (strictly separate from GPU wait).
+    const bool want_gpu_timestamps = hook_runtime::WantGpuTimestamps();
+    if (!want_gpu_timestamps) {
+        const ipc::GpuExecStatusCode off_status =
+            (api == ipc::GraphicsApi::DirectX11 || api == ipc::GraphicsApi::DirectX12)
+                ? ipc::GpuExecStatusCode::NotInstrumented
+                : ipc::GpuExecStatusCode::Unsupported;
+        hook_runtime::RecordGpuExecutionSample(0u, off_status);
+    } else if (api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
+        CloseAndPollDx11TimestampBeforePresent(self, *track);
+    } else if (api == ipc::GraphicsApi::DirectX12) {
+        hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::NotInstrumented);
+    }
+
     // 4. Pace at the Present() boundary and render overlay.
     DxgiOverlayContext cb_ctx{ self, api };
     {
@@ -967,9 +1126,18 @@ HRESULT ExecuteDxgiPresentPipeline(
         hr = call_original_present(effective_sync_interval, final_flags);
     }
 
-    if ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) &&
-        hook_runtime::IsResourceInspectorEnabled()) {
-        d3d11_rri::OnDeviceLost(g_rri_frame_counter.load(std::memory_order_relaxed));
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+        if (want_gpu_timestamps) {
+            hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::DeviceRemoved);
+            if (track) {
+                ReleaseDx11TimestampQueries(*track);
+            }
+        }
+        if (hook_runtime::IsResourceInspectorEnabled()) {
+            d3d11_rri::OnDeviceLost(g_rri_frame_counter.load(std::memory_order_relaxed));
+        }
+    } else if (want_gpu_timestamps && api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
+        OpenDx11TimestampAfterPresent(self, *track);
     }
 
     // 7. Record active SyncInterval.
@@ -1118,6 +1286,7 @@ void PrepareResizeBuffers(
         if (it != g_tracked_swapchains.end() && it->second) {
             injected_flags = it->second->injected_flags;
             flip_upgraded = it->second->flip_upgraded;
+            ReleaseDx11TimestampQueries(*it->second);
         }
     }
 

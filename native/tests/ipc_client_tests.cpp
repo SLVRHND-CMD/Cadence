@@ -40,12 +40,16 @@ void VerifyBinaryLayout() {
     static_assert(offsetof(IpcBlock, overlay_chord_preset) == 204);
     static_assert(offsetof(IpcBlock, overlay_keyboard_hotkey) == 208);
     static_assert(offsetof(IpcBlock, stability_sequence) == 212);
-    static_assert(offsetof(IpcBlock, reserved) == 216);
+    static_assert(offsetof(IpcBlock, gpu_exec_time_us) == 216);
+    static_assert(offsetof(IpcBlock, gpu_exec_status) == 220);
+    static_assert(offsetof(IpcBlock, reserved) == 224);
     static_assert(FlagGpuFencePacing == (1u << 3));
     static_assert(FlagVrrMode == (1u << 4));
     static_assert(FlagFrameGenAware == (1u << 7));
     static_assert(FlagPlayStationGlyphs == (1u << 8));
     static_assert(FlagEnableResourceInspector == (1u << 9));
+    static_assert(FlagEnableGpuTimestamps == (1u << 10));
+    static_assert(static_cast<uint32_t>(GpuExecStatusCode::DeviceRemoved) == 6u);
     static_assert(static_cast<uint32_t>(OverlayChordPreset::Default) == 0u);
     static_assert(static_cast<uint32_t>(OverlayChordPreset::BumperBack) == 1u);
     static_assert(static_cast<uint32_t>(OverlayChordPreset::BumperStart) == 2u);

@@ -32,7 +32,8 @@ public enum NativeFeatureFlags : uint
     OverlayGraphMode = 1u << 6,
     FlagFrameGenAware = 1u << 7,
     FlagPlayStationGlyphs = 1u << 8,
-    FlagEnableResourceInspector = 1u << 9
+    FlagEnableResourceInspector = 1u << 9,
+    FlagEnableGpuTimestamps = 1u << 10
 }
 
 /// <summary>
@@ -163,7 +164,9 @@ public unsafe struct NativeIpcBlock
     [FieldOffset(208)] public uint OverlayKeyboardHotkey;
 
     [FieldOffset(212)] public uint StabilitySequence;
-    [FieldOffset(216)] public fixed byte Reserved[40];
+    [FieldOffset(216)] public uint GpuExecTimeUs;
+    [FieldOffset(220)] public uint GpuExecStatus;
+    [FieldOffset(224)] public fixed byte Reserved[32];
 
     public void ApplyHostConfigPayload(uint configSequence, in NativeHostConfigPayload payload, bool resetOverlayOverrides)
     {
