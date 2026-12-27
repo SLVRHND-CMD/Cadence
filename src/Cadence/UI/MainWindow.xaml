@@ -475,6 +475,37 @@
                                           Style="{StaticResource ToggleSwitchStyle}"
                                           Content="In-game FPS bar &amp; quick menu (Alt+C default, Alt+O hide/show)"
                                           Click="ProfileOptionChanged" />
+
+                                <Border BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Margin="0,6,0,6" />
+
+                                <CheckBox x:Name="AdaptiveQualityCheck"
+                                          Style="{StaticResource ToggleSwitchStyle}"
+                                          Content="Adaptive Quality (opt-in — requires verified game adapter)"
+                                          Click="ProfileOptionChanged" />
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                    <Border x:Name="AdaptiveQualityBadgeBorder"
+                                            Background="{StaticResource BgInputBrush}"
+                                            BorderBrush="{StaticResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="6,1"
+                                            VerticalAlignment="Center">
+                                        <TextBlock x:Name="AdaptiveQualityBadgeText"
+                                                   Text="Unsupported"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                                    </Border>
+                                    <TextBlock x:Name="AdaptiveQualityStatusText"
+                                               Text="Unsupported for this game"
+                                               FontSize="11.5"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -669,6 +700,79 @@
                                            Foreground="{StaticResource TextMutedBrush}"
                                            TextTrimming="CharacterEllipsis"
                                            Margin="0,0,0,14" />
+
+                                <Border BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="0,1,0,0"
+                                        Margin="0,0,0,14" />
+
+                                <!-- Console Motion Profile & Adaptive Quality -->
+                                <TextBlock Text="Console Motion Profile &amp; Adaptive Quality"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="Previewed and applied only when a verified game integration adapter reports support."
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource TextMutedBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,8" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Motion preset:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="ConsoleMotionPresetCombo" Width="220" AutomationProperties.Name="Console motion preset" SelectionChanged="AdaptiveQualityCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Performance (60 FPS)" Tag="Performance" />
+                                        <ComboBoxItem Content="Balanced (40 FPS)" Tag="Balanced" />
+                                        <ComboBoxItem Content="Cinematic (30 FPS)" Tag="Cinematic" />
+                                        <ComboBoxItem Content="Adaptive" Tag="Adaptive" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Native motion blur:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <ComboBox x:Name="MotionBlurPreferenceCombo" Width="220" AutomationProperties.Name="Native motion blur preference" SelectionChanged="AdaptiveQualityCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Game Default" Tag="GameDefault" />
+                                        <ComboBoxItem Content="Off" Tag="Off" />
+                                        <ComboBoxItem Content="Low" Tag="Low" />
+                                        <ComboBoxItem Content="Balanced" Tag="Balanced" />
+                                        <ComboBoxItem Content="Cinematic" Tag="Cinematic" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="Render scale bounds:" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,8,0" Width="140" />
+                                    <TextBox x:Name="AdaptiveMinScaleTextBox"
+                                             AutomationProperties.Name="Adaptive minimum render scale percent"
+                                             Width="64"
+                                             Style="{StaticResource DarkTextBoxStyle}"
+                                             Text="67"
+                                             LostFocus="AdaptiveScaleTextBox_LostFocus" />
+                                    <TextBlock Text="%  to " VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="4,0,4,0" />
+                                    <TextBox x:Name="AdaptiveMaxScaleTextBox"
+                                             AutomationProperties.Name="Adaptive maximum render scale percent"
+                                             Width="64"
+                                             Style="{StaticResource DarkTextBoxStyle}"
+                                             Text="100"
+                                             LostFocus="AdaptiveScaleTextBox_LostFocus" />
+                                    <TextBlock Text="%" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" Margin="4,0,0,0" />
+                                </StackPanel>
+                                <Border Background="{StaticResource BgInputBrush}"
+                                        BorderBrush="{StaticResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="10,8"
+                                        Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock x:Name="AdaptiveAdapterInfoText"
+                                                   Text="Adapter: No verified adapter matched"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,4" />
+                                        <TextBlock x:Name="AdaptivePreviewSummaryText"
+                                                   Text="Pacing-only mode is active. External upscalers (DLSS, FSR, XeSS, OptiScaler) are managed independently outside Cadence."
+                                                   FontSize="11.5"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
 
                                 <Border BorderBrush="{StaticResource BorderSubtleBrush}"
                                         BorderThickness="0,1,0,0"

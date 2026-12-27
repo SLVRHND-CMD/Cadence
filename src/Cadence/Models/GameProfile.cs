@@ -55,6 +55,13 @@ public sealed class GameProfile
     public bool EnableVrrSafeCap { get; set; } = false;
     public bool EnableFrameGenCoordination { get; set; } = false;
 
+    // Opt-in Adaptive Quality & Console Motion Profile settings (all default off / conservative)
+    public bool EnableAdaptiveQuality { get; set; } = false;
+    public ConsoleMotionPreset ConsoleMotionPreset { get; set; } = ConsoleMotionPreset.Balanced;
+    public MotionBlurPreference MotionBlurPreference { get; set; } = MotionBlurPreference.GameDefault;
+    public double AdaptiveMinScalePercent { get; set; } = 67.0;
+    public double AdaptiveMaxScalePercent { get; set; } = 100.0;
+
     // Couch PC per-profile targeting (all default to no-op for single-monitor SDR setups)
     public string TargetDisplayDeviceName { get; set; } = string.Empty;
     public bool MakeTargetDisplayPrimary { get; set; } = false;
@@ -82,6 +89,11 @@ public sealed class GameProfile
         EnableGpuFencePacing = EnableGpuFencePacing,
         EnableVrrSafeCap = EnableVrrSafeCap,
         EnableFrameGenCoordination = EnableFrameGenCoordination,
+        EnableAdaptiveQuality = EnableAdaptiveQuality,
+        ConsoleMotionPreset = ConsoleMotionPreset,
+        MotionBlurPreference = MotionBlurPreference,
+        AdaptiveMinScalePercent = AdaptiveMinScalePercent,
+        AdaptiveMaxScalePercent = AdaptiveMaxScalePercent,
         TargetDisplayDeviceName = TargetDisplayDeviceName,
         MakeTargetDisplayPrimary = MakeTargetDisplayPrimary,
         HdrMode = HdrMode,

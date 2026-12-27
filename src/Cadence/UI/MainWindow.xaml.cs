@@ -9,6 +9,8 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using Cadence.Models;
 using Cadence.Services;
+using Cadence.Services.AdaptiveQuality;
+using Cadence.Services.GameIntegrations;
 using Cadence.Services.Interfaces;
 using Microsoft.Win32;
 using Application = System.Windows.Application;
@@ -79,6 +81,8 @@ public partial class MainWindow : Window
     private readonly IAudioEndpointService? _audioService;
     private readonly IGamepadInputService? _gamepadService;
     private readonly PrerequisiteChecker _preflight;
+    private readonly GameIntegrationRegistry _integrationRegistry = new();
+    private readonly ConsoleMotionProfileService _motionProfileService = new();
     private readonly ObservableCollection<PreflightItemViewModel> _preflightItems = [];
     private readonly ObservableCollection<ActivityItemViewModel> _activityItems = [];
     private int _timerTicks;
