@@ -79,6 +79,21 @@ struct SwapChainTrackInfo {
     size_t dx11_ts_slot = 0;
     int dx11_ts_active_slot = -1;
 
+    // Opt-in 3-slot D3D12 timestamp query heap ring (allocated only when FlagEnableGpuTimestamps is set)
+    std::mutex dx12_ts_mutex;
+    ID3D12QueryHeap* dx12_ts_heap = nullptr;
+    ID3D12Resource* dx12_ts_readback = nullptr;
+    ID3D12CommandAllocator* dx12_ts_start_alloc[3]{ nullptr, nullptr, nullptr };
+    ID3D12CommandAllocator* dx12_ts_end_alloc[3]{ nullptr, nullptr, nullptr };
+    ID3D12GraphicsCommandList* dx12_ts_cmdlist = nullptr;
+    ID3D12Fence* dx12_ts_fence = nullptr;
+    HANDLE dx12_ts_fence_event = nullptr;
+    uint64_t dx12_ts_fence_val = 0;
+    uint64_t dx12_ts_slot_fence[3]{ 0, 0, 0 };
+    bool dx12_ts_pending[3]{ false, false, false };
+    size_t dx12_ts_slot = 0;
+    int dx12_ts_active_slot = -1;
+
     SwapChainTrackInfo() = default;
     SwapChainTrackInfo(const SwapChainTrackInfo&) = delete;
     SwapChainTrackInfo& operator=(const SwapChainTrackInfo&) = delete;
@@ -310,6 +325,302 @@ void OpenDx11TimestampAfterPresent(IDXGISwapChain* swap_chain, SwapChainTrackInf
     dev->Release();
 }
 
+void ReleaseDx12TimestampResourcesLocked(SwapChainTrackInfo& info) {
+    if (info.dx12_ts_cmdlist != nullptr) {
+        info.dx12_ts_cmdlist->Release();
+        info.dx12_ts_cmdlist = nullptr;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (info.dx12_ts_start_alloc[i] != nullptr) {
+            info.dx12_ts_start_alloc[i]->Release();
+            info.dx12_ts_start_alloc[i] = nullptr;
+        }
+        if (info.dx12_ts_end_alloc[i] != nullptr) {
+            info.dx12_ts_end_alloc[i]->Release();
+            info.dx12_ts_end_alloc[i] = nullptr;
+        }
+        info.dx12_ts_slot_fence[i] = 0;
+        info.dx12_ts_pending[i] = false;
+    }
+    if (info.dx12_ts_readback != nullptr) {
+        info.dx12_ts_readback->Release();
+        info.dx12_ts_readback = nullptr;
+    }
+    if (info.dx12_ts_heap != nullptr) {
+        info.dx12_ts_heap->Release();
+        info.dx12_ts_heap = nullptr;
+    }
+    if (info.dx12_ts_fence != nullptr) {
+        info.dx12_ts_fence->Release();
+        info.dx12_ts_fence = nullptr;
+    }
+    if (info.dx12_ts_fence_event != nullptr) {
+        CloseHandle(info.dx12_ts_fence_event);
+        info.dx12_ts_fence_event = nullptr;
+    }
+    info.dx12_ts_fence_val = 0;
+    info.dx12_ts_slot = 0;
+    info.dx12_ts_active_slot = -1;
+}
+
+void ReleaseDx12TimestampResources(SwapChainTrackInfo& info) {
+    std::lock_guard<std::mutex> lock(info.dx12_ts_mutex);
+    if (info.dx12_ts_fence != nullptr &&
+        info.dx12_ts_fence_event != nullptr &&
+        info.dx12_ts_fence_val > 0) {
+        const UINT64 completed = info.dx12_ts_fence->GetCompletedValue();
+        if (completed != UINT64_MAX && completed < info.dx12_ts_fence_val) {
+            if (SUCCEEDED(info.dx12_ts_fence->SetEventOnCompletion(
+                    info.dx12_ts_fence_val,
+                    info.dx12_ts_fence_event))) {
+                WaitForSingleObject(info.dx12_ts_fence_event, 200);
+            }
+        }
+    }
+    ReleaseDx12TimestampResourcesLocked(info);
+}
+
+bool EnsureDx12TimestampResourcesLocked(ID3D12Device* device, SwapChainTrackInfo& info) {
+    if (info.dx12_ts_heap != nullptr) {
+        return true;
+    }
+
+    D3D12_QUERY_HEAP_DESC heap_desc{};
+    heap_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    heap_desc.Count = 6u;
+    heap_desc.NodeMask = 0u;
+    if (FAILED(device->CreateQueryHeap(&heap_desc, IID_PPV_ARGS(&info.dx12_ts_heap)))) {
+        ReleaseDx12TimestampResourcesLocked(info);
+        return false;
+    }
+
+    D3D12_HEAP_PROPERTIES rb_heap{};
+    rb_heap.Type = D3D12_HEAP_TYPE_READBACK;
+    rb_heap.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+    rb_heap.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+    rb_heap.CreationNodeMask = 1u;
+    rb_heap.VisibleNodeMask = 1u;
+
+    D3D12_RESOURCE_DESC rb_desc{};
+    rb_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rb_desc.Alignment = 0u;
+    rb_desc.Width = 6u * sizeof(UINT64);
+    rb_desc.Height = 1u;
+    rb_desc.DepthOrArraySize = 1u;
+    rb_desc.MipLevels = 1u;
+    rb_desc.Format = DXGI_FORMAT_UNKNOWN;
+    rb_desc.SampleDesc.Count = 1u;
+    rb_desc.SampleDesc.Quality = 0u;
+    rb_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rb_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+
+    if (FAILED(device->CreateCommittedResource(
+            &rb_heap,
+            D3D12_HEAP_FLAG_NONE,
+            &rb_desc,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,
+            IID_PPV_ARGS(&info.dx12_ts_readback)))) {
+        ReleaseDx12TimestampResourcesLocked(info);
+        return false;
+    }
+
+    for (int i = 0; i < 3; ++i) {
+        if (FAILED(device->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT,
+                IID_PPV_ARGS(&info.dx12_ts_start_alloc[i]))) ||
+            FAILED(device->CreateCommandAllocator(
+                D3D12_COMMAND_LIST_TYPE_DIRECT,
+                IID_PPV_ARGS(&info.dx12_ts_end_alloc[i])))) {
+            ReleaseDx12TimestampResourcesLocked(info);
+            return false;
+        }
+    }
+
+    if (FAILED(device->CreateCommandList(
+            0u,
+            D3D12_COMMAND_LIST_TYPE_DIRECT,
+            info.dx12_ts_start_alloc[0],
+            nullptr,
+            IID_PPV_ARGS(&info.dx12_ts_cmdlist)))) {
+        ReleaseDx12TimestampResourcesLocked(info);
+        return false;
+    }
+    if (FAILED(info.dx12_ts_cmdlist->Close())) {
+        ReleaseDx12TimestampResourcesLocked(info);
+        return false;
+    }
+
+    if (FAILED(device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&info.dx12_ts_fence)))) {
+        ReleaseDx12TimestampResourcesLocked(info);
+        return false;
+    }
+
+    info.dx12_ts_fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (info.dx12_ts_fence_event == nullptr) {
+        ReleaseDx12TimestampResourcesLocked(info);
+        return false;
+    }
+
+    return true;
+}
+
+void CloseAndPollDx12TimestampBeforePresent(IDXGISwapChain* swap_chain, SwapChainTrackInfo& info) {
+    if (swap_chain == nullptr) {
+        return;
+    }
+
+    ID3D12CommandQueue* queue = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_track_mutex);
+        if (info.dx12_queue != nullptr) {
+            queue = info.dx12_queue;
+            queue->AddRef();
+        }
+    }
+    if (queue == nullptr) {
+        hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::NotInstrumented);
+        return;
+    }
+
+    ID3D12Device* dev = nullptr;
+    if (FAILED(swap_chain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
+        queue->Release();
+        hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::Unavailable);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(info.dx12_ts_mutex);
+        if (!EnsureDx12TimestampResourcesLocked(dev, info)) {
+            hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::Unavailable);
+        } else {
+            const UINT64 completed = info.dx12_ts_fence->GetCompletedValue();
+            if (completed == UINT64_MAX) {
+                hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::DeviceRemoved);
+            } else {
+                const int active = info.dx12_ts_active_slot;
+                if (active >= 0 && active < 3) {
+                    const size_t active_idx = static_cast<size_t>(active);
+                    if (!info.dx12_ts_pending[active_idx] && completed >= info.dx12_ts_slot_fence[active_idx]) {
+                        if (SUCCEEDED(info.dx12_ts_end_alloc[active_idx]->Reset()) &&
+                            SUCCEEDED(info.dx12_ts_cmdlist->Reset(info.dx12_ts_end_alloc[active_idx], nullptr))) {
+                            info.dx12_ts_cmdlist->EndQuery(
+                                info.dx12_ts_heap,
+                                D3D12_QUERY_TYPE_TIMESTAMP,
+                                static_cast<UINT>(active_idx * 2u + 1u));
+                            info.dx12_ts_cmdlist->ResolveQueryData(
+                                info.dx12_ts_heap,
+                                D3D12_QUERY_TYPE_TIMESTAMP,
+                                static_cast<UINT>(active_idx * 2u),
+                                2u,
+                                info.dx12_ts_readback,
+                                static_cast<UINT64>(active_idx) * 2u * sizeof(UINT64));
+                            if (SUCCEEDED(info.dx12_ts_cmdlist->Close())) {
+                                ScopedInternalDx12ExecuteGuard exec_guard;
+                                ID3D12CommandList* cmd_lists[1]{ info.dx12_ts_cmdlist };
+                                queue->ExecuteCommandLists(1u, cmd_lists);
+                                const UINT64 next_val = info.dx12_ts_fence_val + 1u;
+                                if (SUCCEEDED(queue->Signal(info.dx12_ts_fence, next_val))) {
+                                    info.dx12_ts_fence_val = next_val;
+                                    info.dx12_ts_slot_fence[active_idx] = next_val;
+                                    info.dx12_ts_pending[active_idx] = true;
+                                }
+                            }
+                        }
+                    }
+                    info.dx12_ts_active_slot = -1;
+                }
+
+                const size_t poll_slot = (info.dx12_ts_slot + 1u) % 3u;
+                if (info.dx12_ts_pending[poll_slot] && completed >= info.dx12_ts_slot_fence[poll_slot]) {
+                    info.dx12_ts_pending[poll_slot] = false;
+                    UINT64 freq = 0;
+                    const HRESULT hr_freq = queue->GetTimestampFrequency(&freq);
+                    D3D12_RANGE read_range{};
+                    read_range.Begin = poll_slot * 2u * sizeof(UINT64);
+                    read_range.End = (poll_slot * 2u + 2u) * sizeof(UINT64);
+                    void* mapped = nullptr;
+                    if (SUCCEEDED(hr_freq) &&
+                        SUCCEEDED(info.dx12_ts_readback->Map(0u, &read_range, &mapped)) &&
+                        mapped != nullptr) {
+                        const auto* ticks = static_cast<const UINT64*>(mapped);
+                        const UINT64 start_tick = ticks[poll_slot * 2u];
+                        const UINT64 end_tick = ticks[poll_slot * 2u + 1u];
+                        D3D12_RANGE write_range{ 0u, 0u };
+                        info.dx12_ts_readback->Unmap(0u, &write_range);
+
+                        const gpu_timing::TimestampEvalResult eval = gpu_timing::EvaluateTimestampTicks(
+                            start_tick,
+                            end_tick,
+                            freq,
+                            /*disjoint=*/false);
+                        hook_runtime::RecordGpuExecutionSample(eval.duration_us, eval.status);
+                    } else {
+                        hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::Unavailable);
+                    }
+                }
+            }
+        }
+    }
+
+    dev->Release();
+    queue->Release();
+}
+
+void OpenDx12TimestampAfterPresent(IDXGISwapChain* swap_chain, SwapChainTrackInfo& info) {
+    if (swap_chain == nullptr) {
+        return;
+    }
+
+    ID3D12CommandQueue* queue = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_track_mutex);
+        if (info.dx12_queue != nullptr) {
+            queue = info.dx12_queue;
+            queue->AddRef();
+        }
+    }
+    if (queue == nullptr) {
+        return;
+    }
+
+    ID3D12Device* dev = nullptr;
+    if (FAILED(swap_chain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || dev == nullptr) {
+        queue->Release();
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(info.dx12_ts_mutex);
+        if (EnsureDx12TimestampResourcesLocked(dev, info)) {
+            const UINT64 completed = info.dx12_ts_fence->GetCompletedValue();
+            const size_t slot = info.dx12_ts_slot;
+            if (completed != UINT64_MAX &&
+                !info.dx12_ts_pending[slot] &&
+                completed >= info.dx12_ts_slot_fence[slot]) {
+                if (SUCCEEDED(info.dx12_ts_start_alloc[slot]->Reset()) &&
+                    SUCCEEDED(info.dx12_ts_cmdlist->Reset(info.dx12_ts_start_alloc[slot], nullptr))) {
+                    info.dx12_ts_cmdlist->EndQuery(
+                        info.dx12_ts_heap,
+                        D3D12_QUERY_TYPE_TIMESTAMP,
+                        static_cast<UINT>(slot * 2u));
+                    if (SUCCEEDED(info.dx12_ts_cmdlist->Close())) {
+                        ScopedInternalDx12ExecuteGuard exec_guard;
+                        ID3D12CommandList* cmd_lists[1]{ info.dx12_ts_cmdlist };
+                        queue->ExecuteCommandLists(1u, cmd_lists);
+                        info.dx12_ts_active_slot = static_cast<int>(slot);
+                        info.dx12_ts_slot = (slot + 1u) % 3u;
+                    }
+                }
+            }
+        }
+    }
+
+    dev->Release();
+    queue->Release();
+}
+
 void ReleaseTrackResources(SwapChainTrackInfo& info) {
     if (info.waitable_handle != nullptr) {
         CloseHandle(info.waitable_handle);
@@ -335,6 +646,7 @@ void ReleaseTrackResources(SwapChainTrackInfo& info) {
         info.dx11_query_pending[i] = false;
     }
     ReleaseDx11TimestampQueries(info);
+    ReleaseDx12TimestampResources(info);
 }
 
 void OnTrackedSwapChainDestroyed(uintptr_t swap_chain_ptr) {
@@ -1039,8 +1351,8 @@ HRESULT ExecuteDxgiPresentPipeline(
         hook_runtime::RecordGpuExecutionSample(0u, off_status);
     } else if (api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
         CloseAndPollDx11TimestampBeforePresent(self, *track);
-    } else if (api == ipc::GraphicsApi::DirectX12) {
-        hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::NotInstrumented);
+    } else if (api == ipc::GraphicsApi::DirectX12 && track && !is_fg_interpolated) {
+        CloseAndPollDx12TimestampBeforePresent(self, *track);
     }
 
     // 4. Pace at the Present() boundary and render overlay.
@@ -1131,6 +1443,7 @@ HRESULT ExecuteDxgiPresentPipeline(
             hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::DeviceRemoved);
             if (track) {
                 ReleaseDx11TimestampQueries(*track);
+                ReleaseDx12TimestampResources(*track);
             }
         }
         if (hook_runtime::IsResourceInspectorEnabled()) {
@@ -1138,6 +1451,8 @@ HRESULT ExecuteDxgiPresentPipeline(
         }
     } else if (want_gpu_timestamps && api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
         OpenDx11TimestampAfterPresent(self, *track);
+    } else if (want_gpu_timestamps && api == ipc::GraphicsApi::DirectX12 && track && !is_fg_interpolated) {
+        OpenDx12TimestampAfterPresent(self, *track);
     }
 
     // 7. Record active SyncInterval.
@@ -1280,14 +1595,19 @@ void PrepareResizeBuffers(
 
     uint32_t injected_flags = 0;
     bool flip_upgraded = false;
+    std::shared_ptr<SwapChainTrackInfo> track_to_reset;
     if (g_tracked_swapchain_count.load(std::memory_order_acquire) != 0) {
         std::lock_guard<std::mutex> lock(g_track_mutex);
         auto it = g_tracked_swapchains.find(self);
         if (it != g_tracked_swapchains.end() && it->second) {
             injected_flags = it->second->injected_flags;
             flip_upgraded = it->second->flip_upgraded;
-            ReleaseDx11TimestampQueries(*it->second);
+            track_to_reset = it->second;
         }
+    }
+    if (track_to_reset) {
+        ReleaseDx11TimestampQueries(*track_to_reset);
+        ReleaseDx12TimestampResources(*track_to_reset);
     }
 
     out_buffer_count = buffer_count;
