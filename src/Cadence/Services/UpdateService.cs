@@ -106,6 +106,11 @@ public sealed class UpdateService : IUpdateService, IDisposable
         }
 
         var normalizedCurrent = new Version(currentVersion.Major, currentVersion.Minor, Math.Max(0, currentVersion.Build));
+        // Skip update prompts for 0.0.0 in-development builds so they don't downgrade to older v1.x releases.
+        if (normalizedCurrent.Major == 0 && normalizedCurrent.Minor == 0 && normalizedCurrent.Build == 0)
+        {
+            return false;
+        }
         return parsed > normalizedCurrent;
     }
 

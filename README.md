@@ -45,7 +45,7 @@ Once all planned implementations, refinements, fixes, and polish are complete, *
 
 ## UI & Overlay Previews
 
-> *Barebone visual previews of the current `v1.7.0` Control Center and Dear ImGui overlay (shown on a plain dark background).*
+> *Barebone visual previews of the current `v0.0.0` (in-development) Control Center and Dear ImGui overlay (shown on a plain dark background).*
 
 ### Control Center
 ![Cadence Control Center UI](./docs/media/cadence-control-center.png)
