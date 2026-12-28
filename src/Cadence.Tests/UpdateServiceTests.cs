@@ -84,6 +84,12 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public void IsNewerVersion_ReturnsFalseForDevZeroVersion()
+    {
+        Assert.False(UpdateService.IsNewerVersion("v1.7.0", new Version(0, 0, 0)));
+    }
+
+    [Fact]
     public async Task CheckForUpdateAsync_FindsCadencePackageAndSha256Sums()
     {
         const string releaseJson = """

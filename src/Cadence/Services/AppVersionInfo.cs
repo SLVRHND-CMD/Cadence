@@ -7,7 +7,7 @@ namespace Cadence.Services;
 /// </summary>
 public static class AppVersionInfo
 {
-    private static readonly Version FallbackVersion = new(1, 7, 0);
+    private static readonly Version FallbackVersion = new(0, 0, 0);
 
     public static Version CurrentVersion { get; } = ResolveCurrentVersion();
 

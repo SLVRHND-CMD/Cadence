@@ -6,12 +6,12 @@ namespace Cadence.Tests;
 public sealed class AppVersionInfoTests
 {
     [Fact]
-    public void AssemblyVersionMetadata_MatchesV170()
+    public void AssemblyVersionMetadata_MatchesV000()
     {
-        Assert.Equal(new Version(1, 7, 0), AppVersionInfo.CurrentVersion);
-        Assert.Equal("1.7.0", AppVersionInfo.SemanticVersion);
-        Assert.Equal("v1.7.0", AppVersionInfo.DisplayVersion);
-        Assert.Equal("Cadence/1.7.0", AppVersionInfo.HttpUserAgent);
+        Assert.Equal(new Version(0, 0, 0), AppVersionInfo.CurrentVersion);
+        Assert.Equal("0.0.0", AppVersionInfo.SemanticVersion);
+        Assert.Equal("v0.0.0", AppVersionInfo.DisplayVersion);
+        Assert.Equal("Cadence/0.0.0", AppVersionInfo.HttpUserAgent);
     }
 
     [Theory]

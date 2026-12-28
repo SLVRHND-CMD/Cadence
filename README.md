@@ -45,7 +45,7 @@ Once all planned implementations, refinements, fixes, and polish are complete, *
 
 ## UI & Overlay Previews
 
-> *Barebone visual previews of the current `v1.7.0` Control Center and Dear ImGui overlay (shown on a plain dark background).*
+> *Barebone visual previews of the current `v0.0.0` (in-development) Control Center and Dear ImGui overlay (shown on a plain dark background).*
 
 ### Control Center
 ![Cadence Control Center UI](./docs/media/cadence-control-center.png)
@@ -67,14 +67,16 @@ Cadence is currently focused on **Phase C — Frame Pacing Excellence**: auditin
 
 ## Trying Early Builds
 
-Because Cadence is actively evolving, treat downloads as **development / test builds**:
+> [!IMPORTANT]
+> **Formal Releases Postponed**  
+> Formal GitHub Releases are **postponed for now** while Cadence is in active development. Older `v1.x` releases remain archived and do not reflect the current `v0.0.0` dev codebase. To test the latest dev version, download the **`Cadence-win-x64`** artifact from the latest green PR / CI run in [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions) or build from source below.
 
-1. Grab a build from [**GitHub Releases**](https://github.com/SLVRHND-CMD/Cadence/releases/latest) (or the latest green **`Cadence-win-x64`** artifact in [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions)).
+1. Download the **`Cadence-win-x64`** artifact from the latest green PR or `main` run in [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions).
 2. Extract the archive and keep all three files in the same folder:
    - `Cadence.exe`
    - `Cadence.Hook.x64.dll`
    - `Cadence.Drivers.x64.dll`
-3. Optionally verify your download against `SHA256SUMS.txt` using `Get-FileHash .\Cadence-vX.Y.Z-win-x64.zip -Algorithm SHA256`.
+3. If checking an archived release bundle, you can verify it against `SHA256SUMS.txt` using `Get-FileHash .\Cadence-vX.Y.Z-win-x64.zip -Algorithm SHA256`.
 
 > *Upgrading from an older `v1.x` build or encountering SmartScreen / legacy upscaler files? See [CHANGELOG.md](./CHANGELOG.md) and [TROUBLESHOOTING.md](./TROUBLESHOOTING.md).*
 
