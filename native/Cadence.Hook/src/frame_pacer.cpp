@@ -280,6 +280,9 @@ void FramePacer::RecordScanoutSample(int64_t scanout_qpc_ns, uint32_t present_re
         last_scanout_is_hardware_ = is_hardware_stats;
         last_scanout_qpc_ns_ = scanout_qpc_ns;
         last_present_refresh_count_ = present_refresh_count;
+        scanout_window_ns_.fill(0);
+        scanout_index_ = 0;
+        scanout_count_ = 0;
         return;
     }
 
