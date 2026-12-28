@@ -8,8 +8,13 @@ on:
 permissions:
   contents: read
 
+# Formal releases are postponed during active development.
+# Both jobs are gated behind the CADENCE_RELEASES_ENABLED repository variable
+# so accidental or test v* tags cannot publish a release until explicitly enabled
+# (set CADENCE_RELEASES_ENABLED=true when formal releases resume).
 jobs:
   linux-native-pacer-tests:
+    if: vars.CADENCE_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -21,6 +26,7 @@ jobs:
           ctest --test-dir build-native --output-on-failure
 
   release-win-x64:
+    if: vars.CADENCE_RELEASES_ENABLED == 'true'
     needs: [linux-native-pacer-tests]
     runs-on: windows-latest
     permissions:
@@ -87,6 +93,7 @@ jobs:
             -p:Version=$semVer `
             -p:AssemblyVersion=$numVer `
             -p:FileVersion=$numVer `
+            -p:CadenceBuildCommit=$env:GITHUB_SHA `
             -o $bundleDir
           if ($LASTEXITCODE -ne 0) {
             throw "dotnet publish failed with exit code $LASTEXITCODE"

@@ -1422,6 +1422,7 @@ public sealed class StabilityGuardTests
             Assert.True(File.Exists(savedPath));
 
             string md = File.ReadAllText(savedPath);
+            Assert.Contains(AppVersionInfo.DiagnosticVersion, md);
             Assert.Contains("Presentation & VRR Path", md);
             Assert.Contains("Present SyncInterval (Raw -> Effective):", md);
             Assert.Contains("1 -> 0", md);
@@ -1436,6 +1437,36 @@ public sealed class StabilityGuardTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void DiagnosticReports_IncludeVersionWithBuildCommit()
+    {
+        const string versionWithCommit = "v0.0.0 (531b4e7)";
+        var ctx = new StabilityReportContext(
+            CadenceVersion: versionWithCommit,
+            Metadata: new SessionDiagnosticMetadata(
+                versionWithCommit,
+                DiagnosticAttachState.IdleNoSession,
+                "Waiting for game launch.",
+                "40 FPS (Balanced40)",
+                SyncStrategy.Vrr,
+                "Primary Display",
+                VrrRequested: true,
+                VrrSupported: true,
+                HdrMode: ProfileHdrMode.Unchanged,
+                AudioSwitchRequested: false),
+            CurrentDiagnosis: null,
+            LastSessionSummary: null,
+            SessionActive: false,
+            SessionGameDisplayName: string.Empty,
+            SessionExeName: string.Empty,
+            LastApi: NativeGraphicsApi.Unknown);
+
+        Assert.Contains(versionWithCommit, StabilityDiagnosticReportBuilder.BuildSummaryText(ctx, redactBackgroundProcess: false));
+        Assert.Contains(versionWithCommit, StabilityDiagnosticReportBuilder.BuildTextReport(ctx, redactBackgroundProcess: false));
+        Assert.Contains(versionWithCommit, StabilityDiagnosticReportBuilder.BuildMarkdownReport(ctx, redactBackgroundProcess: false));
+        Assert.Contains(versionWithCommit, StabilityDiagnosticReportBuilder.BuildHtmlReport(ctx, redactBackgroundProcess: false));
     }
 
     [Fact]

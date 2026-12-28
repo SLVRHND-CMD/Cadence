@@ -32,6 +32,10 @@
     <InternalsVisibleTo Include="Cadence.Tests" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(CadenceBuildCommit)' != ''">
+    <AssemblyMetadata Include="CadenceBuildCommit" Value="$(CadenceBuildCommit)" />
+  </ItemGroup>
+
   <!-- Copy built native hook & VRR driver DLLs into output directory if present -->
   <ItemGroup Condition="Exists('..\..\build-native\$(Configuration)\Cadence.Hook.x64.dll')">
     <Content Include="..\..\build-native\$(Configuration)\Cadence.Hook.x64.dll">

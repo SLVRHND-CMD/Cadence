@@ -30,4 +30,29 @@ public sealed class AppVersionInfoTests
 
         Assert.Equal(expected, AppVersionInfo.NormalizeInformationalVersion(rawInfo, asmVer));
     }
+
+    [Fact]
+    public void BuildCommitAndDiagnosticVersion_UseConsistentFormat()
+    {
+        Assert.Equal(AppVersionInfo.LocalBuildCommitFallback, AppVersionInfo.BuildCommit);
+        Assert.Equal(
+            $"{AppVersionInfo.DisplayVersion} ({AppVersionInfo.BuildCommit})",
+            AppVersionInfo.DiagnosticVersion);
+    }
+
+    [Theory]
+    [InlineData("531b4e7f7fa84fcab06d822ad88fcdfced22195c", "531b4e7")]
+    [InlineData("ABCDEF1234567890", "abcdef1")]
+    [InlineData("1234abc", "1234abc")]
+    [InlineData("  531b4e7f7fa84f  ", "531b4e7")]
+    [InlineData("", "local")]
+    [InlineData("   ", "local")]
+    [InlineData(null, "local")]
+    [InlineData("abc123", "local")]
+    [InlineData("../evil/sha", "local")]
+    [InlineData("not-a-sha", "local")]
+    public void NormalizeBuildCommit_ValidatesHexAndFallsBackToLocal(string? rawCommit, string expected)
+    {
+        Assert.Equal(expected, AppVersionInfo.NormalizeBuildCommit(rawCommit));
+    }
 }

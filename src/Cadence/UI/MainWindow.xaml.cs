@@ -117,7 +117,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         string verText = AppVersionInfo.DisplayVersion;
         TitleVersionText.Text = verText;
-        AppSubtitleText.Text = $"Console Frame Pacing  •  {verText}";
+        AppSubtitleText.Text = $"Console Frame Pacing  •  {AppVersionInfo.DiagnosticVersion}";
 
         _displayService = displayService;
         _nativeEngine = nativeEngine;
