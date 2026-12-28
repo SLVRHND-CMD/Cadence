@@ -48,7 +48,7 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 
 ### Milestone 6 & 7 — Hotkey Presets, Portability, Hardening & Native Test Expansion (`v1.5.0` – `v1.7.0`, *Implemented; hardware matrix in progress*)
 - Configurable `OverlayKeyboardHotkey` (`AltC`, `AltEnd`, `AltF8`), validated **Profile Import / Export** (`ProfilePortabilityService`), session report privacy redaction (`RedactBackgroundProcessInReports`), and enriched diagnostic attach states.
-- Renamed projects, namespaces, and native DLLs to `Cadence` (`v1.7.0`), hardened `DllMain` attach/init failure handling (`hook_init_policy_tests`), and expanded C++20 CTest coverage to **6 deterministic targets** *(expanded to **8 deterministic targets** in Phase B below)*.
+- Renamed projects, namespaces, and native DLLs to `Cadence` (`v1.7.0`), hardened `DllMain` attach/init failure handling (`hook_init_policy_tests`), and expanded C++20 CTest coverage to **6 deterministic targets** *(expanded to **8** in Phase B and **9 deterministic targets** in Phase C below)*.
 - *(The built-in NVIDIA DLSS swapper and upscaler preview/verify tooling from v1.5.0–v1.6.0 were retired in the Pre-Expansion Core Simplification below.)*
 - Physical AMD/NVIDIA/Intel-fallback and DX11/DX12/Vulkan/OpenGL validation rows remain tracked as **Not Yet Validated** in `docs/COMPATIBILITY_MATRIX.md` until dated hardware logs are recorded.
 
@@ -69,9 +69,18 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 
 > **Framework vs. Real Game Adapter Status:** M3–M5 currently ship the complete integration, recovery, governor, and capability-driven UI **frameworks** with `NoOpGameIntegrationAdapter` only. **No real game-engine adapter is implemented yet**, and **physical Windows hardware validation remains pending** (see `docs/HARDWARE_VALIDATION_GUIDE.md` and `docs/COMPATIBILITY_MATRIX.md`).
 
+### Phase C — Frame Pacing Excellence & Hardware Validation *(Current Focus — Active Development)*
+- **Presentation & VRR Path Diagnostics (PR #46):** Added read-only reporting of `NativePresentDiagFlags`, raw vs. effective `SyncInterval`, `ALLOW_TEARING` flags, scanout timing source (hardware stats vs. QPC fallback), and average scanout interval.
+- **Frame-Pacing Pipeline Audit & Test Expansion (PR #47 / PR C1):** Documented per-API timing sequences, metric definitions, and audit findings in `docs/research/FRAME_PACING_AUDIT.md`, and added the 9th deterministic C++20 CTest target `frame_pacer_audit_tests`.
+- **Quick Diagnostic Snapshot & Post-Session Retention (PR #48):** Added the `Ctrl + Shift + F9` global hotkey to silently export full Markdown diagnostic reports to `Reports\` beside `Cadence.exe` (falling back to `%LocalAppData%\Cadence\Reports\`), and preserved presentation diagnostics in post-session summaries/reports.
+- **Active-Development Posture, Release Gate & Build Identity (PR #49–#51):** Marked the repository as active development, reset dev version metadata to `0.0.0`, gated `.github/workflows/release.yml` behind `CADENCE_RELEASES_ENABLED=true`, embedded short source commit identity (`AppVersionInfo.BuildCommit` / `DiagnosticVersion`) in diagnostic reports and the app header subtitle, and synced `docs/COMPATIBILITY_MATRIX.md` for repeatable `0.0.0-dev` hardware runs.
+
+> **Current Priority:** Physical 120 Hz AMD/VRR and multi-API (DX11/DX12/Vulkan/OpenGL) frame-pacing validation comes **before** new game integrations or UI features. Stability Guard tuning, Render Resource Inspector (RRI), and Adaptive Quality remain experimental / paused until core pacing is validated on real hardware.
+
 ### Future / Planned *(Not Yet Implemented)*
+- **Phase C Physical Hardware Validation & Pacing Refinements *(Current Priority — Pending Hardware Runs)*:** Run controlled 120 Hz Fixed-Hz vs. VRR comparisons (including `Ctrl + Shift + F9` snapshots and live monitor refresh cross-checks) and refine frame pacing based on recorded hardware evidence.
 - **Phase B Physical Hardware Validation *(Pending)*:** Execute `docs/HARDWARE_VALIDATION_GUIDE.md` and `docs/COMPATIBILITY_MATRIX.md` on physical Windows x64 hardware (D3D11 RRI vs. RenderDoc, D3D11/D3D12 GPU timestamp accuracy & overhead, Vulkan/OpenGL `Unsupported` check, M5 desktop UI check) and record dated evidence before claiming any hardware pass.
-- **Next Milestone — M4 PR 2+ (First Controlled Unreal Engine DRS Integration):** Build/verify against a self-authored Unreal Engine test project first, then **one** confirmed UE title exposing documented dynamic resolution / screen percentage, wired onto the existing M3–M5 framework.
+- **After Phase C Pacing Validation — M4 PR 2+ (First Controlled Unreal Engine DRS Integration):** Build/verify against a self-authored Unreal Engine test project first, then **one** confirmed UE title exposing documented dynamic resolution / screen percentage, wired onto the existing M3–M5 framework. *(Deferred until core pacing validation is complete.)*
 - **M2 PR 4+:** D3D12 RRI (descriptor heap + command-list recorders, PIX-validated) and Khronos Vulkan Loader Layer (`VK_LAYER_CADENCE_rri`).
 - **Deferred:** **Intel IGCL** hardware VRR control, **ETW (Event Tracing for Windows)** zero-delay process interception before first swapchain creation, and OpenGL RRI.
 
@@ -82,13 +91,13 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 ```text
 Cadence/
 ├── Cadence.sln
-├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 8 C++ CTest targets
+├── CMakeLists.txt                       # Builds native C++20 hook & driver DLLs + 9 C++ CTest targets
 ├── TROUBLESHOOTING.md                   # User-facing troubleshooting & legacy recovery guide
 ├── docs/
 │   ├── COMPATIBILITY_MATRIX.md          # Automated CI vs. physical hardware validation matrix & log
 │   ├── HARDWARE_VALIDATION_GUIDE.md     # Repeatable Windows x64 Phase B validation runbook
 │   ├── media/                           # README visual mockups & architecture diagram
-│   ├── research/                        # Pre-expansion audit & RENDER_RESOURCE_INSPECTOR_SPIKE.md
+│   ├── research/                        # FRAME_PACING_AUDIT.md, RENDER_RESOURCE_INSPECTOR_SPIKE.md & pre-expansion audit
 │   └── release-notes/                   # Historical GitHub release notes (v1.1.0 – v1.7.0)
 ├── native/
 │   ├── Cadence.Hook/
@@ -111,7 +120,7 @@ Cadence/
 │   │       ├── overlay_renderer.cpp     # Dear ImGui HUD & Quick Access Menu
 │   │       └── dllmain.cpp              # Hook bootstrap, module pinning, timer resolution, diagnostic exports
 │   ├── Cadence.Drivers/                 # Native NVAPI (G-Sync) & ADLX (FreeSync) VRR driver DLL
-│   └── tests/                           # 8 C++20 CTest targets (frame_pacer, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy, rri_graph, gpu_timestamp)
+│   └── tests/                           # 9 C++20 CTest targets (frame_pacer, frame_pacer_audit, swapchain_policy, present_arbiter, dx12_queue_registry, ipc_client, hook_init_policy, rri_graph, gpu_timestamp)
 ├── src/
 │   ├── Cadence/                         # .NET 10 WPF x64 App (UI, Tray, Orchestrator, Injector)
 │   │   ├── Assets/                      # Cadence.png & Cadence.ico
