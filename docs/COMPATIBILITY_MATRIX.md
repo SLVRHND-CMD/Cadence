@@ -15,13 +15,19 @@ Copy this block for each test rig:
 | Field | Value |
 | :--- | :--- |
 | **Date** | `YYYY-MM-DD` |
-| **Cadence Version / Commit** | `v1.7.0` / `<commit>` |
+| **Cadence Build / Commit** | `0.0.0-dev` / `<short-sha>` *(required — commit SHA is the authoritative build identity)* |
 | **Windows Version / Build** | e.g., Windows 11 24H2 (`26100.xxxx`) |
 | **CPU** | e.g., Ryzen 7 7800X3D / Core i7-13700K |
-| **GPU & Driver Version** | e.g., RX 7800 XT (Adrenalin xx.x.x) / RTX 4070 (Game Ready xxx.xx) |
-| **Display(s) & VRR Range** | e.g., OLED TV 4K 120 Hz (HDMI 2.1, 40–120 Hz VRR) |
+| **GPU & Driver Version** | e.g., Exact AMD Radeon / NVIDIA GeForce / Intel model + exact driver version |
+| **Relevant Driver Options** | e.g., AMD Anti-Lag (On/Off), FreeSync / G-Sync, external frame limiters |
+| **Monitor Model & Connection** | e.g., Exact monitor/TV model, HDMI 2.1 / DP 1.4 |
+| **Reported VRR Range & Selected Refresh Rate** | e.g., 48–120 Hz VRR reported; 120 Hz selected |
+| **Game & Build** | e.g., Game title, store/launcher, patch/build version |
+| **Graphics API** | e.g., DX11 / DX12 / Vulkan / OpenGL |
+| **FPS Target & Sync Strategy** | e.g., 40 FPS / VRR or Fixed-Hz |
+| **Overlay State** | e.g., Hidden / Compact Bar / Frame-Time Graph |
 | **Audio Output(s)** | e.g., Desk Headset + TV HDMI eARC |
-| **Controller** | e.g., Xbox Wireless / DualSense (XInput bridge) |
+| **Controller** | e.g., 8BitDo Ultimate Wireless 2.4 GHz / Xbox Wireless / DualSense |
 
 ---
 
@@ -107,3 +113,15 @@ Test representative combinations supported by your display:
 | Date | Rig | Game | API | Profile (FPS / Sync) | Result (`PASS`/`WARN`/`FAIL`) | Notes / Report Link |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `YYYY-MM-DD` | *Example* | *Game Name* | DX12 | 40 FPS / VRR + HDR | `PASS` | Flat 25.0 ms graph; clean exit restore |
+
+### Result Entry Template
+
+Copy this block alongside a Results Log row for each hardware run:
+
+```markdown
+- **Build / Commit:** `0.0.0-dev` / `<short-sha>`
+- **`Ctrl + Shift + F9` Report:** `<filename>` (include reported `Present SyncInterval`, `ALLOW_TEARING`, scanout timing source, and live monitor Hz cross-check)
+- **Observed Smoothness / Tearing:** `<judder, micro-stutter, tearing, or LFC observations>`
+- **Controller Responsiveness:** `<latency/feel observations, compared against baseline>`
+- **Issues / Reproduction Notes:** `<steps, anomalies, or none>`
+```
