@@ -93,6 +93,7 @@ jobs:
             -p:Version=$semVer `
             -p:AssemblyVersion=$numVer `
             -p:FileVersion=$numVer `
+            -p:CadenceBuildCommit=$env:GITHUB_SHA `
             -o $bundleDir
           if ($LASTEXITCODE -ne 0) {
             throw "dotnet publish failed with exit code $LASTEXITCODE"

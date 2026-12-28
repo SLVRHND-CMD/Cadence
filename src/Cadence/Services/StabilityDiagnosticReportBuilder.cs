@@ -464,7 +464,7 @@ internal static partial class StabilityDiagnosticReportBuilder
     internal static string SanitizeDisplayLabel(string? raw) =>
         string.IsNullOrWhiteSpace(raw) ? "Primary Display" : ScrubPathsAndIdentities(raw.Trim());
 
-    internal static string GetCadenceVersion() => AppVersionInfo.DisplayVersion;
+    internal static string GetCadenceVersion() => AppVersionInfo.DiagnosticVersion;
 
     private static void AppendSessionMetadataHtmlRows(
         StringBuilder sb,

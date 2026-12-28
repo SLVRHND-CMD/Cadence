@@ -64,6 +64,7 @@ jobs:
             -p:PublishReadyToRun=true `
             -p:DebugType=none `
             -p:DebugSymbols=false `
+            -p:CadenceBuildCommit=$env:GITHUB_SHA `
             -o dist/Cadence-win-x64
 
           foreach ($dll in @("Cadence.Hook.x64.dll", "Cadence.Drivers.x64.dll")) {
