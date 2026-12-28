@@ -1447,7 +1447,7 @@ public sealed class StabilityGuardTests
             CadenceVersion: versionWithCommit,
             Metadata: new SessionDiagnosticMetadata(
                 versionWithCommit,
-                DiagnosticAttachState.Idle,
+                DiagnosticAttachState.IdleNoSession,
                 "Waiting for game launch.",
                 "40 FPS (Balanced40)",
                 SyncStrategy.Vrr,
