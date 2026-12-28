@@ -43,18 +43,15 @@ Once all planned implementations, refinements, fixes, and polish are complete, *
 
 ---
 
-## Preview Mockups
+## UI & Overlay Previews
 
-> *These images are visual preview mockups showing the intended UI, overlay, and architecture.*
+> *Barebone visual previews of the current `v1.7.0` Control Center and Dear ImGui overlay (shown on a plain dark background).*
 
 ### Control Center
-![Cadence Control Center Preview](./docs/media/cadence-control-center.png)
+![Cadence Control Center UI](./docs/media/cadence-control-center.png)
 
-### In-Game Quick Menu & Frame-Time HUD
-![Cadence In-Game Overlay Preview](./docs/media/cadence-ingame-overlay.png)
-
-### Architecture Overview
-![How Cadence Works Architecture Diagram](./docs/media/cadence-how-it-works.png)
+### In-Game Overlay & Quick Menu
+![Cadence In-Game Overlay UI](./docs/media/cadence-ingame-overlay.png)
 
 ---
 
