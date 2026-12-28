@@ -192,6 +192,7 @@ include(CTest)
 if(BUILD_TESTING)
     foreach(test_name
         frame_pacer_tests
+        frame_pacer_audit_tests
         swapchain_policy_tests
         present_arbiter_tests
         dx12_queue_registry_tests
