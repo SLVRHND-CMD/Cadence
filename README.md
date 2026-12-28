@@ -69,7 +69,7 @@ Cadence is currently focused on **Phase C — Frame Pacing Excellence**: auditin
 
 > [!IMPORTANT]
 > **Formal Releases Postponed**  
-> Formal GitHub Releases are **postponed for now** while Cadence is in active development. Older `v1.x` releases remain archived and do not reflect the current `v0.0.0` dev codebase. To test the latest dev version, download the **`Cadence-win-x64`** artifact from the latest green PR / CI run in [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions) or build from source below.
+> Formal GitHub Releases are **postponed for now** while Cadence is in active development. `.github/workflows/release.yml` is gated behind the `CADENCE_RELEASES_ENABLED=true` repository variable so `v*` tag pushes skip release builds and publishing until releases resume. Older `v1.x` releases remain archived and do not reflect the current `v0.0.0` dev codebase. To test the latest dev version, download the **`Cadence-win-x64`** artifact from the latest green PR / CI run in [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions) or build from source below.
 
 1. Download the **`Cadence-win-x64`** artifact from the latest green PR or `main` run in [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions).
 2. Extract the archive and keep all three files in the same folder:
