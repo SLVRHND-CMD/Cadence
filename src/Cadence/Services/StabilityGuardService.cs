@@ -282,6 +282,9 @@ public sealed class StabilityGuardService : IDisposable
     }
 
     public static string GetDefaultReportsDirectory() =>
+        Path.Combine(AppContext.BaseDirectory, "Reports");
+
+    public static string GetFallbackReportsDirectory() =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Cadence",
@@ -292,9 +295,10 @@ public sealed class StabilityGuardService : IDisposable
         string? reportsDirectory = null,
         DateTimeOffset? timestamp = null)
     {
-        string dir = string.IsNullOrWhiteSpace(reportsDirectory)
+        bool usingDefaultDir = string.IsNullOrWhiteSpace(reportsDirectory);
+        string dir = usingDefaultDir
             ? GetDefaultReportsDirectory()
-            : reportsDirectory;
+            : reportsDirectory!;
         DateTimeOffset ts = timestamp ?? DateTimeOffset.Now;
 
         string rawExe = _sessionActive
@@ -314,10 +318,27 @@ public sealed class StabilityGuardService : IDisposable
             }
         }
         string gameTag = tagBuilder.Length > 0 ? tagBuilder.ToString() : "session";
+        string fileName = $"Cadence-Snapshot-{ts:yyyyMMdd-HHmmss}-{gameTag}.md";
 
-        string filePath = Path.Combine(dir, $"Cadence-Snapshot-{ts:yyyyMMdd-HHmmss}-{gameTag}.md");
-        ExportDiagnosticReport(filePath, redactBackgroundProcess);
-        return filePath;
+        string primaryPath = Path.Combine(dir, fileName);
+        if (!usingDefaultDir)
+        {
+            ExportDiagnosticReport(primaryPath, redactBackgroundProcess);
+            return primaryPath;
+        }
+
+        try
+        {
+            ExportDiagnosticReport(primaryPath, redactBackgroundProcess);
+            return primaryPath;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            string fallbackPath = Path.Combine(GetFallbackReportsDirectory(), fileName);
+            _logger.Warn("Stability", $"Could not write snapshot to '{dir}' ({ex.Message}); falling back to '{fallbackPath}'.");
+            ExportDiagnosticReport(fallbackPath, redactBackgroundProcess);
+            return fallbackPath;
+        }
     }
 
     public static string FormatFlags(StabilityOptimizationFlags flags) =>

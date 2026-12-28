@@ -1417,6 +1417,7 @@ public sealed class StabilityGuardTests
                 reportsDirectory: tempDir,
                 timestamp: t);
 
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Reports"), StabilityGuardService.GetDefaultReportsDirectory());
             Assert.Equal(Path.Combine(tempDir, "Cadence-Snapshot-20261228-120000-RDR2.md"), savedPath);
             Assert.True(File.Exists(savedPath));
 
