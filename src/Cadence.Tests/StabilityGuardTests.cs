@@ -1347,4 +1347,174 @@ public sealed class StabilityGuardTests
             Assert.Contains("24.80 ms", report);
         }
     }
+
+    [Fact]
+    public void ExportQuickDiagnosticSnapshot_WritesTimestampedMarkdownWithPresentationDiagnostics()
+    {
+        var display = new FakeDisplay();
+        var engine = new FakeEngine();
+        var watcher = new FakeWatcher();
+        var config = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, new NoOpVrrProvider(), config);
+        using var guard = new StabilityGuardService(
+            orchestrator,
+            engine,
+            display,
+            new StubSystemTelemetryProvider { NextSample = Sys() },
+            sampleSynchronously: true);
+
+        Assert.True(orchestrator.ActivateProfile(new GameProfile
+        {
+            ExeName = "RDR2.exe",
+            DisplayName = "Red Dead Redemption 2",
+            TargetFpsMode = TargetFpsMode.Balanced40
+        }, isManual: true));
+
+        DateTimeOffset t = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        for (int i = 1; i <= 3; i++)
+        {
+            var status = new NativeEngineStatus(
+                true,
+                "hook.dll",
+                true,
+                8888,
+                NativeGraphicsApi.DirectX12,
+                40.0,
+                25.0,
+                true,
+                StabilityTelemetry: new FrameStabilitySnapshot(
+                    (ulong)i * 40,
+                    12.0,
+                    12.0,
+                    25.0,
+                    40.0,
+                    0,
+                    0,
+                    52.0,
+                    0.3,
+                    ScanoutJudderCount: 0,
+                    ScanoutJitterMs: 0.4,
+                    GpuWaitTimeMs: 1.5,
+                    ActiveSyncInterval: 0u,
+                    GpuExecutionTimeMs: 9.2,
+                    GpuExecutionStatus: InstrumentationStatus.Available,
+                    PresentDiagFlags:
+                        NativePresentDiagFlags.HasSample |
+                        NativePresentDiagFlags.SwapChainIntercepted |
+                        NativePresentDiagFlags.SwapChainAllowTearing |
+                        NativePresentDiagFlags.PresentAllowTearing |
+                        NativePresentDiagFlags.ScanoutHardwareStats,
+                    RawSyncInterval: 1u,
+                    AvgScanoutIntervalMs: 25.0));
+            guard.ProcessTick(status, t.AddSeconds(i));
+        }
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"CadenceSnapshotTest_{Guid.NewGuid():N}");
+        try
+        {
+            string savedPath = guard.ExportQuickDiagnosticSnapshot(
+                redactBackgroundProcess: true,
+                reportsDirectory: tempDir,
+                timestamp: t);
+
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "Reports"), StabilityGuardService.GetDefaultReportsDirectory());
+            Assert.Equal(Path.Combine(tempDir, "Cadence-Snapshot-20261228-120000-RDR2.md"), savedPath);
+            Assert.True(File.Exists(savedPath));
+
+            string md = File.ReadAllText(savedPath);
+            Assert.Contains("Presentation & VRR Path", md);
+            Assert.Contains("Present SyncInterval (Raw -> Effective):", md);
+            Assert.Contains("1 -> 0", md);
+            Assert.Contains("Scanout Timing", md);
+            Assert.Contains("GPU Execution", md);
+            Assert.Contains("GPU Wait", md);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void FinalizeSession_PreservesLastFrameSnapshotInPostSessionReports()
+    {
+        var display = new FakeDisplay();
+        var engine = new FakeEngine();
+        var watcher = new FakeWatcher();
+        var config = new InMemoryConfig();
+        using var orchestrator = new SessionOrchestrator(display, engine, watcher, new NoOpVrrProvider(), config);
+        using var guard = new StabilityGuardService(
+            orchestrator,
+            engine,
+            display,
+            new StubSystemTelemetryProvider { NextSample = Sys() },
+            sampleSynchronously: true);
+
+        Assert.True(orchestrator.ActivateProfile(new GameProfile
+        {
+            ExeName = "RDR2.exe",
+            DisplayName = "Red Dead Redemption 2",
+            TargetFpsMode = TargetFpsMode.Balanced40
+        }, isManual: true));
+
+        DateTimeOffset t = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
+        var frameSnap = new FrameStabilitySnapshot(
+            120,
+            12.0,
+            12.0,
+            25.0,
+            40.0,
+            0,
+            0,
+            52.0,
+            0.3,
+            ScanoutJudderCount: 0,
+            ScanoutJitterMs: 0.2,
+            GpuWaitTimeMs: 1.5,
+            ActiveSyncInterval: 0u,
+            GpuExecutionTimeMs: 8.7,
+            GpuExecutionStatus: InstrumentationStatus.Available,
+            PresentDiagFlags:
+                NativePresentDiagFlags.HasSample |
+                NativePresentDiagFlags.SwapChainIntercepted |
+                NativePresentDiagFlags.SwapChainAllowTearing |
+                NativePresentDiagFlags.PresentAllowTearing |
+                NativePresentDiagFlags.ScanoutHardwareStats,
+            RawSyncInterval: 1u,
+            AvgScanoutIntervalMs: 25.0);
+
+        guard.ProcessTick(new NativeEngineStatus(
+            true,
+            "hook.dll",
+            true,
+            8888,
+            NativeGraphicsApi.DirectX12,
+            40.0,
+            25.0,
+            true,
+            StabilityTelemetry: frameSnap), t);
+
+        orchestrator.Deactivate();
+        guard.ProcessTick(new NativeEngineStatus(true, "hook.dll", true, 0, NativeGraphicsApi.Unknown, 0, 0, false), t.AddSeconds(5));
+
+        Assert.Equal(DiagnosticAttachState.SessionEnded, guard.CurrentAttachState);
+        Assert.NotNull(guard.LastSessionSummary?.LastFrameSnapshot);
+
+        string md = guard.BuildDiagnosticReportMarkdown();
+        string txt = guard.BuildDiagnosticReportText();
+        string html = guard.BuildDiagnosticReportHtml();
+
+        foreach (string report in new[] { md, txt, html })
+        {
+            Assert.Contains("Presentation &", report);
+            Assert.Contains("25.00 ms", report);
+            Assert.Contains("1.5 ms", report);
+        }
+        Assert.Contains("1 -> 0", md);
+        Assert.Contains("1 -> 0", txt);
+        Assert.Contains("1 -&gt; 0", html);
+    }
 }

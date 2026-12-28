@@ -603,6 +603,7 @@
                                             Click="CopyDiagnosticSummaryButton_Click" />
                                     <Button x:Name="ExportDiagnosticReportButton"
                                             Content="Export Report…"
+                                            ToolTip="Export full diagnostic report (or press Ctrl+Shift+F9 in-game for a silent full Markdown report in Reports\ beside Cadence.exe)"
                                             Style="{StaticResource BaseButtonStyle}"
                                             Click="ExportDiagnosticReportButton_Click" />
                                 </StackPanel>

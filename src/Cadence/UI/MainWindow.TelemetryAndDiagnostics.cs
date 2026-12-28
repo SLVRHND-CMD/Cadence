@@ -1,8 +1,10 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using Cadence.Models;
 using Cadence.Services;
 using Cadence.Services.Interfaces;
@@ -344,6 +346,116 @@ public partial class MainWindow
                 _logger.Error("Stability", "Failed to export diagnostic report.", ex);
                 MessageBox.Show(this, $"Could not save report: {ex.Message}", "Export Report", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+        }
+    }
+
+    private const int WmHotkey = 0x0312;
+    private const int HotkeyIdQuickDiagnosticSnapshot = 0x434D;
+    private const uint ModControl = 0x0002u;
+    private const uint ModShift = 0x0004u;
+    private const uint ModNoRepeat = 0x4000u;
+    private const uint VkF9 = 0x78u;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    private HwndSource? _hotkeyHwndSource;
+    private bool _quickSnapshotHotkeyRegistered;
+
+    private void RegisterQuickDiagnosticSnapshotHotkey()
+    {
+        if (_quickSnapshotHotkeyRegistered)
+        {
+            return;
+        }
+
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
+            _hotkeyHwndSource = HwndSource.FromHwnd(hwnd);
+            if (_hotkeyHwndSource is null)
+            {
+                _logger.Warn("Stability", "Could not attach message hook for Ctrl+Shift+F9 diagnostic snapshot hotkey.");
+                return;
+            }
+
+            _hotkeyHwndSource.AddHook(OnWindowMessage);
+            if (RegisterHotKey(hwnd, HotkeyIdQuickDiagnosticSnapshot, ModControl | ModShift | ModNoRepeat, VkF9))
+            {
+                _quickSnapshotHotkeyRegistered = true;
+                _logger.Info("Stability", "Global diagnostic snapshot hotkey registered (Ctrl+Shift+F9).");
+            }
+            else
+            {
+                int err = Marshal.GetLastWin32Error();
+                _hotkeyHwndSource.RemoveHook(OnWindowMessage);
+                _hotkeyHwndSource = null;
+                _logger.Warn("Stability", $"Could not register Ctrl+Shift+F9 diagnostic snapshot hotkey (Win32 error {err}). Another app may already be using it.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn("Stability", $"Failed to register diagnostic snapshot hotkey: {ex.Message}");
+        }
+    }
+
+    private void UnregisterQuickDiagnosticSnapshotHotkey()
+    {
+        if (_hotkeyHwndSource is not null)
+        {
+            if (_quickSnapshotHotkeyRegistered)
+            {
+                try
+                {
+                    UnregisterHotKey(_hotkeyHwndSource.Handle, HotkeyIdQuickDiagnosticSnapshot);
+                }
+                catch
+                {
+                    // Ignore teardown errors if the window handle is already destroyed.
+                }
+                _quickSnapshotHotkeyRegistered = false;
+            }
+
+            _hotkeyHwndSource.RemoveHook(OnWindowMessage);
+            _hotkeyHwndSource = null;
+        }
+    }
+
+    private IntPtr OnWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WmHotkey && wParam.ToInt32() == HotkeyIdQuickDiagnosticSnapshot)
+        {
+            handled = true;
+            TriggerQuickDiagnosticSnapshot();
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void TriggerQuickDiagnosticSnapshot()
+    {
+        if (_stabilityGuard is null)
+        {
+            return;
+        }
+
+        try
+        {
+            NativeEngineStatus status = _nativeEngine.GetStatus();
+            _orchestrator.SyncFromOverlayIfChanged(status);
+            _stabilityGuard.ProcessTick(status);
+
+            string path = _stabilityGuard.ExportQuickDiagnosticSnapshot(_config.Global.RedactBackgroundProcessInReports);
+            _logger.Info("Stability", $"Saved in-game diagnostic snapshot (Ctrl+Shift+F9) to '{path}'.");
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Stability", "Failed to save in-game diagnostic snapshot (Ctrl+Shift+F9).", ex);
         }
     }
 }

@@ -165,6 +165,7 @@ public partial class MainWindow : Window
         LoadGlobalSettingsUi();
         ReloadProfilesList(selectIndex: 0);
         UpdateSessionBanner(_orchestrator.State, _orchestrator.StatusMessage);
+        RegisterQuickDiagnosticSnapshotHotkey();
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -286,6 +287,8 @@ public partial class MainWindow : Window
 
         CancelDisposeCts(ref _launchCts);
         CancelDisposeCts(ref _updateCts);
+
+        UnregisterQuickDiagnosticSnapshotHotkey();
 
         _telemetryTimer.Stop();
         _telemetryTimer.Tick -= OnTelemetryTimerTick;
