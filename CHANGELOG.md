@@ -2,6 +2,28 @@
 
 All notable changes to **Cadence** *(formerly ConsoleMode Pro)* are documented here in plain, gamer-friendly language.
 
+## [Unreleased]
+
+> **Active Development (`v0.0.0` Dev Builds):** Formal GitHub Releases are **postponed** while Cadence focuses on frame-pacing validation on real hardware. `.github/workflows/release.yml` is gated behind the `CADENCE_RELEASES_ENABLED=true` repository variable. Testers can download the latest `Cadence-win-x64` build from a green [**GitHub Actions**](https://github.com/SLVRHND-CMD/Cadence/actions) run (older `v1.x` releases remain archived).
+
+### Removed / Core Simplification
+- **Built-In Upscaler Management Removed:** Removed built-in downloading, deployment, DLL swapping (OptiScaler, AMD FSR 4, and NVIDIA DLSS swapper), verification, repair, and related UI/profile fields so Cadence stays focused on frame delivery, display synchronization, and diagnostics. Users manage third-party upscalers independently.
+- **Manual Frame Gen Coordination:** Decoupled **Frame Gen Coordination** (`EnableFrameGenCoordination`) from upscaler manifests so it acts strictly as a manual per-game opt-in.
+- **Legacy Config Backup & Optional Restore Tool:** Loading an older `v1.x` config automatically creates a one-time `config.legacy-upscaler-backup.json` backup without touching `%AppData%\ConsoleModePro\Upscalers` or existing `.cmpro.orig` backups. Added a standalone optional CLI utility (`tools/Cadence.LegacyUpscalerRestore`) for dry-run inspection and hash-verified restoration of legacy deployments.
+
+### Phase C — Frame-Pacing Audit & Presentation Diagnostics *(In Progress)*
+- **Presentation & VRR Path Diagnostics:** Added read-only reporting for swapchain interception, raw vs. effective `SyncInterval`, `ALLOW_TEARING` flags, scanout timing source (hardware stats vs. QPC fallback), and average scanout interval.
+- **In-Game Diagnostic Snapshot (`Ctrl + Shift + F9`):** Silently saves a full Markdown report to `Reports\` beside `Cadence.exe` (falling back to `%LocalAppData%\Cadence\Reports\` if read-only) and preserves presentation diagnostics in post-session reports.
+- **Frame-Pacing Audit & Native Test Expansion:** Added [`docs/research/FRAME_PACING_AUDIT.md`](./docs/research/FRAME_PACING_AUDIT.md) and a 9th deterministic C++20 CTest target (`frame_pacer_audit_tests`).
+- **Development Build Identity & Compatibility Matrix:** Reset dev version metadata to `0.0.0`, embedded the short source commit SHA (`v0.0.0 (<sha>)`, or `local` for local builds) in diagnostic reports and the app header subtitle, and updated [`docs/COMPATIBILITY_MATRIX.md`](./docs/COMPATIBILITY_MATRIX.md) for repeatable `0.0.0-dev` hardware testing.
+
+### Phase B Foundations *(Experimental — Hardware Validation Pending)*
+- **Stability Guard 2.0 & Opt-In GPU Timestamps:** Separated GPU execution time from GPU wait time, added sample freshness, diagnosis confidence, and structured evidence, and added opt-in non-blocking 3-slot D3D11/D3D12 GPU execution timestamp queries (Vulkan/OpenGL honestly report `Unsupported`).
+- **Opt-In Read-Only D3D11 RRI Prototype:** Added the platform-independent C++20 Render Resource Inspector core, opt-in D3D11 hook (`FlagEnableResourceInspector`), and self-authored `RriSandboxD3D11` test harness.
+- **Integration & Adaptive Quality Frameworks:** Added the game integration registry, settings recovery store, transactional rollback coordinator, adaptive resolution governor, and capability-aware Console Motion Profiles UI using `NoOpGameIntegrationAdapter` only. Real game-engine integrations remain deferred until core frame-pacing validation is complete.
+
+---
+
 ## [v1.7.0] - 2026-12-26
 
 *(Consolidation Release: Hardening, Modular Architecture, Cadence Rename & Migration Safety — [Full release notes](./docs/release-notes/v1.7.0.md))*
