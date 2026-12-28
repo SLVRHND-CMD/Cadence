@@ -281,6 +281,45 @@ public sealed class StabilityGuardService : IDisposable
         _logger.Info("Stability", $"Exported diagnostic report to '{Path.GetFileName(filePath)}'.");
     }
 
+    public static string GetDefaultReportsDirectory() =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Cadence",
+            "Reports");
+
+    public string ExportQuickDiagnosticSnapshot(
+        bool redactBackgroundProcess = true,
+        string? reportsDirectory = null,
+        DateTimeOffset? timestamp = null)
+    {
+        string dir = string.IsNullOrWhiteSpace(reportsDirectory)
+            ? GetDefaultReportsDirectory()
+            : reportsDirectory;
+        DateTimeOffset ts = timestamp ?? DateTimeOffset.Now;
+
+        string rawExe = _sessionActive
+            ? _sessionExeName
+            : (LastSessionSummary?.ExeName ?? "idle");
+        string exeBase = Path.GetFileNameWithoutExtension(rawExe);
+        var tagBuilder = new StringBuilder(Math.Min(exeBase.Length, 32));
+        foreach (char ch in exeBase)
+        {
+            if (char.IsLetterOrDigit(ch) || ch is '-' or '_')
+            {
+                tagBuilder.Append(ch);
+                if (tagBuilder.Length >= 32)
+                {
+                    break;
+                }
+            }
+        }
+        string gameTag = tagBuilder.Length > 0 ? tagBuilder.ToString() : "session";
+
+        string filePath = Path.Combine(dir, $"Cadence-Snapshot-{ts:yyyyMMdd-HHmmss}-{gameTag}.md");
+        ExportDiagnosticReport(filePath, redactBackgroundProcess);
+        return filePath;
+    }
+
     public static string FormatFlags(StabilityOptimizationFlags flags) =>
         StabilityDiagnosticReportBuilder.FormatFlags(flags);
 
@@ -447,6 +486,7 @@ public sealed class StabilityGuardService : IDisposable
                 AttachStateDetail = "Previous game session completed cleanly."
             };
 
+        FrameStabilitySnapshot? lastFrame = CurrentDiagnosis?.LatestFrame;
         LastSessionSummary = _analyzer.BuildSessionSummary(
             _sessionGameDisplayName,
             _sessionExeName,
@@ -455,7 +495,8 @@ public sealed class StabilityGuardService : IDisposable
             now,
             _lastAppliedFlags) with
         {
-            Metadata = finalMeta
+            Metadata = finalMeta,
+            LastFrameSnapshot = lastFrame
         };
 
         _logger.Info("Stability", $"Session summary for '{_sessionGameDisplayName}': {LastSessionSummary.SummaryText}");

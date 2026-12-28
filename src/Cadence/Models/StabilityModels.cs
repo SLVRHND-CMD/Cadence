@@ -335,7 +335,8 @@ public sealed record SessionHealthSummary(
     string SummaryText,
     string RecommendationText,
     StabilityOptimizationFlags AppliedOptimizations,
-    SessionDiagnosticMetadata? Metadata = null)
+    SessionDiagnosticMetadata? Metadata = null,
+    FrameStabilitySnapshot? LastFrameSnapshot = null)
 {
     public TimeSpan Duration => EndedAtUtc >= StartedAtUtc ? EndedAtUtc - StartedAtUtc : TimeSpan.Zero;
 }

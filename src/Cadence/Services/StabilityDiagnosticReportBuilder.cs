@@ -136,6 +136,12 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine();
             sb.AppendLine("Technical Details");
             AppendSessionConfigTextLines(sb, meta, sum.AppliedOptimizations, S);
+            if (sum.LastFrameSnapshot is { } lastFrame)
+            {
+                sb.AppendLine($"GPU Execution: {FormatGpuExecution(lastFrame)}");
+                sb.AppendLine($"GPU Wait: {lastFrame.GpuWaitTimeMs:0.0} ms, Active SyncInterval: {FormatActiveSyncInterval(lastFrame)}");
+                AppendPresentDiagText(sb, lastFrame);
+            }
         }
         else
         {
@@ -251,6 +257,13 @@ internal static partial class StabilityDiagnosticReportBuilder
             sb.AppendLine($"- **VRR Requested / Supported:** {FormatBool(meta.VrrRequested)} / {FormatBool(meta.VrrSupported)}");
             sb.AppendLine($"- **HDR Automation:** {meta.HdrMode}");
             sb.AppendLine($"- **Audio Switch Requested:** {FormatBool(meta.AudioSwitchRequested)}");
+            if (sum.LastFrameSnapshot is { } lastFrame)
+            {
+                sb.AppendLine($"- **GPU Execution:** {FormatGpuExecution(lastFrame)}");
+                sb.AppendLine($"- **GPU Wait:** {lastFrame.GpuWaitTimeMs:0.0} ms");
+                sb.AppendLine($"- **Active SyncInterval:** {FormatActiveSyncInterval(lastFrame)}");
+                AppendPresentDiagMarkdown(sb, lastFrame);
+            }
         }
         else
         {
@@ -412,6 +425,13 @@ internal static partial class StabilityDiagnosticReportBuilder
 
             sb.AppendLine("<div class=\"card\"><details><summary>Technical Details</summary><table>");
             AppendSessionMetadataHtmlRows(sb, meta, E, S);
+            if (sum.LastFrameSnapshot is { } lastFrame)
+            {
+                sb.AppendLine($"<tr><th>GPU Execution</th><td>{E(FormatGpuExecution(lastFrame))}</td></tr>");
+                sb.AppendLine($"<tr><th>GPU Wait</th><td>{E($"{lastFrame.GpuWaitTimeMs:0.0} ms")}</td></tr>");
+                sb.AppendLine($"<tr><th>Active SyncInterval</th><td>{E(FormatActiveSyncInterval(lastFrame))}</td></tr>");
+                AppendPresentDiagHtmlRows(sb, lastFrame, E);
+            }
             sb.AppendLine("</table></details></div>");
         }
         else
@@ -620,6 +640,19 @@ internal static partial class StabilityDiagnosticReportBuilder
 
         InstrumentationStatus status = metric?.Status ?? diag.LatestFrame.GpuExecutionStatus;
         return status.ToString();
+    }
+
+    internal static string FormatGpuExecution(FrameStabilitySnapshot frame)
+    {
+        if (frame.GpuExecutionStatus == InstrumentationStatus.Available &&
+            frame.GpuExecutionTimeMs is double ms &&
+            double.IsFinite(ms) &&
+            ms > 0.0)
+        {
+            return $"{ms:0.0} ms";
+        }
+
+        return frame.GpuExecutionStatus.ToString();
     }
 
     internal static string FormatSystemFreshness(StabilityDiagnosis diag)
