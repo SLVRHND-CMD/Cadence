@@ -119,7 +119,7 @@
                 Background="{StaticResource BgCardBrush}"
                 BorderBrush="{StaticResource BorderSubtleBrush}"
                 BorderThickness="1"
-                CornerRadius="2"
+                CornerRadius="6"
                 Padding="6"
                 Margin="0,0,0,12">
             <Grid>
@@ -145,10 +145,10 @@
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Border Grid.Column="1"
-                                        Background="#3B2A14"
-                                        BorderBrush="#92400E"
+                                        Background="{StaticResource WarningSurfaceBrush}"
+                                        BorderBrush="{StaticResource WarningBorderBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="2"
+                                        CornerRadius="4"
                                         Padding="6,2"
                                         VerticalAlignment="Center"
                                         Visibility="{Binding AntiCheatBadgeVisibility}"
@@ -156,7 +156,7 @@
                                     <TextBlock Text="⚠ Anti-cheat"
                                                FontSize="10.5"
                                                FontWeight="SemiBold"
-                                               Foreground="#FCD34D" />
+                                               Foreground="{StaticResource WarningBrush}" />
                                 </Border>
                             </Grid>
                         </DataTemplate>
@@ -217,7 +217,7 @@
 
         <TextBlock x:Name="ValidationErrorText"
                    Grid.Row="6"
-                   Foreground="#FCA5A5"
+                   Foreground="{StaticResource DangerBrush}"
                    FontSize="12"
                    TextWrapping="Wrap"
                    Visibility="Collapsed"
