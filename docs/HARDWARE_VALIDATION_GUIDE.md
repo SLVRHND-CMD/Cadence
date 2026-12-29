@@ -18,7 +18,7 @@ This runbook provides repeatable, copy-pasteable steps to validate Cadence's Pha
 ### Configure, Build & Run Automated Tests
 
 ```powershell
-# Native hook DLLs, 8 CTest targets, and optional D3D11 RRI sandbox
+# Native hook DLLs, 9 CTest targets, and optional D3D11 RRI sandbox
 cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DCADENCE_BUILD_RRI_SANDBOX=ON
 cmake --build build-win --config Release
 ctest --test-dir build-win -C Release --output-on-failure
