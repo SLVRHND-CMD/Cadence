@@ -18,7 +18,7 @@
     <Color x:Key="DangerColor">#B93838</Color>
     <Color x:Key="TextPrimaryColor">#242622</Color>
     <Color x:Key="TextSecondaryColor">#5B5F59</Color>
-    <Color x:Key="TextMutedColor">#6E726B</Color>
+    <Color x:Key="TextMutedColor">#656962</Color>
 
     <SolidColorBrush x:Key="BgWindowBrush" Color="{StaticResource BgWindowColor}" />
     <SolidColorBrush x:Key="BgSidebarBrush" Color="{StaticResource BgSidebarColor}" />

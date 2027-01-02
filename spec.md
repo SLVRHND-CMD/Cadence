@@ -74,6 +74,8 @@ Built on the clean dark-mode UX and crash-safe display orchestration of **[Conso
 - **Frame-Pacing Pipeline Audit & Test Expansion (PR #47 / PR C1):** Documented per-API timing sequences, metric definitions, and audit findings in `docs/research/FRAME_PACING_AUDIT.md`, and added the 9th deterministic C++20 CTest target `frame_pacer_audit_tests`.
 - **Quick Diagnostic Snapshot & Post-Session Retention (PR #48):** Added the `Ctrl + Shift + F9` global hotkey to silently export full Markdown diagnostic reports to `Reports\` beside `Cadence.exe` (falling back to `%LocalAppData%\Cadence\Reports\`), and preserved presentation diagnostics in post-session summaries/reports.
 - **Active-Development Posture, Release Gate & Build Identity (PR #49–#51):** Marked the repository as active development, reset dev version metadata to `0.0.0`, gated `.github/workflows/release.yml` behind `CADENCE_RELEASES_ENABLED=true`, embedded short source commit identity (`AppVersionInfo.BuildCommit` / `DiagnosticVersion`) in diagnostic reports and the app header subtitle, and synced `docs/COMPATIBILITY_MATRIX.md` for repeatable `0.0.0-dev` hardware runs.
+- **Control Center UI Refinement & 9-Target Doc Sync (PR #53):** Refined `MainWindow.xaml`, `AddGameDialog.xaml`, and `DarkTheme.xaml` to a calm warm-neutral light-first desktop palette while preserving every `x:Name`, resource key, event handler, and automation property, and updated CTest counts to 9 targets across `COMPATIBILITY_MATRIX.md` and `HARDWARE_VALIDATION_GUIDE.md`.
+- **DXGI `PresentArbiter` Interop Gating (PR #54):** Resolved Audit Finding 4.2 by adding read-only `PresentArbiter::CanProcessPresent` and gating DXGI pre-Present GPU-fence waits, timestamp close/poll, post-Present timestamp opening, and DXGI telemetry writes behind `PresentArbiter` ownership.
 
 > **Current Priority:** Physical 120 Hz AMD/VRR and multi-API (DX11/DX12/Vulkan/OpenGL) frame-pacing validation comes **before** new game integrations or UI features. Stability Guard tuning, Render Resource Inspector (RRI), and Adaptive Quality remain experimental / paused until core pacing is validated on real hardware.
 
@@ -141,7 +143,7 @@ Cadence/
 │   │   │   ├── UpdateService.cs         # GitHub release checker & SHA-256 verified updater
 │   │   │   ├── StartupService.cs        # Windows HKCU Run startup registration
 │   │   │   └── AppLogger.cs             # 7-day rotating diagnostic logger (%AppData%\ConsoleModePro\logs\)
-│   │   └── UI/                          # Dark-mode WPF MainWindow, AddGameDialog, TrayManager, DarkTheme
+│   │   └── UI/                          # Warm-neutral light-first WPF MainWindow, AddGameDialog, TrayManager, DarkTheme
 │   └── Cadence.Tests/                   # xUnit test suite (mocked hardware/injection interfaces)
 ├── tools/
 │   ├── RriSandboxD3D11/                 # Optional self-authored D3D11 RRI sandbox (-DCADENCE_BUILD_RRI_SANDBOX=ON, OFF by default)
