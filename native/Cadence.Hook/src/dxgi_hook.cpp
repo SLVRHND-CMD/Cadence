@@ -1314,8 +1314,9 @@ HRESULT ExecuteDxgiPresentPipeline(
         }
     }
 
-    const bool want_gpu_fence = hook_runtime::WantGpuFencePacing();
-    const bool is_fg_interpolated = hook_runtime::ShouldSkipPresentForFrameGen();
+    const bool dxgi_can_process = hook_runtime::CanProcessPresent(api, depth_before);
+    const bool want_gpu_fence = dxgi_can_process && hook_runtime::WantGpuFencePacing();
+    const bool is_fg_interpolated = dxgi_can_process && hook_runtime::ShouldSkipPresentForFrameGen();
 
     // 2. Lazily initialize tracking/GPU sync for late-attached swapchains.
     EnsureTrackedSwapChain(self, api, want_gpu_fence);
@@ -1341,30 +1342,33 @@ HRESULT ExecuteDxgiPresentPipeline(
 
     // 3. Bounded adaptive GPU completion wait before Pace() so VRR flips align with finished GPU work.
     uint64_t gpu_wait_us = 0;
-    if (want_gpu_fence && !is_fg_interpolated) {
+    if (dxgi_can_process && want_gpu_fence && !is_fg_interpolated) {
         const bool pipelined = hook_runtime::UsePipelinedGpuSync();
         gpu_wait_us = RunBoundedGpuCompletionWait(self, api, pipelined);
     }
 
-    // 3b. Opt-in non-blocking D3D11 GPU execution timestamp queries (strictly separate from GPU wait).
-    const bool want_gpu_timestamps = hook_runtime::WantGpuTimestamps();
-    if (!want_gpu_timestamps) {
-        const ipc::GpuExecStatusCode off_status =
-            (api == ipc::GraphicsApi::DirectX11 || api == ipc::GraphicsApi::DirectX12)
-                ? ipc::GpuExecStatusCode::NotInstrumented
-                : ipc::GpuExecStatusCode::Unsupported;
-        hook_runtime::RecordGpuExecutionSample(0u, off_status);
-    } else if (api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
-        CloseAndPollDx11TimestampBeforePresent(self, *track);
-    } else if (api == ipc::GraphicsApi::DirectX12 && track && !is_fg_interpolated) {
-        CloseAndPollDx12TimestampBeforePresent(self, *track);
+    // 3b. Opt-in non-blocking D3D11/D3D12 GPU execution timestamp queries (strictly separate from GPU wait).
+    const bool want_gpu_timestamps = dxgi_can_process && hook_runtime::WantGpuTimestamps();
+    if (dxgi_can_process) {
+        if (!want_gpu_timestamps) {
+            const ipc::GpuExecStatusCode off_status =
+                (api == ipc::GraphicsApi::DirectX11 || api == ipc::GraphicsApi::DirectX12)
+                    ? ipc::GpuExecStatusCode::NotInstrumented
+                    : ipc::GpuExecStatusCode::Unsupported;
+            hook_runtime::RecordGpuExecutionSample(0u, off_status);
+        } else if (api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
+            CloseAndPollDx11TimestampBeforePresent(self, *track);
+        } else if (api == ipc::GraphicsApi::DirectX12 && track && !is_fg_interpolated) {
+            CloseAndPollDx12TimestampBeforePresent(self, *track);
+        }
     }
 
     // 4. Pace at the Present() boundary and render overlay.
-    DxgiOverlayContext cb_ctx{ self, api };
-    {
+    bool dxgi_processed = false;
+    if (dxgi_can_process) {
+        DxgiOverlayContext cb_ctx{ self, api };
         d3d11_rri::ScopedInternalGuard rri_overlay_guard;
-        hook_runtime::ProcessPresentBoundary(
+        dxgi_processed = hook_runtime::ProcessPresentBoundary(
             api,
             depth_before,
             &DxgiOverlayCallback,
@@ -1445,7 +1449,9 @@ HRESULT ExecuteDxgiPresentPipeline(
 
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         if (want_gpu_timestamps) {
-            hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::DeviceRemoved);
+            if (dxgi_processed) {
+                hook_runtime::RecordGpuExecutionSample(0u, ipc::GpuExecStatusCode::DeviceRemoved);
+            }
             if (track) {
                 ReleaseDx11TimestampQueries(*track);
                 ReleaseDx12TimestampResources(*track);
@@ -1454,45 +1460,47 @@ HRESULT ExecuteDxgiPresentPipeline(
         if (hook_runtime::IsResourceInspectorEnabled()) {
             d3d11_rri::OnDeviceLost(g_rri_frame_counter.load(std::memory_order_relaxed));
         }
-    } else if (want_gpu_timestamps && api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
+    } else if (dxgi_processed && want_gpu_timestamps && api == ipc::GraphicsApi::DirectX11 && track && !is_fg_interpolated) {
         OpenDx11TimestampAfterPresent(self, *track);
-    } else if (want_gpu_timestamps && api == ipc::GraphicsApi::DirectX12 && track && !is_fg_interpolated) {
+    } else if (dxgi_processed && want_gpu_timestamps && api == ipc::GraphicsApi::DirectX12 && track && !is_fg_interpolated) {
         OpenDx12TimestampAfterPresent(self, *track);
     }
 
-    // 7. Record active SyncInterval and read-only presentation diagnostics.
-    hook_runtime::SetActiveSyncInterval(effective_sync_interval);
-    {
-        uint32_t diag_flags = ipc::PresentDiagHasSample;
-        if (swapchain_intercepted) {
-            diag_flags |= ipc::PresentDiagSwapChainIntercepted;
+    if (dxgi_processed) {
+        // 7. Record active SyncInterval and read-only presentation diagnostics.
+        hook_runtime::SetActiveSyncInterval(effective_sync_interval);
+        {
+            uint32_t diag_flags = ipc::PresentDiagHasSample;
+            if (swapchain_intercepted) {
+                diag_flags |= ipc::PresentDiagSwapChainIntercepted;
+            }
+            if (has_allow_tearing) {
+                diag_flags |= ipc::PresentDiagSwapChainAllowTearing;
+            }
+            if ((final_flags & policy::kDxgiPresentAllowTearing) != 0u) {
+                diag_flags |= ipc::PresentDiagPresentAllowTearing;
+            }
+            if (is_fullscreen) {
+                diag_flags |= ipc::PresentDiagExclusiveFullscreen;
+            }
+            if (owned_waitable != nullptr) {
+                diag_flags |= ipc::PresentDiagWaitableSwapChainActive;
+            }
+            if (flip_upgraded) {
+                diag_flags |= ipc::PresentDiagFlipUpgraded;
+            }
+            hook_runtime::SetPresentDiagnostics(diag_flags, sync_interval);
         }
-        if (has_allow_tearing) {
-            diag_flags |= ipc::PresentDiagSwapChainAllowTearing;
-        }
-        if ((final_flags & policy::kDxgiPresentAllowTearing) != 0u) {
-            diag_flags |= ipc::PresentDiagPresentAllowTearing;
-        }
-        if (is_fullscreen) {
-            diag_flags |= ipc::PresentDiagExclusiveFullscreen;
-        }
-        if (owned_waitable != nullptr) {
-            diag_flags |= ipc::PresentDiagWaitableSwapChainActive;
-        }
-        if (flip_upgraded) {
-            diag_flags |= ipc::PresentDiagFlipUpgraded;
-        }
-        hook_runtime::SetPresentDiagnostics(diag_flags, sync_interval);
-    }
 
-    // 8. Sample real hardware scanout statistics (fallback to post-Present QPC timestamp).
-    if (!is_fg_interpolated && self != nullptr) {
-        DXGI_FRAME_STATISTICS stats{};
-        const HRESULT stats_hr = self->GetFrameStatistics(&stats);
-        if (SUCCEEDED(stats_hr) && stats.SyncQPCTime.QuadPart > 0) {
-            hook_runtime::RecordScanoutSample(QpcToNs(stats.SyncQPCTime.QuadPart), stats.PresentRefreshCount, true);
-        } else {
-            hook_runtime::RecordScanoutSample(QueryNowQpcNs(), 0u, false);
+        // 8. Sample real hardware scanout statistics (fallback to post-Present QPC timestamp).
+        if (!is_fg_interpolated && self != nullptr) {
+            DXGI_FRAME_STATISTICS stats{};
+            const HRESULT stats_hr = self->GetFrameStatistics(&stats);
+            if (SUCCEEDED(stats_hr) && stats.SyncQPCTime.QuadPart > 0) {
+                hook_runtime::RecordScanoutSample(QpcToNs(stats.SyncQPCTime.QuadPart), stats.PresentRefreshCount, true);
+            } else {
+                hook_runtime::RecordScanoutSample(QueryNowQpcNs(), 0u, false);
+            }
         }
     }
 

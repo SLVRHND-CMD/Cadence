@@ -102,6 +102,60 @@ void TestZeroWindowAndNonMonotonicTimestampAndReset() {
     }
 }
 
+void TestCanProcessPresentIsReadOnlyAndMatchesOwnership() {
+    using cadence::arbiter::PresentArbiter;
+    using cadence::ipc::GraphicsApi;
+
+    // Initial state: returns true for all APIs without mutating ActiveApi().
+    {
+        PresentArbiter arbiter(2000);
+        Expect(arbiter.CanProcessPresent(GraphicsApi::DirectX11, 100, 0), "CanProcess DX11 initially true");
+        Expect(arbiter.CanProcessPresent(GraphicsApi::DirectX12, 100, 0), "CanProcess DX12 initially true");
+        Expect(arbiter.CanProcessPresent(GraphicsApi::Vulkan, 100, 0), "CanProcess Vulkan initially true");
+        Expect(arbiter.CanProcessPresent(GraphicsApi::OpenGL, 100, 0), "CanProcess OpenGL initially true");
+        Expect(arbiter.ActiveApi() == GraphicsApi::Unknown, "CanProcessPresent leaves ActiveApi Unknown");
+
+        // Nested depth > 0 returns false for all APIs.
+        Expect(!arbiter.CanProcessPresent(GraphicsApi::DirectX11, 100, 1), "CanProcess nested DX11 false");
+        Expect(!arbiter.CanProcessPresent(GraphicsApi::DirectX12, 100, 1), "CanProcess nested DX12 false");
+        Expect(!arbiter.CanProcessPresent(GraphicsApi::Vulkan, 100, 1), "CanProcess nested Vulkan false");
+        Expect(!arbiter.CanProcessPresent(GraphicsApi::OpenGL, 100, 2), "CanProcess nested OpenGL false");
+        Expect(arbiter.ActiveApi() == GraphicsApi::Unknown, "Nested CanProcessPresent leaves ActiveApi Unknown");
+    }
+
+    // Interop window: non-mutating check must not refresh last_non_dxgi_ms_ or change ActiveApi().
+    {
+        PresentArbiter arbiter(2000);
+        Expect(arbiter.ShouldProcessPresent(GraphicsApi::Vulkan, 5000, 0), "Vulkan claims ownership at t=5000");
+        Expect(!arbiter.CanProcessPresent(GraphicsApi::DirectX11, 5000, 0), "CanProcess DX11 false at window start");
+        Expect(!arbiter.CanProcessPresent(GraphicsApi::DirectX12, 6999, 0), "CanProcess DX12 false at window - 1");
+
+        // Querying OpenGL/Vulkan via CanProcessPresent must NOT extend window past 7000 or change ActiveApi.
+        Expect(arbiter.CanProcessPresent(GraphicsApi::OpenGL, 6500, 0), "CanProcess OpenGL true during Vulkan window");
+        Expect(arbiter.CanProcessPresent(GraphicsApi::Vulkan, 6900, 0), "CanProcess Vulkan true during Vulkan window");
+        Expect(arbiter.ActiveApi() == GraphicsApi::Vulkan, "CanProcessPresent does not switch ActiveApi from Vulkan");
+
+        // Exact expiry at 7000 (not extended to 8500 or 8900).
+        Expect(arbiter.CanProcessPresent(GraphicsApi::DirectX11, 7000, 0), "CanProcess DX11 true at exact window expiry");
+        Expect(arbiter.ActiveApi() == GraphicsApi::Vulkan, "CanProcessPresent expiry check does not commit ActiveApi");
+        Expect(arbiter.ShouldProcessPresent(GraphicsApi::DirectX11, 7000, 0), "ShouldProcess DX11 commits at expiry");
+        Expect(arbiter.ActiveApi() == GraphicsApi::DirectX11, "ActiveApi transitions to DX11 after ShouldProcessPresent");
+    }
+
+    // Zero window and non-monotonic timestamp match ShouldProcessPresent.
+    {
+        PresentArbiter zero_arbiter(0);
+        Expect(zero_arbiter.ShouldProcessPresent(GraphicsApi::Vulkan, 1000, 0), "Vulkan allowed with 0ms window");
+        Expect(zero_arbiter.CanProcessPresent(GraphicsApi::DirectX11, 1000, 0), "CanProcess DX11 true with 0ms window");
+        Expect(zero_arbiter.ActiveApi() == GraphicsApi::Vulkan, "CanProcessPresent leaves ActiveApi Vulkan (0ms window)");
+
+        PresentArbiter arbiter(2000);
+        Expect(arbiter.ShouldProcessPresent(GraphicsApi::OpenGL, 5000, 0), "OpenGL allowed at t=5000");
+        Expect(arbiter.CanProcessPresent(GraphicsApi::DirectX12, 4000, 0), "CanProcess DX12 true on earlier timestamp");
+        Expect(arbiter.ActiveApi() == GraphicsApi::OpenGL, "CanProcessPresent leaves ActiveApi OpenGL on earlier timestamp");
+    }
+}
+
 void TestConcurrentSafety() {
     using cadence::arbiter::PresentArbiter;
     using cadence::ipc::GraphicsApi;
@@ -114,7 +168,9 @@ void TestConcurrentSafety() {
         while (!start.load(std::memory_order_acquire)) {
         }
         for (uint64_t i = 0; i < 2000; ++i) {
-            if (arbiter.ShouldProcessPresent(api, base_ms + i, (i % 5 == 0) ? 1 : 0)) {
+            const int depth = (i % 5 == 0) ? 1 : 0;
+            (void)arbiter.CanProcessPresent(api, base_ms + i, depth);
+            if (arbiter.ShouldProcessPresent(api, base_ms + i, depth)) {
                 processed.fetch_add(1, std::memory_order_relaxed);
             }
             (void)arbiter.ActiveApi();
@@ -145,6 +201,7 @@ int main() {
     TestNestedDepthDoesNotMutateState();
     TestInteropWindowBoundariesAndRefresh();
     TestZeroWindowAndNonMonotonicTimestampAndReset();
+    TestCanProcessPresentIsReadOnlyAndMatchesOwnership();
     TestConcurrentSafety();
 
     if (g_failures == 0) {

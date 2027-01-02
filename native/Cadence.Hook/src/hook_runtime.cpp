@@ -356,6 +356,14 @@ void MarkFrameWorkStart() {
     g_pacer.MarkFrameWorkStart();
 }
 
+bool CanProcessPresent(ipc::GraphicsApi api, int depth_before) {
+    if (!g_initialized.load(std::memory_order_acquire)) {
+        return false;
+    }
+
+    return g_arbiter.CanProcessPresent(api, GetTickCount64(), depth_before);
+}
+
 bool ProcessPresentBoundary(
     ipc::GraphicsApi api,
     int depth_before,

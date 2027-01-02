@@ -118,11 +118,12 @@ Inspected `src/Cadence/Services/StabilityDiagnosticReportBuilder.cs` (lines 107�
 - **Fix applied:** Clear `scanout_window_ns_`, `scanout_index_`, and `scanout_count_` on initial anchor or source switch. `scanout_judder_count_` remains a monotonic session counter.
 - **Verification:** Covered deterministically by `TestTelemetrySemanticsAndScanoutSourceSwitch` in `native/tests/frame_pacer_audit_tests.cpp`.
 
-### 4.2 Low — DXGI GPU-fence wait and timestamp poll run before `PresentArbiter`
+### 4.2 Low — DXGI GPU-fence wait and timestamp poll run before `PresentArbiter` *(Fixed in `fix/dxgi-present-arbiter-gating`)*
 
-- **Location:** `native/Cadence.Hook/src/dxgi_hook.cpp:1343-1374`
-- **Finding:** `RunBoundedGpuCompletionWait` and `CloseAndPollDx11/12TimestampBeforePresent` execute before `ProcessPresentBoundary` checks `PresentArbiter::ShouldProcessPresent`. In DXGI interop sessions where Vulkan or OpenGL owns pacing, a secondary DXGI swapchain could still trigger a bounded GPU wait or timestamp readback/submit if those opt-in flags are enabled.
-- **Action in PR C1:** Documented only (not modified).
+- **Location:** `native/Cadence.Hook/src/dxgi_hook.cpp`, `native/Cadence.Hook/src/hook_runtime.cpp`, `native/Cadence.Hook/src/present_arbiter.cpp`
+- **Finding:** Previously, `RunBoundedGpuCompletionWait` and `CloseAndPollDx11/12TimestampBeforePresent` executed before `ProcessPresentBoundary` checked `PresentArbiter::ShouldProcessPresent`. In DXGI interop sessions where Vulkan or OpenGL owns pacing, a secondary DXGI swapchain could still trigger a bounded GPU wait or timestamp readback/submit if those opt-in flags were enabled.
+- **Fix applied:** Added read-only `PresentArbiter::CanProcessPresent` (and `hook_runtime::CanProcessPresent`) and gated DXGI swapchain GPU-sync setup (`want_gpu_fence`), `ShouldSkipPresentForFrameGen`, `RunBoundedGpuCompletionWait`, timestamp close/poll, and `ProcessPresentBoundary` behind `dxgi_can_process`. Also gated post-Present `OpenDx11/12TimestampAfterPresent`, `SetActiveSyncInterval`, `SetPresentDiagnostics`, `RecordScanoutSample`, and `DeviceRemoved` sample recording behind `dxgi_processed` (returned by `ProcessPresentBoundary`). Original `Present()`, DX11 flip-upgrade OM RTV save/restore, SyncInterval/tearing policy, and post-Present waitable object wait remain unchanged.
+- **Verification:** Read-only `CanProcessPresent` semantics and concurrency safety covered deterministically by `TestCanProcessPresentIsReadOnlyAndMatchesOwnership` and `TestConcurrentSafety` in `native/tests/present_arbiter_tests.cpp`.
 
 ### 4.3 Low — Overlay rendering runs between `FramePacer::Pace()` and original `Present()`
 
@@ -169,5 +170,5 @@ Added `native/tests/frame_pacer_audit_tests.cpp` (registered as CTest target `fr
 
 Run the controlled physical 120 Hz AMD/VRR validation matrix from the Phase C handoff (§5) on this PR C1 baseline first—keeping scene, settings, display mode, controller, and Anti-Lag state recorded and changing only one variable per run.
 
-- If physical validation reveals no pacing defect in the core loop, the single narrowest engineering follow-up justified by this audit is **gating DXGI pre-Present GPU-fence waits and timestamp close/poll behind `PresentArbiter` ownership** (finding §4.2) so DXGI interop swapchains never perform unnecessary waits/queries while Vulkan or OpenGL owns pacing.
+- The narrow engineering follow-up identified by finding §4.2 (**gating DXGI pre-Present GPU-fence waits, timestamp close/poll, post-Present timestamp open, and DXGI telemetry writes behind `PresentArbiter` ownership**) is now implemented on `fix/dxgi-present-arbiter-gating`; runtime interop validation on physical Windows hardware remains pending.
 - Do not tune `kSpinMarginNs`, GPU-fence hysteresis, SyncInterval policy, or waitable-object behavior until controlled hardware measurements prove a specific defect.

@@ -62,6 +62,8 @@ void SetActiveSyncInterval(uint32_t interval);
 void SetPresentDiagnostics(uint32_t diag_flags, uint32_t raw_sync_interval);
 void MarkFrameWorkStart();
 
+bool CanProcessPresent(ipc::GraphicsApi api, int depth_before);
+
 bool ProcessPresentBoundary(
     ipc::GraphicsApi api,
     int depth_before,
