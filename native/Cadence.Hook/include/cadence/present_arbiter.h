@@ -15,6 +15,7 @@ public:
 
     explicit PresentArbiter(uint64_t interop_suppress_window_ms = kDefaultInteropSuppressWindowMs);
 
+    bool CanProcessPresent(ipc::GraphicsApi api, uint64_t now_ms, int nested_depth) const;
     bool ShouldProcessPresent(ipc::GraphicsApi api, uint64_t now_ms, int nested_depth);
     ipc::GraphicsApi ActiveApi() const;
     void Reset();
