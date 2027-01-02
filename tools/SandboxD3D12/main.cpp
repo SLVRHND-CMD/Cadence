@@ -354,7 +354,7 @@ int main(int argc, char** argv) {
         wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = SandboxWndProc;
         wc.hInstance = res.hinstance;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
         wc.lpszClassName = kWindowClassName;
 
         if (RegisterClassExW(&wc) == 0) {

@@ -140,7 +140,7 @@ bool LoadDeviceProc(PFN_vkGetDeviceProcAddr getter, VkDevice device, const char*
     return true;
 }
 
-LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM /*wparam*/, LPARAM lparam) {
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     auto* state = reinterpret_cast<WindowState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
         case WM_NCCREATE: {
@@ -844,7 +844,7 @@ int main(int argc, char** argv) {
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = app.hinstance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)); // IDC_ARROW
     wc.lpszClassName = kWindowClassName;
     if (RegisterClassExW(&wc) == 0) {
         const char* note = "RegisterClassExW failed";
