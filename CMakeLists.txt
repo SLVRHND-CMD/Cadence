@@ -178,13 +178,57 @@ if(WIN32)
 endif()
 
 option(CADENCE_BUILD_RRI_SANDBOX "Build controlled D3D11 RRI sandbox test app" OFF)
-if(WIN32 AND CADENCE_BUILD_RRI_SANDBOX)
+option(CADENCE_BUILD_VALIDATION_SANDBOXES "Build multi-API hardware validation sandboxes (DX11/DX12/OpenGL/Vulkan)" OFF)
+if(WIN32 AND (CADENCE_BUILD_RRI_SANDBOX OR CADENCE_BUILD_VALIDATION_SANDBOXES))
     add_executable(RriSandboxD3D11
         tools/RriSandboxD3D11/main.cpp
+    )
+    target_include_directories(RriSandboxD3D11 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/common
     )
     target_link_libraries(RriSandboxD3D11 PRIVATE d3d11 dxgi user32)
     if(MSVC)
         target_compile_options(RriSandboxD3D11 PRIVATE /W4 /sdl /guard:cf)
+    endif()
+endif()
+
+if(WIN32 AND CADENCE_BUILD_VALIDATION_SANDBOXES)
+    add_executable(SandboxD3D12
+        tools/SandboxD3D12/main.cpp
+    )
+    target_include_directories(SandboxD3D12 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/common
+    )
+    target_link_libraries(SandboxD3D12 PRIVATE d3d12 dxgi user32)
+    if(MSVC)
+        target_compile_options(SandboxD3D12 PRIVATE /W4 /sdl /guard:cf)
+    endif()
+
+    add_executable(SandboxOpenGL
+        tools/SandboxOpenGL/main.cpp
+    )
+    target_include_directories(SandboxOpenGL PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/common
+    )
+    target_link_libraries(SandboxOpenGL PRIVATE opengl32 gdi32 user32)
+    if(MSVC)
+        target_compile_options(SandboxOpenGL PRIVATE /W4 /sdl /guard:cf)
+    endif()
+
+    add_executable(SandboxVulkan
+        tools/SandboxVulkan/main.cpp
+    )
+    target_include_directories(SandboxVulkan PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/common
+        ${vulkan_headers_SOURCE_DIR}/include
+    )
+    target_compile_definitions(SandboxVulkan PRIVATE
+        VK_NO_PROTOTYPES
+        VK_USE_PLATFORM_WIN32_KHR
+    )
+    target_link_libraries(SandboxVulkan PRIVATE user32)
+    if(MSVC)
+        target_compile_options(SandboxVulkan PRIVATE /W4 /sdl /guard:cf)
     endif()
 endif()
 

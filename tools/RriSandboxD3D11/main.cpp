@@ -10,16 +10,17 @@
 #include <d3d11.h>
 #include <d3d11sdklayers.h>
 #include <dxgi1_2.h>
+#include <dxgi1_5.h>
 #include <windows.h>
 #include <wrl/client.h>
 
-#include <algorithm>
+#include "sandbox_common.h"
+
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -36,12 +37,6 @@ struct SandboxWindowState {
     UINT pending_width = kInitialWidth;
     UINT pending_height = kInitialHeight;
     bool export_requested = false;
-};
-
-struct SandboxOptions {
-    uint64_t max_frames = 0u;
-    bool enable_debug = false;
-    std::string export_rri_path;
 };
 
 struct SandboxResources {
@@ -309,26 +304,29 @@ LRESULT CALLBACK SandboxWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-SandboxOptions ParseOptions(int argc, char** argv) {
-    SandboxOptions opts;
-    for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
-            const long long val = std::atoll(argv[++i]);
-            opts.max_frames = val > 0 ? static_cast<uint64_t>(val) : 0u;
-        } else if (std::strcmp(argv[i], "--debug") == 0) {
-            opts.enable_debug = true;
-        } else if (std::strcmp(argv[i], "--export-rri") == 0 && i + 1 < argc) {
-            opts.export_rri_path = argv[++i];
-        }
-    }
-    return opts;
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
-    const SandboxOptions opts = ParseOptions(argc, argv);
+    const cadence::sandbox::SandboxCommonOptions opts = cadence::sandbox::ParseCommonOptions(argc, argv);
     const std::string export_path = opts.export_rri_path.empty() ? "rri-inventory.json" : opts.export_rri_path;
+    const UINT sync_interval = opts.sync_interval_specified ? static_cast<UINT>(opts.sync_interval) : 1u;
+
+    cadence::sandbox::HookLoadResult hook_result{};
+    cadence::sandbox::FrameStatsSummary stats{};
+    bool did_resize = false;
+    int exit_code = 0;
+    const char* note = "";
+
+    const auto write_metrics = [&]() {
+        cadence::sandbox::WriteMetricsJson(
+            opts.metrics_json_path,
+            "DirectX11",
+            stats,
+            did_resize,
+            hook_result,
+            exit_code,
+            note);
+    };
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -352,7 +350,14 @@ int main(int argc, char** argv) {
         wc.hInstance,
         &win_state);
     if (!hwnd) {
-        return 1;
+        exit_code = 1;
+        note = "CreateWindowExW failed";
+        write_metrics();
+        return exit_code;
+    }
+
+    if (!opts.load_hook_path.empty()) {
+        hook_result = cadence::sandbox::LoadCadenceHookAndWait(opts.load_hook_path);
     }
 
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -387,13 +392,19 @@ int main(int argc, char** argv) {
     }
     if (FAILED(create_hr)) {
         DestroyWindow(hwnd);
-        return 2;
+        exit_code = 2;
+        note = "D3D11CreateDevice failed";
+        write_metrics();
+        return exit_code;
     }
 
     ComPtr<ID3D11DeviceContext> deferred;
     if (FAILED(device->CreateDeferredContext(0, &deferred))) {
         DestroyWindow(hwnd);
-        return 3;
+        exit_code = 3;
+        note = "CreateDeferredContext failed";
+        write_metrics();
+        return exit_code;
     }
 
     ComPtr<IDXGIDevice> dxgi_device;
@@ -403,8 +414,31 @@ int main(int argc, char** argv) {
         FAILED(dxgi_device->GetAdapter(&adapter)) ||
         FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) {
         DestroyWindow(hwnd);
-        return 4;
+        exit_code = 4;
+        note = "Failed to acquire IDXGIFactory2";
+        write_metrics();
+        return exit_code;
     }
+
+    bool tearing_supported = false;
+    if (sync_interval == 0u) {
+        ComPtr<IDXGIFactory5> factory5;
+        if (SUCCEEDED(factory.As(&factory5))) {
+            BOOL allow_tearing = FALSE;
+            if (SUCCEEDED(factory5->CheckFeatureSupport(
+                    DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                    &allow_tearing,
+                    sizeof(allow_tearing)))) {
+                tearing_supported = (allow_tearing == TRUE);
+            }
+        }
+    }
+    const UINT swapchain_flags = (sync_interval == 0u && tearing_supported)
+        ? static_cast<UINT>(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
+        : 0u;
+    const UINT present_flags = (sync_interval == 0u && tearing_supported)
+        ? static_cast<UINT>(DXGI_PRESENT_ALLOW_TEARING)
+        : 0u;
 
     DXGI_SWAP_CHAIN_DESC1 sc_desc{};
     sc_desc.Width = kInitialWidth;
@@ -414,17 +448,24 @@ int main(int argc, char** argv) {
     sc_desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sc_desc.BufferCount = 2;
     sc_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    sc_desc.Flags = swapchain_flags;
 
     ComPtr<IDXGISwapChain1> swapchain;
     if (FAILED(factory->CreateSwapChainForHwnd(device.Get(), hwnd, &sc_desc, nullptr, nullptr, &swapchain))) {
         DestroyWindow(hwnd);
-        return 5;
+        exit_code = 5;
+        note = "CreateSwapChainForHwnd failed";
+        write_metrics();
+        return exit_code;
     }
 
     SandboxResources res;
     if (!CreateSandboxResources(device.Get(), swapchain.Get(), kInitialWidth, kInitialHeight, res)) {
         DestroyWindow(hwnd);
-        return 6;
+        exit_code = 6;
+        note = "CreateSandboxResources failed";
+        write_metrics();
+        return exit_code;
     }
 
     win_state.resize_pending = false;
@@ -442,7 +483,13 @@ int main(int argc, char** argv) {
 
     uint64_t frame = 0;
     bool running = true;
+    bool resize_triggered = false;
     while (running) {
+        if (opts.resize_at_frame > 0u && frame == opts.resize_at_frame && !resize_triggered) {
+            resize_triggered = true;
+            cadence::sandbox::TriggerWindowResize(hwnd, 960, 540);
+        }
+
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
@@ -462,8 +509,14 @@ int main(int argc, char** argv) {
             immediate->OMSetRenderTargets(0, nullptr, nullptr);
             immediate->ClearState();
             res.Release();
-            if (SUCCEEDED(swapchain->ResizeBuffers(0, new_w, new_h, DXGI_FORMAT_UNKNOWN, 0))) {
-                CreateSandboxResources(device.Get(), swapchain.Get(), new_w, new_h, res);
+            if (SUCCEEDED(swapchain->ResizeBuffers(0, new_w, new_h, DXGI_FORMAT_UNKNOWN, swapchain_flags))) {
+                if (CreateSandboxResources(device.Get(), swapchain.Get(), new_w, new_h, res)) {
+                    did_resize = true;
+                } else {
+                    exit_code = 7;
+                    note = "CreateSandboxResources failed after ResizeBuffers";
+                    break;
+                }
             }
         }
 
@@ -473,7 +526,7 @@ int main(int argc, char** argv) {
         }
 
         RecordSandboxFrame(immediate.Get(), deferred.Get(), res, frame);
-        swapchain->Present(1, 0);
+        swapchain->Present(sync_interval, present_flags);
 
         LARGE_INTEGER now_tick{};
         QueryPerformanceCounter(&now_tick);
@@ -492,21 +545,17 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!opts.export_rri_path.empty()) {
-        ExportRriInventoryToFile(export_path);
+    if (exit_code == 0 && !opts.export_rri_path.empty()) {
+        if (!ExportRriInventoryToFile(export_path)) {
+            note = "RRI export skipped or empty";
+        }
     }
 
-    double median_ms = 0.0;
-    if (!frame_times_ms.empty()) {
-        std::sort(frame_times_ms.begin(), frame_times_ms.end());
-        const size_t mid = frame_times_ms.size() / 2u;
-        median_ms = (frame_times_ms.size() % 2u == 0u)
-            ? (frame_times_ms[mid - 1u] + frame_times_ms[mid]) * 0.5
-            : frame_times_ms[mid];
-    }
-    std::fprintf(stdout, "frames=%llu median_frame_ms=%.3f\n",
-        static_cast<unsigned long long>(frame),
-        median_ms);
+    stats = cadence::sandbox::ComputeFrameStats(std::move(frame_times_ms), frame);
+    std::fprintf(stdout, "frames=%llu median_frame_ms=%.3f p99_frame_ms=%.3f\n",
+        static_cast<unsigned long long>(stats.frames),
+        stats.median_ms,
+        stats.p99_ms);
 
     res.Release();
     swapchain.Reset();
@@ -520,7 +569,8 @@ int main(int argc, char** argv) {
     }
     device.Reset();
     DestroyWindow(hwnd);
-    return 0;
+    write_metrics();
+    return exit_code;
 }
 
 #else

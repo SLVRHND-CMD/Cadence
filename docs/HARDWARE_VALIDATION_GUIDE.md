@@ -2,7 +2,23 @@
 
 This runbook provides repeatable, copy-pasteable steps to validate Cadence's Phase B subsystems on physical Windows x64 hardware and record results in [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md).
 
-> **Safety Rule:** Only run these steps against self-authored test apps (`RriSandboxD3D11.exe`) or games you intend to test. Never inject into protected system executables or modify live monitor refresh rates outside an explicit test session.
+> **Safety Rule:** Only run these steps against self-authored test apps (`RriSandboxD3D11.exe`, `SandboxD3D12.exe`, `SandboxOpenGL.exe`, `SandboxVulkan.exe`) or games you intend to test. Never inject into protected system executables or modify live monitor refresh rates outside an explicit test session.
+
+---
+
+## Quick Automated Multi-API Validation (`Cadence-Validation-Kit-win-x64`)
+
+Every green `windows-build-and-test` GitHub Actions run uploads a ready-to-run **`Cadence-Validation-Kit-win-x64`** artifact containing `Cadence.exe`, both native DLLs, all four self-authored API sandboxes (DX11, DX12, OpenGL, Vulkan), and `Run-HardwareValidation.ps1` (no Visual Studio or .NET SDK required on your test PC).
+
+1. **Download & extract** the `Cadence-Validation-Kit-win-x64` artifact zip from a green GitHub Actions run.
+2. **Run one command** in PowerShell inside the extracted folder:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\Run-HardwareValidation.ps1
+   ```
+   Optional flags: `-Frames 240`, `-SkipUiScreenshots`, `-SkipSandboxes`, `-EnableDebugLayer`, `-Apis DX11,DX12,OpenGL,Vulkan`, `-Targets 60,40,30`.
+3. **Collect results:** The script captures Control Center screenshots (`880×640`, `980×780`, `1280×860`), runs each sandbox with `Cadence.Hook.x64.dll` attached across target FPS values (plus DX11 RRI export and OpenGL/Vulkan `Unsupported` GPU timestamp honesty checks), writes `VALIDATION_REPORT.md` + `summary.json`, and creates `validation-results-<timestamp>.zip` for review and logging into [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md).
+
+*(Note: `Run-HardwareValidation.ps1` never changes your monitor refresh rate and skips UI screenshot capture if `Cadence.exe` is already running.)*
 
 ---
 
