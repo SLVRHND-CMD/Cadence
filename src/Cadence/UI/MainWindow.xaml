@@ -34,7 +34,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Blended Retro Dark Slate-Teal Title Bar -->
+            <!-- Flat Warm-Neutral Title Bar -->
             <Border Grid.Row="0"
                     Background="{StaticResource TitleBarBrush}"
                     BorderBrush="{StaticResource BorderSubtleBrush}"
@@ -53,11 +53,10 @@
                                    VerticalAlignment="Center" />
                         <TextBlock x:Name="TitleVersionText"
                                    Text=""
-                                   FontSize="11"
-                                   FontFamily="Consolas"
+                                   FontSize="11.5"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"
-                                   Margin="8,1,0,0" />
+                                   Margin="8,0,0,0" />
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Stretch">
@@ -103,8 +102,8 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <!-- Brand Header with Win2000-style crisp cyan underline -->
-                        <StackPanel Grid.Row="0" Margin="2,2,2,12">
+                        <!-- Brand Header -->
+                        <StackPanel Grid.Row="0" Margin="2,4,2,14">
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
                                 <TextBlock Text="Cadence"
                                            FontSize="20"
@@ -115,9 +114,6 @@
                                        Text="Console Frame Pacing"
                                        FontSize="11.5"
                                        Foreground="{StaticResource TextSecondaryBrush}" />
-                            <Rectangle Height="2"
-                                       Fill="{StaticResource AccentBrush}"
-                                       Margin="0,8,0,0" />
                         </StackPanel>
 
                         <!-- Add / Remove Profile Actions -->
@@ -166,10 +162,10 @@
                                                        TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <Border Grid.Column="1"
-                                                Background="#2C3540"
+                                                Background="{StaticResource BadgeSurfaceBrush}"
                                                 BorderBrush="{StaticResource BorderSubtleBrush}"
                                                 BorderThickness="1"
-                                                CornerRadius="2"
+                                                CornerRadius="4"
                                                 Padding="6,2"
                                                 VerticalAlignment="Center">
                                             <TextBlock Text="{Binding ModeLabel}"
@@ -185,11 +181,11 @@
                         <!-- Auto-Update Banner (shown when a newer GitHub release is available) -->
                         <Border x:Name="UpdateBannerBorder"
                                 Grid.Row="3"
-                                Background="#1B303A"
-                                BorderBrush="{StaticResource AccentBrush}"
+                                Background="{StaticResource AccentSubtleBrush}"
+                                BorderBrush="{StaticResource AccentBorderSubtleBrush}"
                                 BorderThickness="1"
-                                CornerRadius="2"
-                                Padding="10"
+                                CornerRadius="6"
+                                Padding="11"
                                 Margin="0,10,0,0"
                                 Visibility="Collapsed">
                             <StackPanel>
@@ -230,8 +226,8 @@
                                 Background="{StaticResource BgCardBrush}"
                                 BorderBrush="{StaticResource BorderSubtleBrush}"
                                 BorderThickness="1"
-                                CornerRadius="2"
-                                Padding="11"
+                                CornerRadius="6"
+                                Padding="12"
                                 Margin="0,10,0,0">
                             <StackPanel>
                                 <TextBlock x:Name="MonitorSummaryText"
@@ -276,7 +272,7 @@
                 </Border>
 
                 <!-- Right Settings Area -->
-                <Grid Grid.Column="1" Margin="20,16,20,16">
+                <Grid Grid.Column="1" Margin="24,18,24,18">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
@@ -287,8 +283,8 @@
                     Background="{StaticResource BgCardBrush}"
                     BorderBrush="{StaticResource BorderSubtleBrush}"
                     BorderThickness="1"
-                    CornerRadius="2"
-                    Padding="16,12"
+                    CornerRadius="6"
+                    Padding="18,14"
                     Margin="0,0,0,14">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -300,7 +296,7 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="SessionHeadlineText"
                                        Text="Ready"
-                                       FontSize="14"
+                                       FontSize="15"
                                        FontWeight="Bold"
                                        Foreground="{StaticResource TextPrimaryBrush}"
                                        VerticalAlignment="Center" />
@@ -558,7 +554,7 @@
                                 <Border Background="{StaticResource BgInputBrush}"
                                         BorderBrush="{StaticResource BorderSubtleBrush}"
                                         BorderThickness="1"
-                                        CornerRadius="2"
+                                        CornerRadius="6"
                                         Padding="12"
                                         Margin="0,6,0,10">
                                     <StackPanel>
@@ -948,7 +944,7 @@
                     Background="{StaticResource TitleBarBrush}"
                     BorderBrush="{StaticResource BorderSubtleBrush}"
                     BorderThickness="0,1,0,0"
-                    Padding="12,5">
+                    Padding="14,6">
                 <TextBlock x:Name="ControllerHintBarText"
                            Text="D-Pad Move  •  A Select  •  B Back  •  LB / RB Pane  •  Y Launch  •  Menu: Guide+A / LB+RB+Back"
                            FontSize="11.5"

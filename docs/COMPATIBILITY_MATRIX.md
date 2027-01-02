@@ -35,7 +35,7 @@ Copy this block for each test rig:
 
 | Area | Automated CI Coverage | Physical Hardware Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **Native C++20 Core (`frame_pacer`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`, `hook_init_policy`, `rri_graph_tests`, `gpu_timestamp_tests`)** | 8 deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
+| **Native C++20 Core (`frame_pacer`, `frame_pacer_audit_tests`, `swapchain_policy`, `present_arbiter`, `dx12_queue_registry`, `ipc_client`, `hook_init_policy`, `rri_graph_tests`, `gpu_timestamp_tests`)** | 9 deterministic CTest targets (Windows MSVC + Linux GCC) | N/A (logic unit tests) | Does not replace live DXGI/Vulkan/OpenGL driver validation |
 | **.NET 10 Control Center, Stability Guard 2.0, Portability & Legacy Restore** | Mocked xUnit suite (`Cadence.Tests` + `Cadence.LegacyUpscalerRestore.Tests`) | N/A (mocked hardware) | Privacy, freshness, confidence/evidence, rollback & schema validation covered |
 | **AMD Radeon (ADLX / FreeSync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Adrenalin driver, display & VRR range below |
 | **NVIDIA GeForce (NVAPI / G-Sync VRR)** | Mocked `IVrrProvider` + `VrrController` tests | **Not Yet Validated** | Record GPU, Game Ready driver, display & VRR range below |
